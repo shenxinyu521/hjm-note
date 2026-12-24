@@ -1,0 +1,255 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { FloatingTree } from '@floating-ui/react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Command } from 'cmdk'
+import { CircleAlert, Command as CommandIcon, CornerDownLeft, X } from 'lucide-react'
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
+import type {
+  CellValue, DatabaseApi, DatabaseDetail, DatabaseProperty, DatabaseView
+} from '../../../shared/contracts/database'
+import { DatabaseQueryEngine } from '../../../shared/formula'
+import { SPRING_MODAL, SPRING_SNAPPY } from '../../motion'
+import { DatabaseContext } from './context'
+import { DatabaseSession } from '../../../shared/formula/databaseSession'
+import { RowPeek } from './RowPeek'
+import { defaultConfig, Toolbar, type Panel } from './Toolbar'
+import { Button, Editable, IconPicker } from './ui'
+import { TableView } from './views/TableView'
+import { BoardView } from './views/BoardView'
+import { CalendarView } from './views/CalendarView'
+import { GalleryView } from './views/GalleryView'
+import { ListView } from './views/ListView'
+import './database.css'
+
+export interface DatabaseCommand {
+  id: string
+  label: string
+  run: () => void
+}
+export interface DatabaseWorkspaceProps {
+  databaseId: string
+  mode?: 'standalone' | 'inline'
+  initialViewId?: string
+  /** Defaults to window.hjmnote.databases when the host binds the feature's IPC contract. */
+  api?: DatabaseApi
+  renderRowDocument?: (docId: string) => ReactNode
+  onOpenDocument?: (docId: string) => void | Promise<void>
+  onOpenUrl?: (url: string) => void
+  registerCommands?: (commands: DatabaseCommand[]) => void | (() => void)
+}
+
+const views = { table: TableView, board: BoardView, calendar: CalendarView, gallery: GalleryView, list: ListView }
+
+function useRelated(session: DatabaseSession, properties: DatabaseProperty[]) {
+  const ids = properties.flatMap(p => p.type === 'relation' && p.config.targetDatabaseId ? [p.config.targetDatabaseId] : [])
+    .filter(id => id !== session.id).join(',')
+  const [related, setRelated] = useState<DatabaseDetail[]>([])
+  useEffect(() => {
+    let version = 0
+    let targets = new Set<string>()
+    async function load() {
+      const current = ++version
+      const seen = new Set([session.id])
+      const pending = new Set(ids ? ids.split(',') : [])
+      const results: DatabaseDetail[] = []
+      for (const id of pending) {
+        if (seen.has(id)) continue
+        seen.add(id)
+        const detail = await session.api.get(id)
+        if (current !== version) return
+        if (!detail) continue
+        results.push(detail)
+        for (const p of detail.properties) {
+          if (p.type === 'relation' && p.config.targetDatabaseId) pending.add(p.config.targetDatabaseId)
+        }
+      }
+      targets = pending
+      setRelated(results)
+    }
+    const refresh = () => { void load().catch(session.report) }
+    const unsubscribe = session.observeWrites(writer => {
+      if (writer.id !== session.id && targets.has(writer.id)) refresh()
+    })
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      version++
+      unsubscribe()
+      window.removeEventListener('focus', refresh)
+    }
+  }, [session, ids])
+  return related
+}
+
+function visibleFields(properties: DatabaseProperty[], view: DatabaseView) {
+  const ids = view.config.visiblePropertyIds
+  return properties.filter(p => p.type === 'title' || !ids || ids.includes(p.id))
+}
+
+function activeView(detail: DatabaseDetail, id?: string) {
+  const view = detail.views.find(item => item.id === id) ?? detail.views[0]!
+  if ((view.type === 'board' && !view.config.groupByPropertyId) || (view.type === 'calendar' && !view.config.datePropertyId)) {
+    return { ...view, config: { ...view.config, ...defaultConfig(view.type, detail.properties) } }
+  }
+  return view
+}
+
+function Commands({ commands, close }: { commands: DatabaseCommand[]; close: () => void }) {
+  const reduced = useReducedMotion()
+  return <Dialog.Root open onOpenChange={next => { if (!next) close() }}>
+    <Dialog.Portal>
+      <Dialog.Overlay asChild>
+        <motion.div className="db-veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          transition={reduced ? { duration: 0 } : SPRING_MODAL} />
+      </Dialog.Overlay>
+      <Dialog.Content asChild aria-describedby={undefined}>
+        <motion.div className="db-palette" initial={reduced ? false : { y: 4, opacity: 0, scale: .97 }}
+          animate={{ y: 0, opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_MODAL}>
+          <Dialog.Title className="db-sr">数据库命令</Dialog.Title>
+          <Command label="数据库命令" loop>
+            <div className="db-flex"><CommandIcon size={17} />
+              <Command.Input autoFocus placeholder="搜索数据库命令…" /><kbd>Esc</kbd>
+            </div>
+            <Command.List>
+              <Command.Empty>没有匹配的命令</Command.Empty>
+              {commands.map(item => <Command.Item key={item.id} value={item.id} keywords={[item.label]} onSelect={() => {
+                close()
+                item.run()
+              }}>{item.label}<CornerDownLeft size={13} /></Command.Item>)}
+            </Command.List>
+          </Command>
+        </motion.div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
+function Surface({ session, source, mode = 'standalone', initialViewId, renderRowDocument, onOpenDocument,
+  onOpenUrl, registerCommands }: DatabaseWorkspaceProps & { session: DatabaseSession; source: DatabaseDetail }) {
+  const [active, setActive] = useState(initialViewId)
+  const [peekId, peek] = useState<string | null>(null)
+  const [panel, setPanel] = useState<Panel | null>(null)
+  const [property, setProperty] = useState<DatabaseProperty | 'new'>()
+  const [search, setSearch] = useState('')
+  const [commandsOpen, setCommandsOpen] = useState(false)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const reduced = useReducedMotion()
+  const related = useRelated(session, source.properties)
+  const engine = useMemo(() => new DatabaseQueryEngine(source, related), [source, related])
+  const detail = useMemo(() => ({ ...source, rows: engine.rows }), [source, engine])
+  const { database } = detail
+  const view = useMemo(() => activeView(detail, active), [detail, active])
+  const visible = useMemo(() => visibleFields(detail.properties, view), [detail.properties, view])
+  const result = useMemo(() => engine.query(view.config, search), [engine, view, search])
+  const View = views[view.type]
+  const row = detail.rows.find(item => item.id === peekId)
+
+  function activate(id: string) {
+    setActive(id)
+    setPanel(null)
+  }
+  function selectPanel(next: Panel | null) {
+    setProperty(undefined)
+    setPanel(next)
+  }
+  function manage(field?: DatabaseProperty) {
+    setProperty(field ?? 'new')
+    setPanel('properties')
+  }
+  function create(values?: Record<string, CellValue>) { peek(session.createRow(values)) }
+
+  const commands = useMemo<DatabaseCommand[]>(() => {
+    const entry = (id: string, label: string, run: () => void) => ({ id: `database.${session.id}.${id}`, label, run })
+    return [
+      entry('new', '新建记录', () => peek(session.createRow())),
+      entry('search', '搜索记录', () => searchRef.current?.focus()),
+      entry('filter', '筛选记录', () => selectPanel('filter')),
+      entry('sort', '设置排序', () => selectPanel('sort')),
+      entry('properties', '管理属性', () => selectPanel('properties')),
+      entry('add-property', '新建属性', () => manage()),
+      entry('add-view', '添加视图', () => selectPanel('add-view')),
+      entry('settings', '视图设置', () => selectPanel('settings')),
+      ...detail.views.map(item => entry('view.' + item.id, '切换视图 · ' + item.name, () => activate(item.id)))
+    ]
+  }, [session, detail.views])
+  useEffect(() => registerCommands?.(commands), [registerCommands, commands])
+
+  return <DatabaseContext.Provider value={{ session, detail, view, result, visible, related, manage, peek, create,
+    configure: patch => session.updateView(view.id, patch), openUrl: onOpenUrl }}>
+    <section className="db-workspace" data-mode={mode} aria-label={database.title || '数据库'} tabIndex={-1}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.defaultPrevented || row || commandsOpen ||
+          !(event.metaKey || event.ctrlKey)) return
+        if (event.key.toLowerCase() === 'k' && !registerCommands) {
+          event.preventDefault()
+          selectPanel(null)
+          setCommandsOpen(true)
+        } else if (event.key.toLowerCase() === 'f' && !event.shiftKey) {
+          event.preventDefault()
+          searchRef.current?.focus()
+        }
+      }}>
+      <header className="db-heading">
+        <div className="db-flex">
+          <IconPicker value={database.icon} onChange={icon => session.update({ icon })} size={mode === 'inline' ? 17 : 26} />
+          <Editable value={database.title} label="数据库标题" className="db-name" placeholder="未命名数据库"
+            onCommit={title => session.update({ title })} />
+        </div>
+        <Editable value={database.description ?? ''} label="数据库描述" multiline maxLength={10_000}
+          className="db-description" placeholder="添加描述…" onCommit={description => session.update({ description })} />
+      </header>
+      <Toolbar panel={panel} selectPanel={selectPanel} property={property}
+        search={search} setSearch={setSearch} searchRef={searchRef} activate={activate} />
+      <motion.div role="tabpanel" aria-label={view.name} className="db-viewport" key={view.id}
+        initial={reduced ? false : { y: 3, opacity: .55 }} animate={{ y: 0, opacity: 1 }} transition={SPRING_SNAPPY}>
+        {!result.rows.length && !!detail.rows.length && <div className="db-no-results">
+          没有符合条件的记录
+          <Button onClick={() => {
+            setSearch('')
+            session.updateView(view.id, { filter: { conjunction: 'and', conditions: [] } })
+          }}>清除筛选与搜索</Button>
+        </div>}
+        <View />
+      </motion.div>
+      <AnimatePresence>
+        {row && <RowPeek key={row.id} row={row} renderRowDocument={renderRowDocument} onOpenDocument={onOpenDocument}
+          close={() => { peek(null); void session.flush().then(() => session.load()) }} />}
+        {commandsOpen && <Commands key="commands" commands={commands} close={() => setCommandsOpen(false)} />}
+      </AnimatePresence>
+    </section>
+  </DatabaseContext.Provider>
+}
+
+function Connected({ api, ...props }: DatabaseWorkspaceProps & { api: DatabaseApi }) {
+  const session = useMemo(() => new DatabaseSession(api, props.databaseId), [api, props.databaseId])
+  const { detail, error, loading } = useSyncExternalStore(session.subscribe, session.snapshot)
+  useEffect(() => {
+    const refresh = () => { void session.load() }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [session])
+  return <>
+    {detail ? <Surface {...props} session={session} source={detail} /> :
+      <div className="db-empty">{loading ? '正在打开数据库…' : error}
+        {!loading && <Button onClick={() => void session.load()}>重新加载</Button>}
+      </div>}
+    <AnimatePresence>
+      {detail && error && <motion.div className="db-alert db-flex" role="alert"
+        initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={SPRING_SNAPPY}>
+        <CircleAlert size={15} />{error}
+        <Button label="关闭提示" onClick={session.dismiss}><X size={14} /></Button>
+      </motion.div>}
+    </AnimatePresence>
+  </>
+}
+
+export function DatabaseWorkspace(props: DatabaseWorkspaceProps) {
+  const bridge: { databases?: DatabaseApi } | undefined = typeof window === 'undefined' ? undefined :
+    (window.hjmnote as Window['hjmnote'] & { databases?: DatabaseApi })
+  const api = props.api ?? bridge?.databases
+  if (!api) return <div className="db-empty" role="status">数据库服务尚未连接</div>
+  return <MotionConfig reducedMotion="user" transition={SPRING_SNAPPY}>
+    <FloatingTree><Connected key={props.databaseId} {...props} api={api} /></FloatingTree>
+  </MotionConfig>
+}
