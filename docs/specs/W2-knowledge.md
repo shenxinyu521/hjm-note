@@ -75,7 +75,7 @@ Export pure TypeScript types, parsers, and Zod schemas:
 
 ## 5. Renderer Feature (`src/renderer/features/knowledge/`)
 
-Follow `docs/DESIGN_SYSTEM.md` OKLCH tokens + `motion/react`:
+**CRITICAL VISUAL QUALITY BAR**: Strictly follow `docs/DESIGN_SYSTEM.md` (especially **Section 6: Luxury Craftsmanship & Anti-Slop Rules**). Every WikiLink pill, suggestion popover, Transclusion editorial card, backlink snippet, and `d3-force` Canvas graph must achieve Obsidian × Arc × Craft flagship macOS finish — smooth opacity easing on hover spotlight, zoom-aware anti-aliased labels, frosted floating HUD controls, `motion/react` spring popovers, and seamless live adaptation to all 3 OKLCH themes:
 
 1. **`createKnowledgeExtensions.ts`** (Clean TipTap plugin pack ready to pass into `BlockEditor.extraExtensions`):
    - `WikiLinkNode`: Inline styled pill (`[[Title]]` / alias) with hover preview tooltip and click-to-open callback.

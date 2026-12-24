@@ -99,7 +99,7 @@ Export pure TypeScript domain types and Zod schemas:
 
 ## 6. Renderer Feature (`src/renderer/features/database/`)
 
-Craft **Linear + Notion Tier-1 visual polish** using OKLCH tokens from `docs/DESIGN_SYSTEM.md` + `motion/react`:
+**CRITICAL VISUAL QUALITY BAR**: Strictly follow `docs/DESIGN_SYSTEM.md` (especially **Section 6: Luxury Craftsmanship & Anti-Slop Rules**). Every view (Table, Kanban, Calendar, Gallery, List), filter/sort popover, inline editor, status/select pill, and Side-Peek drawer must achieve Notion × Linear flagship macOS finish — zero raw `<select>`/`checkbox`/`date` browser widgets, calibrated low-chroma OKLCH pastel/glass pills, hairline horizontal table rules with hover `打开 ↗` glide-in, tactile drag-lift Kanban cards, and `motion/react` spring animations across all 3 themes:
 
 1. **`DatabaseWorkspace.tsx`**:
    - Top header (icon, editable title, description; compact header when `mode="inline"`).

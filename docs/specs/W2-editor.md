@@ -58,7 +58,7 @@ Export pure TypeScript types and Zod schemas (zero Node/DOM deps):
 
 ## 5. Renderer Feature (`src/renderer/features/editor/`)
 
-Design for **Craft / Notion Tier-1 editing feel** using OKLCH CSS variables from `docs/DESIGN_SYSTEM.md` (`editor.css` imported inside feature):
+**CRITICAL VISUAL QUALITY BAR**: Strictly follow `docs/DESIGN_SYSTEM.md` (especially **Section 6: Luxury Craftsmanship & Anti-Slop Rules**). Every popup, handle, callout, code block, table, and lightbox must achieve Craft × Notion flagship macOS finish — zero raw browser controls, frosted elevated popovers, `motion/react` spring animations, progressive disclosure on hover, and flawless OKLCH contrast across `warm-paper`, `crisp-light`, and `deep-obsidian`. (`editor.css` imported inside feature):
 
 1. **Core `<BlockEditor />` Component (`BlockEditor.tsx`)**:
    - Props:

@@ -75,7 +75,7 @@ Export pure TypeScript types, Zod validators, and pure layout algorithms:
 
 ## 5. Renderer Feature (`src/renderer/features/workbench/`)
 
-Follow `docs/DESIGN_SYSTEM.md` OKLCH tokens + `motion/react` spring physics:
+**CRITICAL VISUAL QUALITY BAR**: Strictly follow `docs/DESIGN_SYSTEM.md` (especially **Section 6: Luxury Craftsmanship & Anti-Slop Rules**). Every split sash, tab strip, tree insertion beam, mini calendar cell, template preview card, and trash row must achieve Linear × Craft flagship macOS finish — zero raw browser controls, `motion/react` spring transitions (`SPRING_SNAPPY` / `SPRING_PANEL`), calm hairline dividers, `tabular-nums`, and flawless OKLCH contrast across all 3 themes:
 
 1. **`splitStore.ts`**: Zustand store managing `layout: SplitNode`, `activePaneId: string`, with clean actions (`openTab`, `closeTab`, `split`, `moveTab`, `setRatio`, `focusPane`, `serialize`/`hydrate`).
 2. **`SplitWorkbench.tsx`**:

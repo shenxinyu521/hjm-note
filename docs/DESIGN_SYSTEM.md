@@ -110,3 +110,39 @@ No sluggish linear fades. Every transition feels immediate, crisp, and interrupt
   - When left sidebar is collapsed, the center tab bar automatically shifts right (`pl-[78px]`) via smooth spring transition so traffic lights never collide with tabs or controls.
 - **Zero-clutter Empty States & Loading**: Clean typography, keyboard shortcut hints (`⌘N`, `⌘K`, `⌘O`), never raw JSON dumps or ugly spinners.
 - **Keyboard Focus Visibility**: `:focus-visible` shows a `2px` offset ring in `--accent` at 45% opacity; mouse clicks never show ugly browser outlines.
+
+---
+
+## 6. Luxury Craftsmanship & Anti-Slop Rules (Wave 2+ Complex Surfaces)
+
+HJM·NOTE must look and feel like a **flagship \$15/month macOS studio product (Craft × Linear × Notion × Arc)** — NEVER like a generic engineer prototype or cheap AI-generated admin template. Every Wave 2+ UI component MUST obey these standards:
+
+### 6.1 Universal Luxury Guardrails (Hard Red Lines)
+- **Zero raw browser chrome**: Never ship unstyled `<select>`, `<input type="checkbox">`, `<input type="date">`, or harsh browser scrollbars/focus outlines. Build crisp token-styled custom controls (or Radix primitives) with tactile press feedback (`active:scale-[0.97]`) and `motion/react` transitions.
+- **Progressive disclosure (calm by default)**: Hide secondary row actions, block handles, column resize grips, and card quick-buttons until hover or focus (`opacity: 0` → `opacity: 1` over `120ms`). An idle document or database should feel spacious, editorial, and serene.
+- **Low-chroma calibrated semantic palette** (for Status / Select / Callout / Tag pills):
+  - Never use harsh primary RGB/hex colors (`#ef4444`, `#3b82f6`, `#22c55e`, `#a855f7`).
+  - Use subtle OKLCH pastel surface + deeper matching ink in light themes (e.g., surface `L=0.93–0.95, C=0.025–0.045`, text `L=0.38–0.46, C=0.09–0.13`) and dark translucent glass tint + luminous ink in `deep-obsidian` (surface `L=0.25–0.28, C=0.035–0.055`, text `L=0.78–0.85, C=0.09–0.13`).
+- **Every overlay/state change is spring-animated**:
+  - Slash menu, bubble toolbar, filter/sort popovers, select pickers: `motion` scale `0.97 → 1` + `y: 4 → 0` + opacity `0 → 1` with `SPRING_SNAPPY`.
+  - Side-peek drawers, modals, lightbox: `AnimatePresence` + `SPRING_MODAL` / `SPRING_PANEL` with frosted backdrop (`backdrop-filter: blur(12px)`).
+  - Tab bars & view switchers: shared `layoutId` spring pill/underline indicator.
+
+### 6.2 Per-Surface Visual Excellence Standards
+1. **Block Editor (`W2-editor`)**:
+   - Slash Menu & Bubble Toolbar: Frosted `--bg-elevated` surface (`--shadow-popover`, `12px` radius, `4px` inner padding, `8px` active item radius), categorized micro-headings (`11px`, `--text-muted`), `28px` bordered icon tiles, right-aligned shortcut hints.
+   - Left Block Gutter: Whisper-quiet `+` and `⋮⋮` handles that fade in cleanly on block hover without shifting text alignment; dragging shows a crisp `2px` `--accent` insertion beam with a `6px` circular cap.
+   - Callouts / Code Blocks / Toggles / Math / Mermaid: Calm `10px` rounded cards with `1px` `--border-subtle`, generous internal breathing room (`14px 16px`), subtle floating language/copy controls in code blocks, smooth chevron spring rotation on toggles.
+2. **Split Workbench, Tree DnD & Daily Calendar (`W2-workbench`)**:
+   - Split Panes: `1px` `--border-subtle` dividers that smoothly highlight to `--accent` on hover/drag; active pane has crisp tab text & `layoutId` pill while inactive panes subtly recede (`--text-secondary`).
+   - Tree Drag-and-Drop: Elevated translucent drag pill (`scale: 1.02`, `--shadow-popover`) + razor-sharp `2px` `--accent` insertion beam with left circular cap (or soft `--accent-soft` highlight when dropping inside a folder).
+   - Daily Calendar: Apple/Craft-grade calm grid with `tabular-nums`, circular `26px` date cells, `4px` terracotta dot under active daily-note dates, hairline ring on today.
+3. **Knowledge Network & Graph (`W2-knowledge`)**:
+   - WikiLinks: Editorial inline link in `--accent` with soft underline + tiny `↗` icon (never garish default blue links).
+   - Transclusion Cards: Refined editorial excerpt card with `2.5px` `--accent` left rail, subtle warm background tint, whisper-quiet source breadcrumb + jump button.
+   - Knowledge Graph Canvas: Crisp high-DPI (`devicePixelRatio`) antialiasing, smooth animated hover spotlight (1-hop neighborhood glows at `1.0`, unrelated nodes smoothly ease to `0.12` opacity), soft radial halo on active node, zoom-aware label fade (no unreadable text soup), floating frosted-glass control HUD.
+4. **Multi-View Databases (`W2-database`)**:
+   - Table View: Airy `38px` rows with hairline horizontal dividers only (no harsh spreadsheet box grid), floating `打开 ↗` peek chip gliding in on title-cell hover, crisp inline editors with zero layout jump, refined muted footer aggregations.
+   - Kanban Board: Calm rounded cards (`10px` radius, `--bg-elevated`, `1px` `--border-subtle`), tactile lift shadow + subtle `1.2deg` tilt while dragging, clean column headers with status dot + `tabular-nums` count.
+   - Calendar / Gallery / List Views: Generous whitespace, editorial card typography, smooth hover micro-transitions, and a Craft/Notion-grade `520px` spring Side-Peek Drawer.
+
