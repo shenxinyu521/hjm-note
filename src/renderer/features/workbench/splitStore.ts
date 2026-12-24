@@ -110,23 +110,30 @@ export function adjacentPane(state: WorkbenchLayout, offset: number) {
 /** Bind once per vault. A pending read never overwrites an interaction that happened after mount. */
 export function persistSplitLayout(store: SplitStore, vaultId: string,
   api: Pick<WorkbenchApi, 'getPreferences' | 'updatePreferences'>,
-  report: (error: unknown, retry?: () => void) => void, onSaved?: () => void) {
+  report: (error: unknown, retry?: () => void) => void, onSaved?: () => void, hydrated = false) {
   const initial = store.getState()
   let disposed = false
   let hydrating = false
   let version = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  let lastWrite = Promise.resolve(true)
   function save() {
     clearTimeout(timer)
     timer = undefined
     const submitted = ++version
     const { layout, activePaneId } = store.getState()
-    void api.updatePreferences({ vaultId, layout: { layout, activePaneId } }).then(
-      () => { if (!disposed && submitted === version) onSaved?.() },
-      reason => { if (!disposed && submitted === version) report(reason, save) }
+    lastWrite = api.updatePreferences({ vaultId, layout: { layout, activePaneId } }).then(
+      () => {
+        if (!disposed && submitted === version) onSaved?.()
+        return true
+      },
+      reason => {
+        if (!disposed && submitted === version) report(reason, save)
+        return false
+      }
     )
   }
-  void api.getPreferences(vaultId).then(result => {
+  if (!hydrated) void api.getPreferences(vaultId).then(result => {
     if (disposed || result.vaultId !== vaultId || !result.layout || store.getState() !== initial) return
     hydrating = true
     initial.hydrate(result.layout)
@@ -137,9 +144,15 @@ export function persistSplitLayout(store: SplitStore, vaultId: string,
     clearTimeout(timer)
     timer = setTimeout(save, 180)
   })
-  return () => {
+  function dispose() {
     disposed = true
     unsubscribe()
     if (timer !== undefined) save()
   }
+  return Object.assign(dispose, {
+    async flush() {
+      if (timer !== undefined || !await lastWrite) save()
+      return lastWrite
+    }
+  })
 }

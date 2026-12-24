@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
   ArrowLeftToLine, ArrowRightToLine, Columns2, Ellipsis, FileText, LayoutTemplate, MoveRight, Network,
@@ -24,6 +24,8 @@ interface PaneTabsProps {
   insert: number | null
   multiple: boolean
   trafficLightClearance?: boolean
+  leading?: ReactNode
+  trailing?: ReactNode
   onNewTab?: (paneId: string) => void
 }
 
@@ -80,7 +82,7 @@ function TabMenu({ at, onClose, pane, store, multiple, onNewTab }: Pick<PaneTabs
   </Menu.Root>
 }
 
-export function PaneTabs({ pane, panelId, store, drag, insert, multiple, trafficLightClearance, onNewTab }: PaneTabsProps) {
+export function PaneTabs({ pane, panelId, store, drag, insert, multiple, trafficLightClearance, leading, trailing, onNewTab }: PaneTabsProps) {
   const rail = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const reduced = useReducedMotion()
@@ -96,8 +98,9 @@ export function PaneTabs({ pane, panelId, store, drag, insert, multiple, traffic
     setMenu({ x: rect.left, y: rect.bottom, tab, trigger })
   }
 
-  return <motion.header className="wb-strip" initial={false}
+  return <motion.header className="wb-strip titlebar" initial={false}
     animate={{ paddingLeft: trafficLightClearance ? 78 : 4 }} transition={reduced ? { duration: 0 } : SPRING_PANEL}>
+    {leading}
     <div className="wb-tabs" role="tablist" aria-label="打开的标签页" ref={rail}
       onWheel={event => { if (rail.current && !event.deltaX) rail.current.scrollLeft += event.deltaY }}>
       {pane.tabs.map((tab, index) => {
@@ -166,6 +169,7 @@ export function PaneTabs({ pane, panelId, store, drag, insert, multiple, traffic
       <button className="wb-icon wb-tab-overflow" aria-label="标签操作" aria-haspopup="menu" aria-expanded={!!menu}
         onClick={event => showMenu(event.currentTarget, current)}><Ellipsis size={16} /></button>
     </div>
+    {trailing}
     {menu && <TabMenu at={menu} onClose={() => setMenu(null)} pane={pane} store={store} multiple={multiple} onNewTab={onNewTab} />}
   </motion.header>
 }

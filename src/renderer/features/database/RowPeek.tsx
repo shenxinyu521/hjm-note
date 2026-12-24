@@ -4,6 +4,7 @@ import { ArrowUpRight, ChevronsRight, Trash2 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { DatabaseRowRecord } from '../../../shared/contracts/database'
 import { parseLine } from '../../../shared/text'
+import { useWorkspace } from '../../stores/workspaceStore'
 import { SPRING_PANEL } from '../../motion'
 import { CellEditor } from './Cell'
 import { useDatabase } from './context'
@@ -33,21 +34,8 @@ function BodyPreview({ row }: Pick<PeekProps, 'row'>) {
   })}</article>
 }
 
-// The host may provide its own split-pane opener. The original workspace expects newly
-// created documents to be present in its tree before it will accept an open request.
-async function openInWorkspace(docId: string) {
-  const { useWorkspace } = await import('../../stores/workspaceStore')
-  const { toSummary } = await import('../../stores/documentState')
-  const vault = useWorkspace.getState().status?.activeVault.id
-  const doc = await window.hjmnote.documents.get(docId)
-  if (!doc || doc.deletedAt !== null || vault !== useWorkspace.getState().status?.activeVault.id) {
-    throw new Error('未找到当前知识库中的记录')
-  }
-  const summary = toSummary(doc)
-  useWorkspace.setState(state => ({
-    docs: state.docs.some(d => d.id === docId) ? state.docs.map(d => d.id === docId ? summary : d) : [...state.docs, summary]
-  }))
-  await useWorkspace.getState().open(docId)
+function openInWorkspace(docId: string) {
+  return useWorkspace.getState().open(docId)
 }
 
 export function RowPeek({ row, close, renderRowDocument, onOpenDocument = openInWorkspace }: PeekProps) {
@@ -67,12 +55,14 @@ export function RowPeek({ row, close, renderRowDocument, onOpenDocument = openIn
   return <Dialog.Root open onOpenChange={next => { if (!next) close() }}>
     <Dialog.Portal>
       <Dialog.Overlay asChild>
-        <motion.div className="db-veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+        <motion.div className="db-veil db-peek-veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={reduced ? { duration: 0 } : SPRING_PANEL} />
       </Dialog.Overlay>
       <Dialog.Content asChild aria-describedby={undefined}
         onEscapeKeyDown={event => {
-          if (event.isComposing || root?.closest('.db-drawer')?.querySelector('[aria-expanded="true"]')) event.preventDefault()
+          if (event.isComposing || root?.closest('.db-drawer')?.querySelector(
+            '[aria-expanded="true"], .ed-overlay, .kn-picker'
+          )) event.preventDefault()
         }}
         onCloseAutoFocus={event => {
           if (opener instanceof HTMLElement && opener.isConnected) {

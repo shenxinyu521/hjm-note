@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { activate, branchIds, closeTabs, draft, placeholder, toSummary } from '../../src/renderer/stores/documentState'
+import { documentTab, isTreePage, reconcileLayout, selectedTab } from '../../src/renderer/stores/workspaceLayout'
+import { createInitialLayout, listLeaves, openTabInPane, splitPane, workbenchLayoutSchema } from '../../src/shared/contracts/workbench'
+import { markdownToRichDoc } from '../../src/shared/contracts/editor'
 import { SaveQueue, type SaveState } from '../../src/renderer/stores/saveQueue'
 import type { DocumentDetail, UpdateDocumentInput } from '../../src/shared/types'
 
@@ -144,4 +147,65 @@ it('returns to the previous document when a search result cannot be loaded, then
     vi.unstubAllGlobals()
     vi.resetModules()
   }
+})
+
+it('opens the first visible tree page while still allowing full row documents in restored panes', () => {
+  const draft = placeholder({ title: '笔记' }, [], [])
+  const row = placeholder({ title: '计划', kind: 'database_row' }, [], [])
+  const template = placeholder({ kind: 'template' }, [], [])
+  const daily = placeholder({ kind: 'daily', dailyKey: '2026-01-20' }, [], [])
+  const docs = [template, row, { ...draft, deletedAt: 1 }, daily]
+  expect(docs.filter(isTreePage)).toEqual([daily])
+  expect(selectedTab(reconcileLayout(null, docs, []))?.refId).toBe(daily.id)
+  const layout = createInitialLayout(documentTab(row))
+  const restored = reconcileLayout({ layout, activePaneId: layout.id }, docs, [])
+  expect(restored.layout).toBe(layout)
+  expect(selectedTab(restored)?.refId).toBe(row.id)
+})
+
+it('updates both copies of a title without changing tab IDs and prunes only invalid branches', () => {
+  const a = placeholder({ title: 'A' }, [], [])
+  const b = placeholder({ title: 'B' }, [], [])
+  const first = createInitialLayout(documentTab(a))
+  const left = openTabInPane(first, first.id, documentTab(b))
+  const split = splitPane(left, first.id, 'horizontal', { ...documentTab(a), id: 'copy' })
+  const snapshot = { layout: split.root, activePaneId: split.newPaneId }
+  const renamed = reconcileLayout(snapshot, [{ ...a, title: '新标题' }, b], [])
+  expect(listLeaves(renamed.layout).map(pane => pane.tabs[0]?.title)).toEqual(['新标题', '新标题'])
+  expect(selectedTab(renamed)?.id).toBe('copy')
+  const pruned = reconcileLayout(renamed, [{ ...a, deletedAt: 123 }, b], [])
+  expect(pruned.layout.type).toBe('leaf')
+  expect(pruned.activePaneId).toBe(first.id)
+  expect(selectedTab(pruned)?.id).toBe(b.id)
+  expect(workbenchLayoutSchema.safeParse(pruned).success).toBe(true)
+  const empty = reconcileLayout(pruned, [], [])
+  expect(selectedTab(empty)).toBeUndefined()
+  expect(workbenchLayoutSchema.safeParse(empty).success).toBe(true)
+})
+
+it('retains graph and trash tools when a database disappears from a persisted layout', () => {
+  const db = { ...placeholder({ title: '书目' }, [], []), docId: null, rowCount: 1, description: null }
+  const first = createInitialLayout({ kind: 'graph', id: 'g', refId: 'graph' })
+  const trash = openTabInPane(first, first.id, { kind: 'trash', id: 't', refId: 'trash' })
+  const layout = openTabInPane(trash, first.id, { kind: 'database', id: db.id, refId: db.id })
+  const restored = reconcileLayout({ layout, activePaneId: first.id }, [], [db])
+  expect(selectedTab(restored)?.title).toBe('书目')
+  const after = reconcileLayout(restored, [], [])
+  expect(listLeaves(after.layout)[0]!.tabs.map(tab => tab.title)).toEqual(['知识图谱', '回收站'])
+  expect(selectedTab(after)?.kind).toBe('trash')
+})
+
+it('keeps the newest rich draft and metadata together through a failed close and retry', async () => {
+  const page = placeholder({}, [], [])
+  const input = (plainText: string) => ({ docId: page.id, content: markdownToRichDoc(plainText), plainText })
+  const persist = vi.fn(async () => page).mockRejectedValueOnce(new Error('disk full'))
+  const queue = new SaveQueue(persist, vi.fn())
+  queue.enqueue(page.id, { title: '先写标题' })
+  queue.enqueue(page.id, { rich: input('第一份草稿') })
+  expect(await queue.flushAll()).toBe(false)
+  const rich = input('第二份草稿')
+  queue.enqueue(page.id, { rich })
+  expect(await queue.flushAll()).toBe(true)
+  expect(persist).toHaveBeenLastCalledWith(page.id, { title: '先写标题', rich })
+  expect(queue.hasChanges(page.id)).toBe(false)
 })

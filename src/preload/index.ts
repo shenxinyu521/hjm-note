@@ -7,7 +7,56 @@ async function invoke<C extends Channel>(channel: C, ...args: Args<C>): Promise<
   return reply.value
 }
 
+// Keep the renderer allow-list explicit. No arbitrary channel or event passes the bridge.
+function method<C extends Channel>(channel: C) {
+  return (...args: Args<C>) => invoke(channel, ...args)
+}
+
 const api: HjmNoteApi = {
+  editor: {
+    saveRichContent: method('editor:saveRichContent')
+  },
+  assets: {
+    save: method('assets:save'),
+    get: method('assets:get'),
+    list: method('assets:list')
+  },
+  workbench: {
+    moveDocument: method('workbench:moveDocument'),
+    listDailyDates: method('workbench:listDailyDates'),
+    openOrCreateDaily: method('workbench:openOrCreateDaily'),
+    listTemplates: method('workbench:listTemplates'),
+    createFromTemplate: method('workbench:createFromTemplate'),
+    saveAsTemplate: method('workbench:saveAsTemplate'),
+    emptyTrash: method('workbench:emptyTrash'),
+    getPreferences: method('workbench:getPreferences'),
+    updatePreferences: method('workbench:updatePreferences')
+  },
+  knowledge: {
+    syncDocumentLinks: method('knowledge:syncDocumentLinks'),
+    getBacklinks: method('knowledge:getBacklinks'),
+    linkMention: method('knowledge:linkMention'),
+    searchBlocks: method('knowledge:searchBlocks'),
+    resolveTransclusion: method('knowledge:resolveTransclusion'),
+    getGraph: method('knowledge:getGraph')
+  },
+  databases: {
+    list: method('databases:list'),
+    get: method('databases:get'),
+    create: method('databases:create'),
+    update: method('databases:update'),
+    delete: method('databases:delete'),
+    addProperty: method('databases:addProperty'),
+    updateProperty: method('databases:updateProperty'),
+    deleteProperty: method('databases:deleteProperty'),
+    addView: method('databases:addView'),
+    updateView: method('databases:updateView'),
+    deleteView: method('databases:deleteView'),
+    createRow: method('databases:createRow'),
+    updateRow: method('databases:updateRow'),
+    moveRow: method('databases:moveRow'),
+    deleteRow: method('databases:deleteRow')
+  },
   vault: {
     getStatus: () => invoke('vault:getStatus'),
     openDirectoryDialog: () => invoke('vault:openDirectoryDialog'),

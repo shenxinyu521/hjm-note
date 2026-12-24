@@ -1,6 +1,6 @@
 .wb-backdrop {
   position: fixed;
-  z-index: 60;
+  z-index: var(--layer-modal);
   inset: 0;
   background: color-mix(in oklch, var(--text-primary) 12%, transparent);
   backdrop-filter: blur(12px);
@@ -9,7 +9,7 @@
 [data-theme=deep-obsidian] .wb-backdrop { background: color-mix(in oklch, var(--bg-sidebar) 56%, transparent); }
 .wb-modal {
   position: fixed;
-  z-index: 61;
+  z-index: calc(var(--layer-modal) + 1);
   inset: 0;
   margin: auto;
   max-height: calc(100dvh - 48px);
@@ -47,7 +47,7 @@
   color: var(--text-primary);
   caret-color: var(--accent);
 }
-.wb-templates { width: min(848px, 94vw); height: min(592px, 88dvh); display: flex; flex-direction: column; }
+.wb-templates { width: min(848px, 94vw); height: min(640px, 88dvh); display: flex; flex-direction: column; }
 .wb-modal-heading, .wb-template-footer, .wb-confirm footer {
   display: flex;
   align-items: center;

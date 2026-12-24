@@ -1,4 +1,7 @@
+import type { SaveRichDocumentInput } from '../../shared/contracts/editor'
 import type { DocumentDetail, UpdateDocumentInput } from '../../shared/types'
+
+type DocumentPatch = UpdateDocumentInput & { rich?: SaveRichDocumentInput }
 
 export type SaveState = 'pending' | 'saving' | 'saved' | 'failed'
 
@@ -11,16 +14,16 @@ interface SaveEvent {
 
 /** Coalesce keystrokes, serialize writes per document and retain drafts on failure. */
 export class SaveQueue {
-  private drafts = new Map<string, UpdateDocumentInput>()
+  private drafts = new Map<string, DocumentPatch>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private writes = new Map<string, Promise<boolean>>()
 
   constructor(
-    private readonly persist: (id: string, patch: UpdateDocumentInput) => Promise<DocumentDetail>,
+    private readonly persist: (id: string, patch: DocumentPatch) => Promise<DocumentDetail>,
     private readonly notify: (event: SaveEvent) => void
   ) {}
 
-  enqueue(id: string, patch: UpdateDocumentInput, immediate = false) {
+  enqueue(id: string, patch: DocumentPatch, immediate = false) {
     this.drafts.set(id, { ...this.drafts.get(id), ...patch })
     this.notify({ id, state: 'pending' })
     clearTimeout(this.timers.get(id))

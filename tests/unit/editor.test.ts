@@ -123,7 +123,7 @@ describe('rich document service', () => {
       const text = extractPlainTextFromDoc(doc)
       expect(extractPlainTextFromDoc(initialRichDoc(detail.content, detail.plainText))).toBe(text)
       expect(richBlockDocSchema.safeParse(doc).success).toBe(true)
-      if (page.icon === 'book') {
+      if (page.title === '欢迎使用 HJM·NOTE') {
         expect(text).toContain('[[知识库架构]]')
         expect(extractOutlineFromDoc(doc).map(item => item.text)).toEqual(['快速开始', '组织你的笔记', '本地优先'])
       }
@@ -212,4 +212,16 @@ describe('rich document service', () => {
     expect(manager.db.get('SELECT plain_text FROM documents_fts_trigram WHERE doc_id=?', page.id))
       .toEqual({ plain_text: '保留' })
   })
+})
+
+it('keeps persisted M0 block addresses across Markdown grouping and indexes readable knowledge labels', () => {
+  const lines = ['## 开始', '- 阅读', '- 标注', '复盘']
+  const ids = lines.map(() => uuidv7())
+  const rich = initialRichDoc(null, lines.join('\n'), ids)
+  expect(rich.content!.map(node => node.attrs?.blockId)).toEqual([ids[0], ids[1], ids[3]])
+  expect(extractPlainTextFromDoc({ type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'wikiLink', attrs: { alias: '主题', targetTitle: '原名' } },
+      { type: 'blockRef', attrs: { excerpt: '摘录' } }] },
+    { type: 'transclusionCard', attrs: { targetTitle: '复盘' } }
+  ] })).toBe('主题摘录\n复盘')
 })

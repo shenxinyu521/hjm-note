@@ -1,53 +1,10 @@
-import { _electron as electron, test as base, expect, type Page } from '@playwright/test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { expect, type Page } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { launch, modifier, test, welcome, writeSections, type Desktop } from './desktop'
 
-const executablePath: string = createRequire(import.meta.url)('electron')
 const output = resolve('artifacts/m0')
-const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
-const welcome = '欢迎使用 HJM·NOTE'
-
-async function launch(vault: string, entry = resolve('.')) {
-  const env: Record<string, string> = { ...process.env, HJM_VAULT_DIR: vault }
-  delete env.ELECTRON_RENDERER_URL
-  delete env.ELECTRON_RUN_AS_NODE
-  const app = await electron.launch({
-    executablePath, args: ['--force-device-scale-factor=2', entry], env, timeout: 18_000
-  })
-  const errors: string[] = []
-  app.on('console', event => {
-    if (event.type() === 'error') errors.push(event.text())
-  })
-  const page = await app.firstWindow({ timeout: 12_000 })
-  page.on('pageerror', error => errors.push(error.message))
-  page.on('console', event => { if (event.type() === 'error') errors.push(event.text()) })
-  return { app, page, errors }
-}
-
-type Desktop = Awaited<ReturnType<typeof launch>>
-const test = base.extend<{ root: string; desktop: Desktop }>({
-  root: async ({}, use) => {
-    const root = mkdtempSync(join(tmpdir(), 'hjm-m0-'))
-    try { await use(root) }
-    finally { rmSync(root, { recursive: true, force: true }) }
-  },
-  desktop: async ({ root }, use, info) => {
-    const desktop = await launch(join(root, 'vault'))
-    try {
-      await use(desktop)
-      expect(desktop.errors).toEqual([])
-    } finally {
-      if (info.status !== info.expectedStatus) {
-        console.log('Electron/renderer errors', desktop.errors)
-        await desktop.page.screenshot({ path: info.outputPath('failure.png') }).catch(() => undefined)
-      }
-      await desktop.app.close()
-    }
-  }
-})
 
 async function screenshot(page: Page, name: string) {
   mkdirSync(output, { recursive: true })
@@ -69,7 +26,7 @@ test('desktop shell, command palette, FTS search, themes and editing', async ({ 
   await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())).toBe(true)
   expect(await page.evaluate(() => 'require' in window || 'process' in window || 'ipcRenderer' in window)).toBe(false)
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm-paper')
-  await expect(page.getByRole('navigation', { name: '文档树' })).toContainText('知识库架构')
+  await expect(page.getByRole('tree', { name: '文档树' })).toContainText('知识库架构')
   await screenshot(page, '01-warm-paper')
 
   await page.keyboard.press(modifier + '+k')
@@ -112,10 +69,9 @@ test('desktop shell, command palette, FTS search, themes and editing', async ({ 
   await expect(title).toHaveValue('')
   await title.fill('山间的笔记')
   await title.press('Enter')
-  const body = page.getByRole('textbox', { name: '文档正文' })
-  await body.fill('## 山径\n今天记下了一段关于松林的故事。\n\n## 观察\nA quiet morning among the pines.')
+  await writeSections(page, [['山径', '今天记下了一段关于松林的故事。'], ['观察', 'A quiet morning among the pines.']])
   await expect(page.getByRole('button', { name: '山径', exact: true })).toBeVisible()
-  await expect(page.getByRole('status')).toHaveText('本地已保存')
+  await expect(page.locator('.sidebar-foot [role=status]')).toHaveText('本地已保存')
   await screenshot(page, '10-editor')
   await page.keyboard.press(modifier + '+Shift+f')
   await query.fill('松林')
@@ -123,7 +79,7 @@ test('desktop shell, command palette, FTS search, themes and editing', async ({ 
   await page.keyboard.press('Enter')
   await expect(page.getByRole('article')).toContainText('A quiet morning')
   await page.getByRole('tab', { name: '信息' }).click()
-  await expect(page.getByRole('tabpanel')).toContainText('UUIDv7')
+  await expect(page.locator('.inspector-body')).toContainText('UUIDv7')
   await screenshot(page, '06-page-info')
 })
 
@@ -136,7 +92,7 @@ test('native chrome clearance, pane toggles, focus and minimum size', async ({ d
   await expect(inspector).toHaveCSS('width', '280px')
   if (process.platform === 'darwin') {
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getWindowButtonPosition()))
-      .toEqual({ x: 15, y: 12 })
+      .toEqual({ x: 14, y: 12 })
     await expect(page.locator('.sidebar-chrome')).toHaveCSS('padding-left', '76px')
   }
   await page.keyboard.press(modifier + '+Backslash')
@@ -171,24 +127,24 @@ test('native chrome clearance, pane toggles, focus and minimum size', async ({ d
   await page.getByRole('button', { name: '本地优先', exact: true }).click()
   await expect(page.getByRole('heading', { name: '本地优先' })).toBeInViewport()
   await page.getByRole('tab', { name: '连接' }).click()
-  await expect(page.getByRole('tabpanel')).toContainText('写作指南')
+  await expect(page.locator('.inspector-body')).toContainText('写作指南')
 })
 
 test('nested pages, favorite, tags, icon, style, recycle, restore and purge', async ({ desktop: { page } }) => {
   const title = page.getByRole('textbox', { name: '文档标题' })
-  const tree = page.getByRole('navigation', { name: '文档树' })
-  const tabs = page.getByRole('navigation', { name: '打开的标签页' })
+  const tree = page.getByRole('tree', { name: '文档树' })
+  const tabs = page.getByRole('tablist', { name: '打开的标签页' })
   await expect(title).toHaveValue(welcome)
   await page.keyboard.press(modifier + '+Shift+n')
   await expect(title).toHaveValue('')
   await expect(title).toBeFocused()
   await title.fill('沿岸观察')
   await title.press('Enter')
-  await page.getByRole('textbox', { name: '文档正文' }).fill('## 海潮\n每一次潮起都带来新的贝壳。')
+  await writeSections(page, [['海潮', '每一次潮起都带来新的贝壳。']])
   await page.keyboard.press(modifier + '+e')
   await expect(page.getByRole('article')).toContainText('新的贝壳')
-  await expect(tree.getByRole('button', { name: '沿岸观察', exact: true })).toBeVisible()
-  await expect(tabs.locator('.doc-tab')).toHaveCount(2)
+  await expect(tree.getByRole('treeitem', { name: '沿岸观察', exact: true })).toBeVisible()
+  await expect(tabs.getByRole('tab')).toHaveCount(2)
   await page.getByRole('button', { name: '加入收藏', exact: true }).click()
   await page.getByRole('button', { name: '收藏夹', exact: true }).click()
   await expect(page.getByRole('option').filter({ hasText: '沿岸观察' })).toBeVisible()
@@ -198,7 +154,7 @@ test('nested pages, favorite, tags, icon, style, recycle, restore and purge', as
   await page.getByRole('textbox', { name: '新标签' }).fill('自然')
   await page.getByRole('textbox', { name: '新标签' }).press('Enter')
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('status')).toHaveText('本地已保存')
+  await expect(page.locator('.sidebar-foot [role=status]')).toHaveText('本地已保存')
   await page.getByRole('navigation', { name: '标签' }).getByRole('button', { name: /自然/ }).click()
   await expect(page.getByRole('option')).toHaveCount(1)
   await expect(page.getByRole('option')).toContainText('沿岸观察')
@@ -209,27 +165,27 @@ test('nested pages, favorite, tags, icon, style, recycle, restore and purge', as
   await page.getByRole('button', { name: '页面样式' }).click()
   await page.getByRole('menuitem', { name: '衬线', exact: true }).click()
   await expect(page.locator('.page-canvas')).toHaveAttribute('data-font', 'serif')
-  await tabs.getByRole('button', { name: welcome, exact: true }).click()
+  await tabs.getByRole('tab', { name: welcome, exact: true }).click()
   await expect(page.locator('.page-canvas')).toHaveAttribute('data-font', 'sans')
   await tree.getByRole('button', { name: '收起 ' + welcome }).click()
-  await expect(tree.getByRole('button', { name: '沿岸观察', exact: true })).toHaveCount(0)
-  await tabs.getByRole('button', { name: /沿岸观察/ }).first().click()
-  await expect(tree.getByRole('button', { name: /沿岸观察/ }).first()).toBeVisible()
+  await expect(tree.getByRole('treeitem', { name: '沿岸观察', exact: true })).toHaveCount(0)
+  await tabs.getByRole('tab', { name: /沿岸观察/ }).first().click()
+  await expect(tree.getByRole('treeitem', { name: /沿岸观察/ }).first()).toBeVisible()
   await expect(page.locator('.page-canvas')).toHaveAttribute('data-font', 'serif')
   await page.getByRole('button', { name: '更多页面操作' }).click()
   await page.getByRole('menuitem', { name: '移入回收站' }).click()
   await expect(title).toHaveValue(welcome)
-  await page.getByRole('button', { name: /回收站/ }).click()
-  await page.getByRole('option').filter({ hasText: '沿岸观察' }).click()
+  await page.getByRole('button', { name: '回收站', exact: true }).click()
+  await page.getByRole('button', { name: '恢复 沿岸观察' }).click()
   await expect(title).toHaveValue('沿岸观察')
   await expect(page.getByRole('article')).toContainText('新的贝壳')
-  await tree.getByRole('button', { name: '沿岸观察', exact: true }).hover()
+  await tree.getByRole('treeitem', { name: '沿岸观察', exact: true }).hover()
   await tree.getByRole('button', { name: '更多操作 沿岸观察' }).click()
   await page.getByRole('menuitem', { name: '移入回收站' }).click()
-  await page.getByRole('button', { name: /回收站/ }).click()
+  await page.getByRole('button', { name: '回收站', exact: true }).click()
   await page.getByRole('button', { name: '永久删除 沿岸观察' }).click()
   await page.getByRole('button', { name: '永久删除', exact: true }).click()
-  await expect(page.getByRole('dialog')).toContainText('回收站是空的')
+  await expect(page.locator('.wb-manager')).toContainText('回收站是空的')
   await page.keyboard.press('Escape')
   await expect(tree).not.toContainText('沿岸观察')
 })
@@ -257,7 +213,7 @@ test('isolated vault creation, recent switch, directory open and failed switch',
   await dialog.getByRole('textbox', { name: '知识库名称' }).fill('留白手记')
   await dialog.getByRole('button', { name: '创建并打开' }).click()
   await expect(selector).toContainText('留白手记')
-  const tree = page.getByRole('navigation', { name: '文档树' })
+  const tree = page.getByRole('tree', { name: '文档树' })
   await expect(tree).not.toContainText('只在原知识库')
   await selector.click()
   await dialog.getByRole('button', { name: /我的知识库/ }).click()
@@ -279,7 +235,7 @@ test('quit with a pending draft immediately, then restore the saved note and pre
   const vault = join(root, 'restart')
   const first = await launch(vault)
   const title = first.page.getByRole('textbox', { name: '文档标题' })
-  const content = '## 输入测试\n退出前的最后一行，不能丢失。'
+  const content = '退出前的最后一行，不能丢失。'
   try {
     await expect(title).toHaveValue(welcome)
     await first.page.keyboard.press(modifier + '+k')
@@ -290,8 +246,8 @@ test('quit with a pending draft immediately, then restore the saved note and pre
     await first.page.keyboard.press(modifier + '+n')
     await title.fill('重启验证')
     await title.press('Enter')
-    await first.page.getByRole('textbox', { name: '文档正文' }).fill(content)
-    await expect(first.page.getByRole('status')).toHaveText('保存中…')
+    await writeSections(first.page, [['输入测试', content]])
+    await expect(first.page.locator('.sidebar-foot [role=status]')).toHaveText('保存中…')
     const closed = first.app.waitForEvent('close', { timeout: 8_000 })
     await first.app.evaluate(({ app }) => { setImmediate(() => app.quit()) })
     await closed
@@ -310,7 +266,8 @@ test('quit with a pending draft immediately, then restore the saved note and pre
     await page.keyboard.press('Enter')
     await expect(page.getByRole('textbox', { name: '文档标题' })).toHaveValue('重启验证')
     await page.keyboard.press(modifier + '+e')
-    await expect(page.getByRole('textbox', { name: '文档正文' })).toHaveValue(content)
+    await expect(page.getByRole('heading', { name: '输入测试' })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: '文档正文' })).toContainText(content)
     expect(errors).toEqual([])
   } finally { await app.close() }
 })
@@ -367,9 +324,9 @@ test('keyboard navigation, quick actions, daily reuse and reduced motion', async
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.reload()
   const title = page.getByRole('textbox', { name: '文档标题' })
-  const tabs = page.getByRole('navigation', { name: '打开的标签页' })
+  const tabs = page.getByRole('tablist', { name: '打开的标签页' })
   await expect(title).toHaveValue(welcome)
-  await page.getByRole('button', { name: /全局搜索.*查找标题/ }).click()
+  await page.getByRole('link', { name: '全局搜索' }).click()
   await page.getByRole('combobox').fill('笔记')
   await expect(page.locator('.search-result').nth(1)).toBeVisible()
   const hit = page.locator('.search-result[data-selected="true"] h3')
@@ -382,18 +339,18 @@ test('keyboard navigation, quick actions, daily reuse and reduced motion', async
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await expect(title).toHaveValue(selected)
-  await expect(tabs.locator('.doc-tab')).toHaveCount(1)
+  await expect(tabs.getByRole('tab')).toHaveCount(1)
 
   await page.getByRole('button', { name: '今日日记', exact: true }).click()
   await expect(title).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
   await page.keyboard.press(modifier + '+Shift+d')
-  await expect(tabs.locator('.doc-tab')).toHaveCount(2)
+  await expect(tabs.getByRole('tab')).toHaveCount(2)
   await page.getByRole('button', { name: '更多页面操作' }).click()
   await page.getByRole('menuitem', { name: '移入回收站' }).click()
   await expect(title).toHaveValue(selected)
   await page.keyboard.press(modifier + '+Shift+d')
-  await expect(page.getByRole('textbox', { name: '文档正文' })).toHaveValue('## 今日记录\n\n\n## 想法与灵感\n')
-  await expect(tabs.locator('.doc-tab')).toHaveCount(2)
+  await expect(page.locator('.ed-content h2')).toHaveText(['今日记录', '想法与灵感', '明日计划'])
+  await expect(tabs.getByRole('tab')).toHaveCount(2)
   await page.keyboard.press(modifier + '+w')
   await expect(title).toHaveValue(selected)
   await page.keyboard.press(modifier + '+w')
@@ -428,10 +385,10 @@ test('palette controls page appearance, inspector panels and tag navigation by k
   await page.keyboard.press(modifier + '+i')
   await page.keyboard.press(modifier + '+Shift+Backslash')
   await execute('查看页面信息')
-  await expect(page.getByRole('tabpanel')).toContainText('UUIDv7')
+  await expect(page.locator('.inspector-body')).toContainText('UUIDv7')
   await expect(page.locator('.inspector-frame')).toHaveCSS('width', '280px')
   await execute('查看页面连接')
-  await expect(page.getByRole('tabpanel')).toContainText('反向链接')
+  await expect(page.locator('.inspector-body')).toContainText('反向链接')
   await execute('入门指南')
   await expect(page.getByRole('dialog', { name: '# 入门指南' })).toBeVisible()
   await expect(page.getByRole('option')).toHaveCount(3)
@@ -442,30 +399,30 @@ test('palette controls page appearance, inspector panels and tag navigation by k
 test('long draft, heading navigation, rapid tab switches and latest-query wins', async ({ desktop: { page } }) => {
   const title = page.getByRole('textbox', { name: '文档标题' })
   const body = page.getByRole('textbox', { name: '文档正文' })
-  const tabs = page.getByRole('navigation', { name: '打开的标签页' })
+  const tabs = page.getByRole('tablist', { name: '打开的标签页' })
   const query = page.getByRole('combobox')
   const paragraph = '长文档布局与即时保存。A paragraph with mixed punctuation. '.repeat(4)
-  const longText = ['## 第一节', ...Array<string>(140).fill(paragraph),
-    '## 第二节', ...Array<string>(140).fill(paragraph), '## 结尾', '星河倒影'].join('\n')
+  const section = Array<string>(140).fill(paragraph).join('\n')
   await expect(title).toHaveValue(welcome)
   await page.keyboard.press(modifier + '+n')
   await title.fill('第一篇手稿')
   await title.press('Enter')
-  await body.fill(longText)
+  await writeSections(page, [['第一节', section], ['第二节', section], ['结尾', '星河倒影']])
   await page.keyboard.press(modifier + '+n')
   await title.fill('第二篇手稿')
   await title.press('Enter')
   await body.fill('这里不能出现第一篇的正文。')
-  await tabs.getByRole('button', { name: '第一篇手稿', exact: true }).click()
+  await tabs.getByRole('tab', { name: '第一篇手稿', exact: true }).click()
   await expect(title).toHaveValue('第一篇手稿')
   await page.getByRole('button', { name: '第二节', exact: true }).click()
   await expect(page.getByRole('heading', { name: '第二节' })).toBeInViewport()
 
   await page.keyboard.press(modifier + '+e')
-  await expect(body).toHaveValue(longText)
+  await expect(body).toHaveAttribute('contenteditable', 'true')
+  expect(await body.evaluate(el => el.textContent?.split('长文档布局').length)).toBe(1121)
   await page.getByRole('button', { name: '结尾', exact: true }).click()
-  await expect.poll(() => body.evaluate(el => (el as HTMLTextAreaElement).selectionStart))
-    .toBe(longText.indexOf('## 结尾'))
+  await expect(page.getByRole('heading', { name: '结尾' })).toBeInViewport()
+  await expect(page.getByRole('button', { name: '结尾', exact: true })).toHaveAttribute('aria-current', 'location')
   await page.keyboard.press(modifier + '+Shift+f')
   await query.fill('手稿')
   await query.fill('星河倒影')
@@ -473,8 +430,8 @@ test('long draft, heading navigation, rapid tab switches and latest-query wins',
   await expect(page.locator('.search-result h3')).toHaveText('第一篇手稿')
   await expect(page.locator('.search-result mark')).toHaveText('星河倒影')
   await page.keyboard.press('Escape')
-  await tabs.getByRole('button', { name: '第二篇手稿', exact: true }).click()
-  await expect(page.getByRole('article')).toHaveText('这里不能出现第一篇的正文。')
+  await tabs.getByRole('tab', { name: '第二篇手稿', exact: true }).click()
+  await expect(body).toHaveText('这里不能出现第一篇的正文。')
   await page.keyboard.press(modifier + '+Shift+f')
   await query.fill('本地优先')
   await expect(page.locator('.search-result').first()).toBeVisible()

@@ -1,16 +1,22 @@
-import { useLayoutEffect, useRef, useState, type UIEvent } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { BookOpen, Check, ChevronRight, Clock3, Ellipsis, FilePlus2, FolderOpen, Hash, Image, ImageOff,
-  NotebookPen, PencilLine, Plus, Star, StretchHorizontal, Tags, Trash2 } from 'lucide-react'
+  LayoutTemplate, NotebookPen, PencilLine, Plus, Star, StretchHorizontal, Tags, Trash2 } from 'lucide-react'
 import { displayTitle } from '../../shared/text'
 import { fontFamilies, type DocumentDetail } from '../../shared/types'
-import { usePage, useWorkspace } from '../stores/workspaceStore'
+import { DailyNavigationBar } from '../features/workbench'
+import { isTreePage } from '../stores/workspaceLayout'
+import { useWorkspace } from '../stores/workspaceStore'
 import { fontLabels, formatDate, IconButton, Kbd, MenuAction, MenuSeparator, pageIcons, PageIcon, Popup } from './common'
-import { EditorSurface } from './EditorSurface'
+import { StudioEditor, useDocumentDetail } from './EditorSurface'
 import { MountainCover } from './MountainCover'
 
-function PageToolbar({ page }: { page: DocumentDetail }) {
-  const { status, docs, open, editing, run, settings, patch, trash } = useWorkspace()
+function PageToolbar({ page, active }: { page: DocumentDetail; active: boolean }) {
+  const { open, run, patch, trash } = useWorkspace.getState()
+  const vaultName = useWorkspace(state => state.status?.activeVault.name)
+  const docs = useWorkspace(state => state.docs)
+  const settings = useWorkspace(state => state.settings)
+  const editing = useWorkspace(state => active && state.editing)
   const fontFamily = page.fontFamily ?? settings.fontFamily
   const fullWidth = page.fullWidth ?? settings.fullWidth
   const parents = []
@@ -22,7 +28,7 @@ function PageToolbar({ page }: { page: DocumentDetail }) {
   }
   return <div className="page-toolbar">
     <nav aria-label="面包屑" className="breadcrumbs">
-      <button onClick={() => run('vault')}><FolderOpen size={14} /><span>{status?.activeVault.name}</span></button>
+      <button onClick={() => run('vault')}><FolderOpen size={14} /><span>{vaultName}</span></button>
       {parents.map(item => <span key={item.id} className="parent-crumb"><ChevronRight size={12} />
         <button className="truncate" onClick={() => void open(item.id)}>{displayTitle(item.title)}</button>
       </span>)}
@@ -44,13 +50,14 @@ function PageToolbar({ page }: { page: DocumentDetail }) {
         <Star size={16} fill={page.isFavorite ? 'currentColor' : 'none'} />
       </IconButton>
       <Popup label="页面操作" trigger={<IconButton label="更多页面操作"><Ellipsis size={18} /></IconButton>}>
-        <MenuAction label="新建子页面" hotkey="child" icon={FilePlus2} onSelect={() => run('child')} />
+        {isTreePage(page) && <MenuAction label="新建子页面" hotkey="child" icon={FilePlus2} onSelect={() => run('child')} />}
+        <MenuAction label="存为模板" hotkey="saveTemplate" icon={LayoutTemplate} onSelect={() => run('saveTemplate')} />
         <MenuAction label={page.cover ? '移除封面' : '添加封面'} icon={page.cover ? ImageOff : Image}
           onSelect={() => patch(page.id, { cover: page.cover ? null : 'mountains' }, true)} />
         <MenuAction label={page.isFavorite ? '取消收藏' : '加入收藏'} icon={Star} hotkey="favorite"
           onSelect={() => run('favorite')} />
         <MenuSeparator />
-        <MenuAction label="移入回收站" icon={Trash2} danger onSelect={() => void trash(page.id, 'softDelete')} />
+        <MenuAction label="移入回收站" icon={Trash2} danger onSelect={() => void trash(page.id)} />
       </Popup>
     </div>
   </div>
@@ -73,7 +80,8 @@ function IconPicker({ page }: { page: DocumentDetail }) {
 }
 
 function PageTags({ page }: { page: DocumentDetail }) {
-  const { tags, patch, showModal } = useWorkspace()
+  const { patch, showModal } = useWorkspace.getState()
+  const tags = useWorkspace(state => state.tags)
   const [name, setName] = useState('')
   const names = page.tags.map(tag => tag.name)
 
@@ -105,42 +113,41 @@ function PageTags({ page }: { page: DocumentDetail }) {
   </>
 }
 
-function PageCanvas({ page }: { page: DocumentDetail }) {
-  const { settings, editing, flush, saves, patch } = useWorkspace()
+function PageCanvas({ page, active, tabId }: { page: DocumentDetail; active: boolean; tabId: string }) {
+  const { savePage, patch, selectDate, run, scrollPosition, rememberScroll } = useWorkspace.getState()
+  const scroller = useRef<HTMLDivElement>(null)
+  const settings = useWorkspace(state => state.settings)
+  const editing = useWorkspace(state => active && state.editing)
   const title = useRef<HTMLInputElement>(null)
-  const save = saves[page.id] ?? 'saved'
+  const save = useWorkspace(state => state.saves[page.id] ?? 'saved')
 
   useLayoutEffect(() => {
-    if (editing && !page.title) title.current?.focus()
-  }, [page.id])
+    const top = scrollPosition(tabId)
+    if (top) scroller.current?.scrollTo({ top, behavior: 'instant' })
+    if (active && editing && !page.title) title.current?.focus()
+  }, [tabId, page.id])
 
-  function updateOutline(event: UIEvent<HTMLElement>) {
-    if (editing) return
-    const scroller = event.currentTarget
-    const edge = scroller.getBoundingClientRect().top + 60
-    const headers = [...scroller.querySelectorAll<HTMLElement>('[data-heading]')]
-    if (!headers.length) return
-    const atBottom = scroller.scrollTop > 0 && scroller.clientHeight + scroller.scrollTop >= scroller.scrollHeight - 1
-    const current = atBottom ? headers.at(-1) : headers.findLast(item => item.getBoundingClientRect().top < edge)
-    const index = Number((current ?? headers[0])!.dataset.heading)
-    if (index !== useWorkspace.getState().activeHeading) useWorkspace.setState({ activeHeading: index })
-  }
+  const empty = !page.plainText && page.content.content.every(node => node.type === 'paragraph' && !node.content?.length)
 
   return <>
-    <PageToolbar page={page} />
-    <div className="stage-scroll" onScroll={updateOutline}>
+    <PageToolbar page={page} active={active} />
+    <div ref={scroller} className="stage-scroll" onScroll={event => rememberScroll(tabId, event.currentTarget.scrollTop)}>
       <div className="page-canvas" data-font={page.fontFamily ?? settings.fontFamily}
         data-full={page.fullWidth ?? settings.fullWidth} data-cover={!!page.cover}>
         {page.cover && <MountainCover />}
+        {page.kind === 'daily' && page.dailyKey && <DailyNavigationBar dailyKey={page.dailyKey} onSelectDate={selectDate} />}
         <IconPicker page={page} />
         <input ref={title} className="page-title" aria-label="文档标题" autoComplete="off" spellCheck={false}
           placeholder="未命名文档" maxLength={1024} value={page.title}
-          onChange={event => patch(page.id, { title: event.target.value })} onBlur={() => void flush()}
+          onChange={event => patch(page.id, { title: event.target.value })} onBlur={() => savePage(page.id)}
           onKeyDown={event => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
             event.preventDefault()
             useWorkspace.setState({ editing: true })
-            requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.body-input')?.focus())
+            queueMicrotask(() => {
+              const { editor, activeId } = useWorkspace.getState()
+              if (activeId === page.id && editor && !editor.isDestroyed) editor.commands.focus('start')
+            })
           }} />
         <div className="page-metadata">
           <PageTags page={page} />
@@ -152,9 +159,12 @@ function PageCanvas({ page }: { page: DocumentDetail }) {
             <span className="meta-dot" /><span className="word-count">{page.wordCount.toLocaleString()} 字</span>
           </span>
         </div>
-        <EditorSurface page={page} />
+        <StudioEditor page={page} active={active} />
+        {empty && <button className="use-template" onClick={() => run('templates')}>
+          <LayoutTemplate size={14} />使用模板
+        </button>}
         <div className="page-save caption">
-          {save === 'failed' ? <button className="text-danger" onClick={() => void flush()}>保存失败，点按重试</button>
+          {save === 'failed' ? <button className="text-danger" onClick={() => savePage(page.id)}>保存失败，点按重试</button>
             : save === 'saved' ? <><Check size={13} />已保存至本地</> : '正在保存…'}
         </div>
       </div>
@@ -162,19 +172,23 @@ function PageCanvas({ page }: { page: DocumentDetail }) {
   </>
 }
 
-export function DocumentStage() {
-  const page = usePage()
-  const activeId = useWorkspace(state => state.activeId)
-  const { run } = useWorkspace.getState()
-  return <main className="document-stage">
-    {page ? <PageCanvas key={page.id} page={page} /> : <div className="empty-stage">
-      {activeId ? <p className="text-muted">正在打开文档…</p> : <>
-        <NotebookPen size={36} className="text-accent" />
-        <h1>从一篇笔记开始</h1>
-        <button onClick={() => run('new')}>新建文档<Kbd id="new" /></button>
-        <button onClick={() => run('switcher')}>打开文档<Kbd id="switcher" /></button>
-        <button onClick={() => run('palette')}>命令面板<Kbd id="palette" /></button>
-      </>}
-    </div>}
+export function DocumentStage({ docId, active, tabId }: { docId: string; active: boolean; tabId: string }) {
+  const page = useDocumentDetail(docId)
+  return <main className="document-stage" data-doc={docId}>
+    {page ? <PageCanvas key={page.id} tabId={tabId} page={page} active={active} /> :
+      <p className="empty-stage text-muted">正在打开文档…</p>}
   </main>
+}
+
+export function EmptyStage() {
+  const { run } = useWorkspace.getState()
+  return <div className="document-stage">
+    <div className="empty-stage">
+      <NotebookPen size={36} className="text-accent" />
+      <h1>从一篇笔记开始</h1>
+      <button onClick={() => run('new')}>新建文档<Kbd id="new" /></button>
+      <button onClick={() => run('switcher')}>打开文档<Kbd id="switcher" /></button>
+      <button onClick={() => run('palette')}>命令面板<Kbd id="palette" /></button>
+    </div>
+  </div>
 }

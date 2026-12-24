@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { serveAsset } from '../../src/main/features/editor/assetProtocol'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -51,6 +53,33 @@ describe('local asset service', () => {
   afterEach(() => {
     manager.close()
     rmSync(root, { recursive: true, force: true })
+  })
+
+  it('serves only canonical GETs for a live local UUID and never leaks a path or caches across vaults', async () => {
+    const record = assets.save(image)
+    const file = pathToFileURL(join(manager.vaultRoot, record.relPath)).href
+    const reads: string[] = []
+    const serve = (url: string, method = 'GET') => serveAsset(manager, { url, method }, async path => {
+      reads.push(path)
+      return new Response(bytes)
+    })
+    for (const url of [record.url, record.url + '/']) {
+      const response = await serve(url)
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-type')).toBe('image/png')
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes)
+    }
+    expect((await serve(record.url, 'POST')).status).toBe(404)
+    for (const url of [file, 'hjm-asset://', record.url + ':45', record.url + '/file.png',
+      record.url + '?q', record.url + '#hash', 'hjm-asset://user@' + record.id, 'hjm-asset://' + uuidv7()]) {
+      expect((await serve(url)).status).toBe(404)
+    }
+    const request = { url: record.url, method: 'GET' }
+    expect((await serveAsset(manager, request, async () => { throw new Error(file) })).status).toBe(404)
+    manager.createVault(join(root, 'other'))
+    expect((await serve(record.url)).status).toBe(404)
+    expect(reads).toEqual([file, file])
   })
 
   it('deduplicates by bytes, returns a portable URL and resolves only in the active vault', () => {

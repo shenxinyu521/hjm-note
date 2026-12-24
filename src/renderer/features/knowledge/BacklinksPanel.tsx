@@ -9,6 +9,7 @@ import { Action, PageLabel, Retry } from './ui'
 
 export interface BacklinksPanelProps extends LocalGraphWidgetProps {
   docTitle?: string
+  beforeLink?: () => Promise<boolean>
   onMentionLinked?: (sourceDocId: string) => void
 }
 
@@ -36,7 +37,7 @@ const kinds = {
   embed_block: { Icon: PanelsTopLeft, label: '块嵌入' }
 }
 
-function Connections({ client, docId, docTitle, onMentionLinked, onOpenDocument }: BacklinksPanelProps) {
+function Connections({ client, docId, docTitle, beforeLink, onMentionLinked, onOpenDocument }: BacklinksPanelProps) {
   const load = useCallback(async () => {
     const bridge = getClient(client)
     const [links, title] = await Promise.all([
@@ -57,6 +58,11 @@ function Connections({ client, docId, docTitle, onMentionLinked, onOpenDocument 
     setMessage('')
     setPending(before => [...before, item])
     try {
+      // Finish pending edits in the source pane before rewriting a mention in SQLite.
+      if (beforeLink && !await beforeLink()) {
+        setMessage('文档尚未保存，请先保存后重试。')
+        return
+      }
       const { updated } = await getClient(client).knowledge.linkMention({
         sourceDocId: item.sourceDocId, targetDocId: docId, targetTitle: data.title
       })

@@ -83,7 +83,11 @@ describe('vault lifecycle', () => {
 
   it('creates the vault, seeds the nested welcome guide and keeps short CJK searchable', () => {
     const { activeVault, stats } = manager.initialize()
-    expect(stats.documentCount).toBe(8)
+    const docs = manager.documents.listTree()
+    expect(docs.filter(doc => doc.kind === 'page' || doc.kind === 'daily')).toHaveLength(8)
+    expect(docs.filter(doc => doc.kind === 'template')).toHaveLength(4)
+    expect(docs.filter(doc => doc.kind === 'database_row')).toHaveLength(8)
+    expect(stats.documentCount).toBe(20)
     expect(stats.blockCount).toBeGreaterThan(8)
     expect(stats.dbSizeBytes).toBeGreaterThan(0)
     expect(stats.tagCount).toBe(manager.documents.listTags().length)
@@ -130,7 +134,7 @@ describe('vault lifecycle', () => {
     manager.switchVault(first)
     writeFileSync(join(other.activeVault.path, 'config.json'), '{}')
     expect(() => manager.switchVault(other.activeVault.path)).toThrow()
-    expect(manager.documents.listTree()).toHaveLength(8)
+    expect(manager.documents.listTree()).toHaveLength(20)
     expect(manager.getStatus().activeVault.name).toBe('我的知识库')
   })
 
@@ -175,6 +179,50 @@ describe('vault lifecycle', () => {
     db.close()
     expect(() => manager.switchVault(other.path)).toThrow(/偏好设置/)
     expect(manager.getStatus().activeVault).toEqual(original)
+  })
+
+  it('upgrades an M0 vault atomically without rewriting existing notes or preferences', () => {
+    const original = manager.initialize().activeVault
+    const old = join(root, 'legacy')
+    const id = uuidv7()
+    mkdirSync(join(old, '.hjmnote'), { recursive: true })
+    mkdirSync(join(old, 'assets'))
+    writeFileSync(join(old, 'config.json'), JSON.stringify({
+      id, name: '旧笔记', createdAt: 1, updatedAt: 1, revision: 1, deletedAt: null
+    }))
+    const path = join(old, '.hjmnote', 'vault.db')
+    const legacy = new Connection(path)
+    const sourceId = uuidv7()
+    const targetId = uuidv7()
+    try {
+      migrate(legacy)
+      seedVault(legacy, id)
+      legacy.run('UPDATE vault_settings SET settings_json=?', JSON.stringify({ theme: 'crisp-light' }))
+      const docs = new DocumentRepo(legacy)
+      docs.create({ id: targetId, title: '读书目录' })
+      docs.create({ id: sourceId, title: '批注', plainText: '见 [[读书目录]]' })
+      legacy.exec("CREATE TRIGGER refuse_link BEFORE INSERT ON links BEGIN SELECT RAISE(ABORT, 'unavailable'); END")
+    } finally { legacy.close() }
+
+    expect(() => manager.switchVault(old)).toThrow('unavailable')
+    expect(manager.vaultId).toBe(original.id)
+    const rolledBack = new Connection(path)
+    const source = new DocumentRepo(rolledBack).get(sourceId)!
+    try {
+      expect(rolledBack.get('SELECT seeded FROM vault_settings')).toEqual({ seeded: 1 })
+      expect(rolledBack.all('SELECT id FROM databases')).toEqual([])
+      expect(rolledBack.all("SELECT id FROM documents WHERE kind='template'")).toEqual([])
+      rolledBack.exec('DROP TRIGGER refuse_link')
+    } finally { rolledBack.close() }
+
+    expect(manager.switchVault(old).activeVault.id).toBe(id)
+    expect(manager.getSettings().theme).toBe('crisp-light')
+    expect(manager.documents.get(sourceId)).toEqual(source)
+    expect(manager.documents.get(targetId)?.backlinks).toMatchObject([{ id: sourceId }])
+    expect(manager.db.get('SELECT seeded FROM vault_settings')).toEqual({ seeded: 2 })
+    expect(manager.db.all('SELECT id FROM databases')).toHaveLength(1)
+    expect(manager.db.all("SELECT id FROM documents WHERE kind='template'")).toHaveLength(4)
+    expect(manager.db.all('PRAGMA foreign_key_check')).toEqual([])
   })
 
   it('does not resurrect the guide after intentionally emptying and reopening the vault', () => {

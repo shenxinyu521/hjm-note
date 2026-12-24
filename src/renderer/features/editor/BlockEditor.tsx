@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor, type AnyExtension, type Editor } from '@tiptap/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { X } from 'lucide-react'
@@ -21,6 +21,10 @@ export interface BlockEditorProps {
   docId: string
   initialContent: RichBlockDoc | null
   fallbackMarkdown?: string
+  lineIds?: readonly string[]
+  /** The host owns debouncing, retry and the final close barrier when this hook is present. */
+  onFlush?: (docId: string) => void
+  navigationKey?: object
   editable?: boolean
   extraExtensions?: AnyExtension[]
   onSaveRichContent: (input: SaveRichDocumentInput) => void | Promise<void>
@@ -39,11 +43,12 @@ export function BlockEditor(props: BlockEditorProps) {
 
 function EditorSession(props: BlockEditorProps) {
   const { editable = true } = props
-  const [content] = useState(() => initialRichDoc(props.initialContent, props.fallbackMarkdown))
+  const [content] = useState(() => initialRichDoc(props.initialContent, props.fallbackMarkdown, props.lineIds))
   const [extensions] = useState(() => createBaseExtensions(props.extraExtensions))
-  const migration = useRef(props.initialContent?.content?.length
+  const received = useRef(props.initialContent)
+  const migration = useRef(!props.onFlush && (props.initialContent?.content?.length
     ? props.initialContent.content.some((node, i) => node.attrs?.blockId !== content.content?.[i]?.attrs?.blockId)
-    : !!props.fallbackMarkdown)
+    : !!props.fallbackMarkdown))
   const invalid = useRef(false)
   const composing = useRef(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -60,7 +65,10 @@ function EditorSession(props: BlockEditorProps) {
   const editor = useEditor({
     content, extensions, editable, enableContentCheck: true, shouldRerenderOnTransaction: false,
     editorProps: {
-      attributes: { class: 'ed-content', 'aria-label': '文档正文', 'aria-multiline': 'true', spellcheck: 'false' },
+      attributes: {
+        class: 'ed-content', role: 'textbox', tabindex: '0', 'aria-label': '文档正文',
+        'aria-multiline': 'true', spellcheck: 'false'
+      },
       handleDOMEvents: {
         compositionstart() { composing.current = true; return false },
         compositionend() { composing.current = false; return false },
@@ -108,6 +116,7 @@ function EditorSession(props: BlockEditorProps) {
   }, [props.docId])
   useLayoutEffect(() => {
     editor.setEditable(editable && !invalid.current)
+    editor.view.dom.setAttribute('aria-readonly', String(!editor.isEditable))
     if (editor.isEditable && editor.isInitialized && migration.current) {
       session.update(editor, true)
       migration.current = false
@@ -119,7 +128,24 @@ function EditorSession(props: BlockEditorProps) {
     session.callbacks.current.onEditorReady?.(editor)
     return () => session.callbacks.current.onEditorReady?.(null)
   }, [editor])
-  useDocumentNavigation(editor, props.scrollToBlockId, session)
+  useDocumentNavigation(editor, props.scrollToBlockId, session, props.navigationKey)
+
+  // The same page can be open in a second pane or a row drawer. Mirror only
+  // external snapshots, without replacing the author's selection on each key.
+  useEffect(() => {
+    if (!props.onFlush || invalid.current || received.current === props.initialContent) return
+    received.current = props.initialContent
+    if (props.initialContent?.content === session.lastDraft.current?.content) return
+    const next = initialRichDoc(props.initialContent, props.fallbackMarkdown, props.lineIds)
+    try {
+      if (editor.state.doc.eq(editor.schema.nodeFromJSON(next))) return
+      editor.chain().setMeta('addToHistory', false)
+        .setContent(next, { emitUpdate: false, errorOnInvalidContent: true }).run()
+      session.update(editor, false)
+    } catch {
+      setNotice('其他窗口中的修改包含无法显示的内容，请重新打开文档')
+    }
+  }, [editor, props.initialContent, props.onFlush])
 
   if (invalid.current) return <div className="hjm-editor">
     <div className="ed-error" role="alert">文档包含暂不支持的块，已暂停保存。请启用对应扩展。</div>

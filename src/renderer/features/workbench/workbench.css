@@ -116,7 +116,8 @@
   background: color-mix(in oklch, var(--accent) 3%, transparent);
 }
 .wb-content { flex: 1; min-height: 0; min-width: 0; overflow: auto; outline-offset: -2px; }
-.wb-leaf[data-active=false] .wb-content { color: var(--text-secondary); --text-primary: var(--text-secondary); }
+.wb-leaf[data-active=false] > .wb-strip { opacity: .82; }
+.wb-leaf[data-active=false] > .wb-strip:is(:hover,:focus-within) { opacity: 1; }
 .wb-blank {
   display: grid;
   justify-items: center;
@@ -134,7 +135,8 @@
   display: flex;
   position: relative;
   align-items: center;
-  flex: 0 0 34px;
+  flex: 0 0 38px;
+  transition: opacity 120ms;
   padding-right: 4px;
   gap: 4px;
   border-bottom: 1px solid var(--border-subtle);

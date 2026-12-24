@@ -172,23 +172,30 @@ export class DocumentRepo {
       this.requireDoc(id)
       const now = Date.now()
       // One batch per user action. A previously trashed child stays in its own batch.
-      const rows = this.db.all<{ id: string }>(`WITH RECURSIVE branch(id) AS (
+      const rows = this.db.all<{ id: string; kind: string }>(`WITH RECURSIVE branch(id) AS (
         SELECT id FROM documents WHERE id=?
         UNION ALL SELECT d.id FROM documents d JOIN branch b ON d.parent_id=b.id WHERE d.deleted_at IS NULL
       ) UPDATE documents SET deleted_at=?, updated_at=?, trash_batch=?, revision=revision+1
-        WHERE id IN branch RETURNING id`, id, now, now, uuidv7())
-      for (const item of rows) this.reindex(item.id, false)
+        WHERE id IN branch RETURNING id, kind`, id, now, now, uuidv7())
+      for (const item of rows) {
+        // The same row may be trashed from the board or its full document tab.
+        if (item.kind === 'database_row') {
+          this.db.run(`UPDATE database_rows SET deleted_at=?, updated_at=?, revision=revision+1
+            WHERE doc_id=? AND deleted_at IS NULL`, now, now, item.id)
+        }
+        this.reindex(item.id, false)
+      }
     })
     return { ok: true } as const
   }
 
   private trashBranch(id: string) {
-    return this.db.all<{ id: string; dailyKey: string | null }>(`
-      WITH RECURSIVE branch(id, trash_batch, daily_key) AS (
-        SELECT id, trash_batch, daily_key FROM documents WHERE id=?
-        UNION ALL SELECT d.id, d.trash_batch, d.daily_key FROM documents d JOIN branch b
+    return this.db.all<{ id: string; dailyKey: string | null; kind: string }>(`
+      WITH RECURSIVE branch(id, trash_batch, daily_key, kind) AS (
+        SELECT id, trash_batch, daily_key, kind FROM documents WHERE id=?
+        UNION ALL SELECT d.id, d.trash_batch, d.daily_key, d.kind FROM documents d JOIN branch b
           ON d.parent_id=b.id AND d.trash_batch=b.trash_batch
-      ) SELECT id, daily_key AS dailyKey FROM branch`, id)
+      ) SELECT id, daily_key AS dailyKey, kind FROM branch`, id)
   }
 
   restore(id: string): DocumentDetail {
@@ -202,6 +209,13 @@ export class DocumentRepo {
         // Keep a replacement daily note intact. Recover an older copy as a regular page.
         if (item.dailyKey && this.db.get('SELECT id FROM documents WHERE daily_key=? AND deleted_at IS NULL', item.dailyKey)) {
           this.db.run("UPDATE documents SET daily_key=NULL, kind='page' WHERE id=?", item.id)
+        }
+        if (item.kind === 'database_row') {
+          const row = this.db.get(`UPDATE database_rows SET deleted_at=NULL, updated_at=?, revision=revision+1
+            WHERE doc_id=? AND database_id IN (SELECT id FROM databases WHERE deleted_at IS NULL)
+            RETURNING id`, now, item.id)
+          // A deleted parent database cannot display rows. Keep the recovered content discoverable.
+          if (!row) this.db.run("UPDATE documents SET kind='page' WHERE id=?", item.id)
         }
         this.db.run(`UPDATE documents SET deleted_at=NULL, trash_batch=NULL, updated_at=?,
           revision=revision+1 WHERE id=?`, now, item.id)

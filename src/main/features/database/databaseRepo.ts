@@ -17,8 +17,10 @@ import { normalizeValues, validateProperty, validateView } from './validation'
 
 const ok = { ok: true } as const
 
+type DatabaseSession = Pick<VaultManager, 'db' | 'documents'>
+
 export class DatabaseRepo {
-  constructor(private readonly manager: VaultManager) {}
+  constructor(private readonly manager: DatabaseSession) {}
 
   // Resolve on every operation: IPC handlers outlive a vault switch.
   private get db() { return this.manager.db }
@@ -261,15 +263,12 @@ export class DatabaseRepo {
   deleteRow(id: string) {
     return this.db.transaction(() => {
       const row = requireRow(this.db, id)
-      this.manager.documents.softDelete(row.docId)
-      const now = Date.now()
-      this.db.run('UPDATE database_rows SET deleted_at=?,updated_at=?,revision=revision+1 WHERE id=?', now, now, id)
-      return ok
+      return this.manager.documents.softDelete(row.docId)
     })
   }
 }
 
-export function ensureShowcaseDatabase(manager: VaultManager) {
+export function ensureShowcaseDatabase(manager: DatabaseSession) {
   return manager.db.transaction(() => {
     const repo = new DatabaseRepo(manager)
     const existing = repo.list()[0]

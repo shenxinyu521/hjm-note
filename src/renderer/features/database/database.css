@@ -132,6 +132,18 @@
   backdrop-filter: blur(12px);
 }
 [data-theme='deep-obsidian'] .db-veil { background: oklch(0 0 0 / .32); }
+.db-veil.db-peek-veil {
+  backdrop-filter: none;
+  background: color-mix(in oklch, var(--text-primary) 6%, transparent);
+}
+/* Preserve the board for reference. Frost the transition into the side panel. */
+.db-peek-veil::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(12px);
+  mask-image: linear-gradient(to left, currentColor min(520px, 100vw), transparent min(840px, 100vw));
+}
 .db-drawer {
   z-index: 61;
   inset: 0 0 0 auto;

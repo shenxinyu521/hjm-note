@@ -65,9 +65,11 @@ export function Popover({ anchor, placement = 'bottom-start', children, classNam
       refs.floating.current?.querySelector<HTMLElement>('input,textarea,button:not(:disabled)')?.focus({ preventScroll: true })
     }
   }, [!!anchor, focusFirst, isPositioned, refs])
+  const owner = anchor instanceof Element ? anchor : anchor?.contextElement
+  const portal = owner?.closest<HTMLElement>('[role="dialog"]')
   const rest = reduced ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.97 }
   return <AnimatePresence>
-    {anchor && <FloatingPortal>
+    {anchor && <FloatingPortal root={portal ?? undefined}>
       <div ref={refs.setFloating} className="ed-overlay" style={{
         ...floatingStyles, visibility: middlewareData.hide?.referenceHidden || !isPositioned ? 'hidden' : undefined
       }}>

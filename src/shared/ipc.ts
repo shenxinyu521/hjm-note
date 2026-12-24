@@ -1,3 +1,7 @@
+import type { EditorIpcContract } from './contracts/editor'
+import type { WorkbenchIpcContract } from './contracts/workbench'
+import type { KnowledgeIpcContract } from './contracts/knowledge'
+import type { DatabaseIpcContract } from './contracts/database'
 import type {
   AppSettings, CreateDocumentInput, DocumentDetail, DocumentSummary, SearchHit, SearchOptions,
   TagWithCount, UpdateDocumentInput, VaultStatus
@@ -6,8 +10,9 @@ import type {
 export type MenuCommand =
   | 'new' | 'child' | 'closeTab' | 'nextTab' | 'previousTab' | 'save' | 'palette' | 'switcher'
   | 'search' | 'sidebar' | 'inspector' | 'focus' | 'vault' | 'daily' | 'favorite' | 'theme' | 'edit'
+  | 'splitRight' | 'splitDown' | 'graph' | 'templates' | 'saveTemplate' | 'newDatabase' | 'trashView'
 
-export interface IpcContract {
+export interface IpcContract extends EditorIpcContract, WorkbenchIpcContract, KnowledgeIpcContract, DatabaseIpcContract {
   'vault:getStatus': () => VaultStatus
   'vault:openDirectoryDialog': () => string | null
   'vault:switchVault': (vaultPath: string) => VaultStatus
@@ -42,6 +47,11 @@ export const appEvents = {
 } as const
 
 export interface HjmNoteApi {
+  editor: ApiGroup<'editor'>
+  assets: ApiGroup<'assets'>
+  workbench: ApiGroup<'workbench'>
+  knowledge: ApiGroup<'knowledge'>
+  databases: ApiGroup<'databases'>
   vault: ApiGroup<'vault'>
   documents: ApiGroup<'documents'>
   tags: ApiGroup<'tags'>

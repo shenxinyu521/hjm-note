@@ -1,3 +1,5 @@
+import type { ProseMirrorNode } from './contracts/editor'
+
 export interface Entity {
   id: string
   createdAt: number
@@ -55,14 +57,14 @@ export interface Block extends Entity {
   docId: string
   parentBlockId: string | null
   rank: string
-  type: BlockContent['type']
+  type: string
   plainText: string
-  content: BlockContent
+  content: ProseMirrorNode
 }
 
 export interface Document extends DocumentSummary {
   plainText: string
-  content: { type: 'doc'; content: BlockContent[] }
+  content: { type: 'doc'; content: ProseMirrorNode[] }
 }
 
 export interface DocumentDetail extends Document {

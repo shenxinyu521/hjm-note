@@ -17,7 +17,14 @@ export const commands = {
   daily: ['今日日记', '⇧D'],
   favorite: ['切换收藏', 'D'],
   theme: ['切换主题', '⇧L'],
-  edit: ['切换编辑与阅读', 'E']
+  edit: ['切换编辑与阅读', 'E'],
+  splitRight: ['向右分屏', '⇧R'],
+  splitDown: ['向下分屏', '⇧J'],
+  graph: ['打开知识图谱', 'G'],
+  templates: ['打开模板库', '⇧T'],
+  saveTemplate: ['将当前文档存为模板', '⇧M'],
+  newDatabase: ['新建数据库', '⇧U'],
+  trashView: ['打开回收站', '⇧Y']
 } as const satisfies Record<MenuCommand, readonly [string, string]>
 
 export const commandIds = Object.keys(commands) as MenuCommand[]

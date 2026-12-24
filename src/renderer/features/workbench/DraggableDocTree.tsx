@@ -139,6 +139,22 @@ export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocume
     } else if (virtual && index >= 0) viewport.scrollToIndex(index)
   })
 
+  // A jump from a tab, backlink or search result reveals its path without
+  // re-opening folders that the user later collapses by hand.
+  useLayoutEffect(() => {
+    if (!activeId) return
+    const ancestors = new Set<string>()
+    let parent = tree.byId.get(activeId)?.parentId
+    while (parent && !ancestors.has(parent)) {
+      ancestors.add(parent)
+      parent = tree.byId.get(parent)?.parentId
+    }
+    setCollapsed(previous => {
+      if (![...ancestors].some(id => previous.has(id))) return previous
+      return new Set([...previous].filter(id => !ancestors.has(id)))
+    })
+  }, [activeId])
+
   function toggle(id: string) {
     setCollapsed(previous => {
       const next = new Set(previous)

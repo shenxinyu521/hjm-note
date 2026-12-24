@@ -32,9 +32,7 @@ export interface Target {
 
 export function getClient(client?: KnowledgeClient): KnowledgeClient {
   if (client) return client
-  const bridge: typeof window.hjmnote & { knowledge?: KnowledgeApi } = window.hjmnote
-  if (!bridge?.knowledge) throw new Error('知识库连接暂不可用')
-  return { documents: bridge.documents, knowledge: bridge.knowledge }
+  return window.hjmnote
 }
 
 const listeners = new Set<() => void>()
