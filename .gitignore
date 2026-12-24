@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+out/
+dist/
+release/
+*.tsbuildinfo
+
+# Test & QA artifacts
+artifacts/
+test-results/
+playwright-report/
+coverage/
+
+# Local vaults & databases
+.hjmnote/
+*.db
+*.db-shm
+*.db-wal
+
+# OS & Editor
+.DS_Store
+*.log
+.env
+.env.local
