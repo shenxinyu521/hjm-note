@@ -84,7 +84,7 @@ export function Editable({ value, onCommit, className = '', label, placeholder, 
     }
   }
   const props = {
-    value: draft ?? value, placeholder, 'aria-label': label, maxLength, autoFocus, inputMode,
+    value: draft ?? value, placeholder, 'aria-label': label, 'data-commit-on-blur': '', maxLength, autoFocus, inputMode,
     className: `db-edit ${className}`, onKeyDown: keydown,
     onBlur: (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const text = event.currentTarget.value

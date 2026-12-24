@@ -22,7 +22,16 @@ export default defineConfig({
       rolldownOptions: {
         output: {
           codeSplitting: {
-            groups: [{ name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ }]
+            groups: [
+              { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: 'prosemirror', test: /node_modules[\\/](prosemirror-[^\\/]+|orderedmap|w3c-keyname|rope-sequence)[\\/]/ },
+              { name: 'editor', test: /node_modules[\\/]@tiptap[\\/]/ },
+              { name: 'math', test: /node_modules[\\/]katex[\\/]/ },
+              { name: 'highlight', test: /node_modules[\\/](lowlight|highlight\.js)[\\/]/ },
+              { name: 'motion', test: /node_modules[\\/](framer-motion|motion|motion-dom|motion-utils)[\\/]/ },
+              { name: 'controls', test: /node_modules[\\/](@dnd-kit|@floating-ui|@radix-ui|@tanstack|cmdk|lucide-react)[\\/]/ },
+              { name: 'validation', test: /node_modules[\\/]zod[\\/]/ }
+            ]
           }
         }
       }

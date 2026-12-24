@@ -32,15 +32,16 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
-  background: oklch(0 0 0 / .17);
-  backdrop-filter: blur(4px);
+  z-index: var(--layer-modal);
+  background: color-mix(in oklch, var(--text-primary) 12%, transparent);
+  backdrop-filter: blur(12px);
   -webkit-app-region: no-drag;
 }
-[data-theme='deep-obsidian'] .backdrop { background: oklch(0 0 0 / .42); }
+[data-theme='deep-obsidian'] .backdrop { background: color-mix(in oklch, var(--bg-sidebar) 56%, transparent); }
 .modal {
   position: fixed;
-  z-index: 51;
+  z-index: calc(var(--layer-modal) + 1);
+  border-radius: var(--radius-dialog);
   top: clamp(48px, 14vh, 180px);
   inset-inline: 0;
   width: min(592px, 90vw);
@@ -192,7 +193,7 @@ mark {
   position: fixed;
   inset: auto 0 24px;
   margin: 0 auto;
-  z-index: 60;
+  z-index: calc(var(--layer-modal) + 2);
   width: fit-content;
   max-width: 480px;
   color: var(--danger);

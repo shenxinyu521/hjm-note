@@ -1,52 +1,80 @@
 import { Command } from 'cmdk'
 import {
-  CalendarDays, Check, ChevronsLeftRight, Command as CommandIcon, FilePlus2, Files, FolderOpen,
+  Table2, Check, ChevronsLeftRight, Command as CommandIcon, FilePlus2, Files, FolderOpen,
   Hash, Image, ImageOff, ListTree, Maximize, Moon, PanelLeft, PanelRight, PenLine, Plus, Save, Search, Star,
-  StretchHorizontal, Trash2, Type, Undo2, X, type LucideIcon
+  StretchHorizontal, Trash2, Type, X, type LucideIcon
 } from 'lucide-react'
 import { commands } from '../../shared/commands'
 import type { MenuCommand } from '../../shared/ipc'
 import { displayTitle } from '../../shared/text'
 import { fontFamilies, themes } from '../../shared/types'
 import { usePage, useWorkspace, type Modal } from '../stores/workspaceStore'
-import { fontLabels, IconButton, inspectorPanels, Kbd, PageIcon, themeInfo } from './common'
+import { editorCommands, runEditorCommand } from '../features/editor'
+import { KnowledgeCommands } from '../features/knowledge'
+import { WorkbenchCommands } from '../features/workbench'
+import { isTreePage } from '../stores/workspaceLayout'
+import { fontLabels, inspectorPanels, Kbd, PageIcon, themeInfo } from './common'
 import { EscapeKey, ModalFrame, ModalKeys } from './Modal'
 
-type Mode = Exclude<Modal, 'search' | 'vault'>
+type Mode = Exclude<Modal, 'search' | 'vault' | 'templates' | 'saveTemplate'>
 const titles: Record<Mode, string> = {
   palette: '命令面板', switcher: '快速切换', all: '全部文档', favorites: '收藏夹',
-  trash: '回收站', tag: '标签', purge: '永久删除文档'
+  tag: '标签'
 }
 
 const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [MenuCommand, LucideIcon, string][] }> = [
   { label: '常用操作', entries: [
     ['new', FilePlus2, 'new document page'], ['child', Plus, 'new child'], ['search', Search, 'search'],
-    ['switcher', ChevronsLeftRight, 'open switcher'], ['daily', CalendarDays, 'daily']
+    ['switcher', ChevronsLeftRight, 'open switcher'], ['newDatabase', Table2, 'new database']
   ] },
   { label: '工作区', entries: [
     ['sidebar', PanelLeft, 'sidebar'], ['inspector', PanelRight, 'inspector'], ['focus', Maximize, 'focus'],
-    ['vault', FolderOpen, 'vault'], ['theme', Moon, 'theme']
-  ] },
-  { label: '当前文档', requiresPage: true, entries: [
-    ['edit', PenLine, 'edit preview'], ['favorite', Star, 'favorite'], ['save', Save, 'save'],
+    ['vault', FolderOpen, 'vault'], ['theme', Moon, 'theme'],
     ['previousTab', ChevronsLeftRight, 'previous tab'], ['nextTab', ChevronsLeftRight, 'next tab'],
     ['closeTab', X, 'close tab']
+  ] },
+  { label: '当前文档', requiresPage: true, entries: [
+    ['edit', PenLine, 'edit preview'], ['favorite', Star, 'favorite'], ['save', Save, 'save']
   ] }
 ]
 
 function Actions() {
-  const { run, showModal, settings, updateSettings, trash, patch, tags } = useWorkspace()
+  const { run, showModal, settings, updateSettings, trash, patch, tags, docs, selectDate, move, editor, databaseCommands } = useWorkspace()
   const page = usePage()
+  const close = () => showModal(null)
   return <>
     {actionGroups.map(group => <Command.Group heading={group.label} key={group.label}>
       {group.entries.map(([id, Icon, english]) => {
-        if (!page && (id === 'child' || group.requiresPage)) return null
+        if ((!page && group.requiresPage) || (id === 'child' && (!page || !isTreePage(page)))) return null
         const label = commands[id][0]
         return <Command.Item key={id} value={label} keywords={english.split(' ')} onSelect={() => run(id)}>
           <Icon size={16} /><span className="grow">{label}</span><Kbd id={id} />
         </Command.Item>
       })}
     </Command.Group>)}
+    {!editor && !!databaseCommands.length && <Command.Group heading="当前数据库">
+      {databaseCommands.map(item => <Command.Item key={item.id} value={item.label} onSelect={() => {
+        close()
+        requestAnimationFrame(item.run)
+      }}><Table2 size={16} />{item.label}</Command.Item>)}
+    </Command.Group>}
+    <WorkbenchCommands onDismiss={close} documents={docs.filter(isTreePage)} onSelectDate={selectDate}
+      onMove={input => { void move(input).catch(error => useWorkspace.setState({ error: String(error) })) }}
+      onTemplates={() => run('templates')} onSaveAsTemplate={() => run('saveTemplate')}
+      onTrash={() => run('trashView')} onFavorites={() => showModal('favorites')} />
+    <KnowledgeCommands editor={editor} onClose={close} onOpenGlobalGraph={() => run('graph')}
+      onOpenBacklinks={page ? () => {
+        useWorkspace.setState({ panel: 'links', focus: false })
+        if (!settings.inspectorOpen) updateSettings({ inspectorOpen: true })
+      } : undefined} />
+    {editor?.isEditable && <Command.Group heading="编辑内容块">
+      {editorCommands.map(([key, label, Icon, aliases, hint]) => <Command.Item key={key}
+        value={'内容块 ' + label} keywords={aliases.split(' ')} onSelect={() => {
+          close()
+          if (!editor.isDestroyed) runEditorCommand(editor, key, undefined, () =>
+            editor.view.dom.closest('.hjm-editor')?.querySelector<HTMLInputElement>('input[type=file]')?.click())
+        }}><Icon size={16} /><span className="grow">{label}</span><kbd>{hint}</kbd></Command.Item>)}
+    </Command.Group>}
     <Command.Group heading="外观">
       {themes.map(theme => {
         const { Icon, label } = themeInfo[theme]
@@ -89,9 +117,7 @@ function Actions() {
     </Command.Group>}
     <Command.Group heading="浏览">
       <Command.Item onSelect={() => showModal('all')}><Files size={16} />全部文档</Command.Item>
-      <Command.Item onSelect={() => showModal('favorites')}><Star size={16} />收藏夹</Command.Item>
-      <Command.Item onSelect={() => showModal('trash')}><Trash2 size={16} />打开回收站</Command.Item>
-      {page && <Command.Item onSelect={() => void trash(page.id, 'softDelete')}>
+      {page && <Command.Item onSelect={() => void trash(page.id)}>
         <Trash2 size={16} />移入回收站
       </Command.Item>}
     </Command.Group>
@@ -105,31 +131,19 @@ function Actions() {
 }
 
 export function CommandPalette({ mode }: { mode: Mode }) {
-  const { docs, tags, target, activeId, open, trash, showModal } = useWorkspace()
+  const { docs, tags, target, activeId, open, databases, openDatabase } = useWorkspace()
   const title = mode === 'tag' ? '# ' + (tags.find(tag => tag.id === target)?.name ?? '标签') : titles[mode]
   const palette = mode === 'palette'
-  const trashed = mode === 'trash'
   const byId = new Map(docs.map(doc => [doc.id, doc]))
   const pages = docs.filter(doc => {
-    if (trashed) return doc.deletedAt !== null
+    if (doc.kind === 'template') return false
     if (doc.deletedAt !== null) return false
     if (mode === 'favorites') return doc.isFavorite
     if (mode === 'tag') return doc.tags.some(tag => tag.id === target)
     return true
   })
-  if (mode === 'switcher' || trashed) {
+  if (mode === 'switcher') {
     pages.sort((a, b) => b.updatedAt - a.updatedAt)
-  }
-  if (mode === 'purge') {
-    const page = docs.find(item => item.id === target)
-    return <ModalFrame title={title} className="vault-modal">
-      <h2>永久删除「{displayTitle(page?.title ?? '')}」？</h2>
-      <p className="my-4 text-secondary">这篇文档和与它一同移入回收站的子页面将被永久删除，无法恢复。</p>
-      <div className="flex justify-end gap-2">
-        <button className="action" onClick={() => showModal('trash')}>取消</button>
-        <button className="action destructive" onClick={() => target && void trash(target, 'permanentDelete')}>永久删除</button>
-      </div>
-    </ModalFrame>
   }
   return <ModalFrame title={title}>
     <Command label={title} loop>
@@ -139,30 +153,28 @@ export function CommandPalette({ mode }: { mode: Mode }) {
         <EscapeKey />
       </div>
       <Command.List>
-        <Command.Empty>{!pages.length && !palette ? trashed ? '回收站是空的' : '这里还没有文档' : '没有匹配的结果'}</Command.Empty>
+        <Command.Empty>{!pages.length && !palette ? '这里还没有文档' : '没有匹配的结果'}</Command.Empty>
         {palette && <Actions />}
         <Command.Group heading={palette ? '跳转到文档' : title}>
           {pages.map(page => {
             const name = displayTitle(page.title)
             const parent = page.parentId ? byId.get(page.parentId) : undefined
-            return <Command.Item key={page.id} value={page.id} keywords={[name]} onSelect={() =>
-              trashed ? void trash(page.id, 'restore') : void open(page.id)}>
+            return <Command.Item key={page.id} value={page.id} keywords={[name]} onSelect={() => void open(page.id)}>
               <PageIcon icon={page.icon} />
               <span className="min-w-0 grow truncate">{name}</span>
               {parent && <span className="caption max-w-40 truncate text-secondary">{displayTitle(parent.title)}</span>}
               {page.id === activeId && <Check size={15} />}
-              {trashed && <>
-                <span className="caption flex items-center gap-1 text-secondary"><Undo2 size={13} />恢复</span>
-                <IconButton label={'永久删除 ' + name} className="delete-button" onClick={event => {
-                  event.stopPropagation()
-                  showModal('purge', page.id)
-                }}><Trash2 size={14} /></IconButton>
-              </>}
             </Command.Item>
           })}
         </Command.Group>
+        {(palette || mode === 'switcher') && databases.length > 0 && <Command.Group heading="跳转到数据库">
+          {databases.map(db => <Command.Item key={db.id} value={db.id}
+            keywords={[db.title || '未命名数据库', 'database']} onSelect={() => openDatabase(db.id)}>
+            <Table2 size={16} /><span className="truncate">{db.title || '未命名数据库'}</span>
+          </Command.Item>)}
+        </Command.Group>}
       </Command.List>
-      <ModalKeys action={trashed ? '恢复' : palette ? '执行' : '打开'}>{title}</ModalKeys>
+      <ModalKeys action={palette ? '执行' : '打开'}>{title}</ModalKeys>
     </Command>
   </ModalFrame>
 }

@@ -7,7 +7,7 @@ import { Connection } from '../db/connection'
 import { migrate } from '../db/migrations'
 import { DocumentRepo } from '../db/repositories/documentRepo'
 import { SearchRepo } from '../db/repositories/searchRepo'
-import { seedVault } from './seed'
+import { seedStudio, seedVault } from './seed'
 
 interface Session {
   vault: Vault
@@ -124,9 +124,12 @@ export class VaultManager {
       migrate(db)
       const identity = db.get<{ id: string }>('SELECT id FROM vault_settings LIMIT 1')
       if (identity && identity.id !== vault.id) throw new Error('知识库配置与数据库不匹配')
-      seedVault(db, vault.id)
       const next = { vault, db, documents: new DocumentRepo(db), search: new SearchRepo(db) }
-      readSettings(next)
+      db.transaction(() => {
+        seedVault(db, vault.id)
+        readSettings(next)
+        seedStudio(next, vault.id)
+      })
       const recent = [vault, ...this.recent.filter(item => item.path !== vault.path)].slice(0, 10)
       const status = this.status(next, recent)
       // Never close the old database until the replacement has opened and passed its migrations.

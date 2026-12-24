@@ -1,124 +1,91 @@
-import { Fragment, useLayoutEffect, useRef, type MouseEvent } from 'react'
-import { ArrowUpRight, Command, FilePlus2, Search, ArrowRightLeft, type LucideIcon } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import type { Editor } from '@tiptap/react'
+import type { OutlineHeading } from '../../shared/contracts/editor'
 import type { DocumentDetail } from '../../shared/types'
-import { outline, parseLine } from '../../shared/text'
+import { BlockEditor } from '../features/editor'
+import { createKnowledgeExtensions } from '../features/knowledge'
 import { useWorkspace } from '../stores/workspaceStore'
-import { Kbd } from './common'
 
-const actions = { new: FilePlus2, switcher: ArrowRightLeft, search: Search, palette: Command } satisfies Record<string, LucideIcon>
-
-function Inline({ text }: { text: string }) {
-  const docs = useWorkspace(state => state.docs)
-  const { open } = useWorkspace.getState()
-  return text.split(/(\[\[.+?\]\]|\*\*.+?\*\*|`[^`]+`)/g).map((part, i) => {
-    if (i % 2 === 0) return <Fragment key={i}>{part}</Fragment>
-    if (part.startsWith('`')) return <kbd key={i}>{part.slice(1, -1)}</kbd>
-    const label = part.slice(2, -2)
-    if (part.startsWith('**')) return <strong key={i}>{label}</strong>
-    const page = docs.find(item => item.title === label && item.deletedAt === null)
-    return page
-      ? <button key={i} className="wiki-link" onClick={() => void open(page.id)}>{label}<ArrowUpRight size={13} /></button>
-      : <span className="text-secondary" key={i}>{label}</span>
-  })
+export function useDocumentDetail(id: string) {
+  const page = useWorkspace(state => state.details[id])
+  const load = useWorkspace(state => state.load)
+  useEffect(() => {
+    if (!page) void load(id)
+  }, [id, !!page, load])
+  return page
 }
 
-function PreviewLine({ line, index }: { line: string; index: number }) {
-  const run = useWorkspace(state => state.run)
-  const block = parseLine(line)
-  if (block.type === 'heading') {
-    const Heading = block.level === 1 ? 'h1' : block.level === 2 ? 'h2' : 'h3'
-    return <Heading data-line={index} data-heading={index}><Inline text={block.text} /></Heading>
-  }
-  const action = /^- \[(.+?)\]\(action:(new|switcher|search|palette)\)\s*(.*)$/.exec(line)
-  if (action) {
-    const id = action[2] as keyof typeof actions
-    const Icon = actions[id]
-    return <button className="guide-action" data-line={index} onClick={() => run(id)}>
-      <Icon size={16} /><strong>{action[1]}</strong><span>{action[3]}</span><Kbd id={id} />
-    </button>
-  }
-  if (line.startsWith('- ')) return <div className="bullet" data-line={index}><Inline text={line.slice(2)} /></div>
-  if (!line.trim()) return <div data-line={index} className="blank-line" />
-  return <p data-line={index}><Inline text={line} /></p>
+export function RowDocument({ docId }: { docId: string }) {
+  const page = useDocumentDetail(docId)
+  return page ? <StudioEditor page={page} embedded /> : <p className="empty-hint">正在打开正文…</p>
 }
 
-/** M0's replaceable editing boundary. The persisted source of truth is the lossless Markdown text. */
-export function EditorSurface({ page }: { page: DocumentDetail }) {
-  const editing = useWorkspace(state => state.editing)
-  const jump = useWorkspace(state => state.jump)
-  const { patch, flush } = useWorkspace.getState()
-  const input = useRef<HTMLTextAreaElement>(null)
-  const surface = useRef<HTMLDivElement>(null)
-  const caret = useRef<number | null>(null)
+interface Props {
+  page: DocumentDetail
+  active?: boolean
+  embedded?: boolean
+}
+
+export function StudioEditor({ page, active = false, embedded = false }: Props) {
+  const id = page.id
+  const { run, saveRich, savePage, navigate, createLinkedPage } = useWorkspace.getState()
+  const editable = useWorkspace(state => embedded || (active && state.editing))
+  const jump = useWorkspace(state => active ? state.jump : null)
+  const editor = useRef<Editor | null>(null)
+  const headings = useRef<OutlineHeading[]>([])
+  const current = useRef<string | null>(null)
+  const extensions = useMemo(() => createKnowledgeExtensions({
+    docId: id, onOpenDocument: navigate, onCreateDocument: createLinkedPage,
+    onError: error => useWorkspace.setState({ error })
+  }), [id, navigate, createLinkedPage])
+  const lineIds = useMemo(() => page.blocks.map(block => block.id), [page.blocks])
 
   useLayoutEffect(() => {
-    if (!editing || !input.current) return
-    const field = input.current
-    if (document.activeElement?.getAttribute('aria-label') === '文档标题') return
-    field.focus({ preventScroll: true })
-    const offset = caret.current ?? field.value.length
-    field.setSelectionRange(offset, offset)
-    caret.current = null
-  }, [editing, page.id])
+    if (!active) return
+    useWorkspace.setState({ editor: editor.current, headings: headings.current, activeHeading: current.current })
+  }, [active, id])
+  useEffect(() => {
+    if (!active || !jump || jump.blockId !== null) return
+    editor.current?.view.dom.closest('.stage-scroll')?.scrollTo({
+      top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+    })
+  }, [active, jump])
 
-  useLayoutEffect(() => {
-    if (!jump || !surface.current) return
-    const scroller = surface.current.closest('.stage-scroll')
-    if (jump.index < 0) scroller?.scrollTo({ top: 0 })
-    else if (input.current) {
-      const field = input.current
-      const offset = field.value.split('\n').slice(0, jump.index).join('\n').length + (jump.index ? 1 : 0)
-      field.focus({ preventScroll: true })
-      field.setSelectionRange(offset, offset)
-      const copy = field.cloneNode(false) as HTMLTextAreaElement
-      copy.value = field.value.slice(0, offset) + ' '
-      copy.style.cssText = 'position:absolute;visibility:hidden;min-height:0;width:' + field.clientWidth + 'px'
-      field.after(copy)
-      const height = copy.clientHeight
-      copy.remove()
-      if (scroller) scroller.scrollTop += field.getBoundingClientRect().top - scroller.getBoundingClientRect().top + height - 52
-    } else {
-      surface.current.querySelector('[data-line="' + jump.index + '"]')?.scrollIntoView({ block: 'start' })
-    }
-    useWorkspace.setState({ jump: null })
-  }, [jump])
-
-  function startEditing(event: MouseEvent) {
-    if (!(event.target instanceof Element) || event.target.closest('button') || window.getSelection()?.toString()) return
-    const line = event.target.closest<HTMLElement>('[data-line]')
-    if (line) {
-      const lines = page.plainText.split('\n')
-      const index = Number(line.dataset.line)
-      const start = lines.slice(0, index).join('\n').length + (index ? 1 : 0)
-      const source = lines[index] ?? ''
-      const range = document.caretRangeFromPoint(event.clientX, event.clientY)
-      if (range && line.contains(range.startContainer)) {
-        const prefix = document.createRange()
-        prefix.selectNodeContents(line)
-        prefix.setEnd(range.startContainer, range.startOffset)
-        caret.current = start + Math.max(0, source.indexOf(line.textContent ?? '')) + prefix.toString().length
-      } else caret.current = start + source.length
-    }
-    useWorkspace.setState({ editing: true })
-  }
-
-  return <div className="editor-surface" ref={surface}>
-    {editing ? <textarea className="body-input" aria-label="文档正文" ref={input}
-      spellCheck={false} placeholder="写下你的想法…  输入 ## 和空格添加小标题" rows={1}
-      value={page.plainText} onChange={event => patch(page.id, { plainText: event.currentTarget.value })}
-      onBlur={() => void flush()} onSelect={event => {
-        const field = event.currentTarget
-        const line = field.value.slice(0, field.selectionStart).split('\n').length - 1
-        const current = outline(field.value).findLast(heading => heading.index <= line)
-        const index = current?.index ?? null
-        if (index !== useWorkspace.getState().activeHeading) useWorkspace.setState({ activeHeading: index })
-      }} /> :
-      <article className="markdown" aria-label="文档正文预览" tabIndex={0}
-        onClick={startEditing} onKeyDown={event => {
-          if (event.key === 'Enter' && event.target === event.currentTarget) useWorkspace.setState({ editing: true })
-        }}>
-        {page.plainText ? page.plainText.split('\n').map((line, index) => <PreviewLine key={index} line={line} index={index} />)
-          : <p className="text-muted">写下你的想法…</p>}
-      </article>}
-  </div>
+  return <article aria-label={embedded ? '记录正文' : '文档内容'} className="studio-editor"
+    onKeyDown={event => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing || editable || event.key !== 'Enter' ||
+        event.target !== editor.current?.view.dom) return
+      event.preventDefault()
+      run('edit')
+    }}
+    onClick={event => {
+      if (embedded || editable || !editor.current || !window.getSelection()?.isCollapsed ||
+        !(event.target instanceof Element) || event.target.closest('a,button,input,[role=link]')) return
+      const view = editor.current
+      const position = view.view.posAtCoords({ left: event.clientX, top: event.clientY })
+      useWorkspace.setState({ editing: true })
+      requestAnimationFrame(() => {
+        if (!view.isDestroyed) view.commands.focus(position?.pos ?? 'end', { scrollIntoView: false })
+      })
+    }}>
+    <BlockEditor docId={id} editable={editable} initialContent={page.content} lineIds={lineIds}
+      fallbackMarkdown={page.plainText} extraExtensions={extensions}
+      onSaveRichContent={saveRich} onFlush={savePage} onUploadAsset={window.hjmnote.assets.save}
+      onGuideAction={run} scrollToBlockId={jump?.blockId} navigationKey={jump ?? undefined}
+      onEditorReady={instance => {
+        const previous = editor.current
+        editor.current = instance
+        if ((active || embedded) && (instance || useWorkspace.getState().editor === previous)) {
+          useWorkspace.setState({ editor: instance })
+        }
+      }}
+      onOutlineChange={next => {
+        headings.current = next
+        if (active) useWorkspace.setState({ headings: next })
+      }}
+      onActiveHeadingChange={blockId => {
+        current.current = blockId
+        if (active) useWorkspace.setState({ activeHeading: blockId })
+      }} />
+  </article>
 }

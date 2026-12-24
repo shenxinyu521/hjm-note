@@ -170,7 +170,10 @@ function renderMenu(block: boolean, options: KnowledgeOptions, close: () => void
       const host = document.createElement('div')
       host.className = 'kn-floating'
       root = createRoot(host)
-      unmount = props.mount(host)
+      // Keep the picker in the row drawer's focus and pointer scope.
+      props.editor.view.dom.closest('[role="dialog"]')?.appendChild(host)
+      const dispose = props.mount(host)
+      unmount = () => { dispose(); host.remove() }
       index = 0
       embed = props.text.startsWith('!')
       current = props

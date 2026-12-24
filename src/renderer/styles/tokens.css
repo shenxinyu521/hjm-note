@@ -53,6 +53,8 @@
 }
 
 :root {
+  /* Shell dialogs must clear row drawers, editor popovers and image previews. */
+  --layer-modal: 100;
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --font-sans: -apple-system, "SF Pro Display", "PingFang SC", "Noto Sans SC", sans-serif;
   --font-serif: "New York", "Iowan Old Style", "Songti SC", "Noto Serif SC", Georgia, serif;

@@ -92,7 +92,6 @@ export function ensureBuiltInTemplates(db: Connection) {
 }
 
 export function listTemplates(manager: VaultManager) {
-  ensureBuiltInTemplates(manager.db)
   return manager.documents.listTree().filter(document => document.kind === 'template')
 }
 
@@ -177,7 +176,6 @@ export function saveAsTemplate(manager: VaultManager, input: SaveAsTemplateInput
   return manager.db.transaction(() => {
     const source = manager.documents.get(input.docId)
     if (!source || source.deletedAt !== null) throw new Error('文档不存在或已移入回收站')
-    ensureBuiltInTemplates(manager.db)
     return createCopy(manager, source, {
       kind: 'template', title: input.title?.trim() || displayTitle(source.title)
     })

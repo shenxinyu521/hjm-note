@@ -17,6 +17,8 @@ export interface SplitWorkbenchProps {
   vaultId?: string
   /** Set only when the workbench itself occupies the macOS title rail. */
   trafficLightClearance?: boolean
+  leading?: ReactNode
+  trailing?: ReactNode
 }
 
 interface BranchProps extends SplitWorkbenchProps {
@@ -26,7 +28,7 @@ interface BranchProps extends SplitWorkbenchProps {
 }
 
 const Leaf = memo(function Leaf({ pane, store, drag, multiple, renderTabContent, renderEmptyPane,
-  trafficLightClearance, onNewTab }: BranchProps & { pane: PaneLeaf }) {
+  trafficLightClearance, leading, trailing, onNewTab }: BranchProps & { pane: PaneLeaf }) {
   const active = store(state => state.activePaneId === pane.id)
   const selected = pane.tabs.find(tab => tab.id === pane.activeTabId)
   const [insert, setInsert] = useState<number | null>(null)
@@ -70,7 +72,7 @@ const Leaf = memo(function Leaf({ pane, store, drag, multiple, renderTabContent,
       store.getState().moveTab(source.paneId, pane.id, source.tabId, index - Number(adjust))
     }}>
     <PaneTabs pane={pane} panelId={panelId} store={store} drag={drag} insert={insert} multiple={multiple}
-      trafficLightClearance={trafficLightClearance} onNewTab={onNewTab} />
+      trafficLightClearance={trafficLightClearance} leading={leading} trailing={trailing} onNewTab={onNewTab} />
     <div id={panelId} className="wb-content" role="tabpanel" aria-label={selected?.title || '页面内容'}
       tabIndex={0} key={selected?.id ?? pane.id}>
       {selected ? renderTabContent(selected, active) : renderEmptyPane?.(pane.id) ??
@@ -111,7 +113,7 @@ function Split({ split, ...props }: BranchProps & { split: PaneSplit }) {
 
   return <div className="wb-split" ref={track} data-direction={split.direction} data-resizing={dragging}>
     <motion.div className="wb-part" style={{ flexGrow: fraction }}>
-      <Branch node={split.first} {...props} />
+      <Branch node={split.first} {...props} trailing={horizontal ? undefined : props.trailing} />
     </motion.div>
     <div role="separator" className="wb-sash" tabIndex={0} aria-label={horizontal ? '调整左右分屏' : '调整上下分屏'}
       aria-orientation={horizontal ? 'vertical' : 'horizontal'} aria-valuemin={15} aria-valuemax={85}
@@ -157,7 +159,8 @@ function Split({ split, ...props }: BranchProps & { split: PaneSplit }) {
       }}
       onLostPointerCapture={cancel} onPointerCancel={cancel} />
     <motion.div className="wb-part" style={{ flexGrow: rest }}>
-      <Branch node={split.second} {...props} trafficLightClearance={false} />
+      <Branch node={split.second} {...props} trafficLightClearance={false} leading={undefined}
+        trailing={horizontal ? props.trailing : undefined} />
     </motion.div>
   </div>
 }

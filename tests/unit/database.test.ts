@@ -24,6 +24,8 @@ afterEach(() => {
 
 describe('database storage', () => {
   it('persists metadata, ordered fields, views, config and revisions, enforcing a single title and a usable view', () => {
+    const [showcase] = repo.list()
+    repo.delete(showcase!.id)
     const docId = manager.documents.create({ title: '项目' }).id
     const initial = repo.create({ title: '事项', docId, icon: 'file', description: '每周' })
     const { id } = initial.database
@@ -106,6 +108,26 @@ describe('database storage', () => {
     expect(() => repo.updateRow(row.id, { title: '不能复活' })).toThrow()
   })
 
+  it('restores trashed rows and their properties together, even after deleting from the document tab', () => {
+    const id = repo.create({ title: '归档' }).database.id
+    const field = repo.addProperty(id, { type: 'number', name: '书架' })
+    const row = repo.createRow(id, { title: '档案编号', values: { [field.id]: 7 }, plainText: '档案简介' })
+    repo.deleteRow(row.id)
+    expect(manager.documents.restore(row.docId).kind).toBe('database_row')
+    expect(repo.get(id)?.rows).toMatchObject([{ id: row.id, values: row.values, revision: 3 }])
+    manager.documents.softDelete(row.docId)
+    expect(repo.list().find(db => db.id === id)?.rowCount).toBe(0)
+    manager.db.exec("CREATE TEMP TRIGGER reject_restore BEFORE UPDATE ON database_rows BEGIN SELECT RAISE(ABORT, 'stop'); END")
+    expect(() => manager.documents.restore(row.docId)).toThrow('stop')
+    expect(manager.documents.get(row.docId)?.deletedAt).not.toBeNull()
+    expect(manager.search.query('档案简介')).toHaveLength(0)
+    manager.db.exec('DROP TRIGGER reject_restore')
+    repo.delete(id)
+    expect(manager.documents.restore(row.docId)).toMatchObject({ kind: 'page', plainText: '档案简介' })
+    expect(manager.search.query('档案简介')[0]?.id).toBe(row.docId)
+    expect(repo.get(id)).toBeNull()
+  })
+
   it('rolls back document creation, block writes, both search indexes and deletes if the row write fails', () => {
     const { id } = repo.create({ title: '原子性' }).database
     const row = repo.createRow(id, { title: 'RollbackBefore' })
@@ -166,7 +188,8 @@ describe('database IPC and showcase', () => {
     expect(databaseArgValidators['databases:addView'].safeParse([db.database.id,
       { type: 'table', name: '循环', config: { filter: cyclic } }]).success).toBe(false)
     manager.createVault(join(folder, 'another'))
-    expect(handlers['databases:list']()).toEqual([])
+    expect(handlers['databases:list']()).toMatchObject([{ title: '产品路线图与任务追踪', rowCount: 8 }])
+    expect(handlers['databases:get'](db.database.id)).toBeNull()
     expect(() => handlers['databases:deleteRow'](row.id)).toThrow()
     manager.switchVault(join(folder, 'vault'))
     expect(handlers['databases:list']()[0]?.rowCount).toBe(1)
@@ -200,6 +223,7 @@ describe('database IPC and showcase', () => {
   })
 
   it('does not inject demo records into an existing database', () => {
+    repo.delete(repo.list()[0]!.id)
     const mine = repo.create({ title: '工作笔记' })
     expect(ensureShowcaseDatabase(manager)).toEqual(mine)
     expect(repo.list()).toHaveLength(1)

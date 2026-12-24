@@ -13,6 +13,7 @@ import { WorkbenchDialog, WorkbenchSearch } from './WorkbenchDialog'
 export interface TemplatesModalProps {
   open?: boolean
   onClose: () => void
+  startSaving?: boolean
   currentDocId?: string | null
   parentId?: string | null
   vaultId?: string
@@ -62,14 +63,14 @@ function TemplatePreview({ template }: { template: DocumentSummary }) {
   </motion.article>
 }
 
-function TemplatesContent({ onClose, currentDocId, parentId, vaultId, onCreated, onSaved, beforeSave }: TemplatesModalProps) {
+function TemplatesContent({ onClose, startSaving = false, currentDocId, parentId, vaultId, onCreated, onSaved, beforeSave }: TemplatesModalProps) {
   const [templates, setTemplates] = useState<DocumentSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState<string>()
   const [dailyId, setDailyId] = useState<string | null>(null)
   const [vault, setVault] = useState<string>()
   const [query, setQuery] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState(startSaving)
   const [name, setName] = useState('')
   const [pending, setPending] = useState<'create' | 'save' | 'default'>()
   const [error, setError] = useState('')
@@ -126,12 +127,12 @@ function TemplatesContent({ onClose, currentDocId, parentId, vaultId, onCreated,
     finally { setPending(undefined) }
   }
 
-  async function create() {
-    if (!choice || pending) return
+  async function create(template = choice) {
+    if (!template || pending) return
     setError('')
     setPending('create')
     try {
-      const doc = await workbenchApi().createFromTemplate({ templateId: choice.id, parentId })
+      const doc = await workbenchApi().createFromTemplate({ templateId: template.id, parentId })
       if (onCreated) onCreated(doc)
       else useSplitStore.getState().openTab({ id: doc.id, refId: doc.id, kind: 'document', title: doc.title })
       onClose()
@@ -160,7 +161,7 @@ function TemplatesContent({ onClose, currentDocId, parentId, vaultId, onCreated,
     </header>
     <div className="wb-templates-body">
       <aside className="wb-template-sidebar">
-        <WorkbenchSearch label="搜索模板" autoFocus value={query} setValue={setQuery} />
+        <WorkbenchSearch label="搜索模板" autoFocus={!saving} value={query} setValue={setQuery} />
         <div className="wb-template-count">全部模板<span>{visible.length}</span></div>
         <div ref={list} className="wb-template-list" role="listbox" aria-label="选择模板">
           {visible.map((template, index) => {
@@ -173,7 +174,7 @@ function TemplatesContent({ onClose, currentDocId, parentId, vaultId, onCreated,
                 else if (event.key === 'ArrowUp') target--
                 else if (event.key === 'Home') target = 0
                 else if (event.key === 'End') target = visible.length - 1
-                else if (event.key === 'Enter') { event.preventDefault(); void create(); return }
+                else if (event.key === 'Enter') { event.preventDefault(); void create(template); return }
                 else return
                 event.preventDefault()
                 target = (target + visible.length) % visible.length
@@ -194,7 +195,7 @@ function TemplatesContent({ onClose, currentDocId, parentId, vaultId, onCreated,
           {saving && <motion.form className="wb-template-save" onSubmit={event => { event.preventDefault(); void save() }}
             initial={reduced ? false : { y: 4, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0 }}
             transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
-            <input autoFocus aria-label="模板名称" value={name} placeholder="默认使用文档标题" maxLength={1024}
+            <input autoFocus data-wb-autofocus aria-label="模板名称" value={name} placeholder="默认使用文档标题" maxLength={1024}
               onChange={event => setName(event.target.value)} />
             <button className="wb-icon" type="submit" disabled={!!pending} aria-label="确认保存模板"><Check size={16} /></button>
             <button className="wb-icon" type="button" disabled={!!pending}

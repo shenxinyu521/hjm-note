@@ -66,7 +66,7 @@ function InlineLink({ attrs, options }: { attrs: Attributes; options: KnowledgeO
         } })}>
       {blockId && <TextQuote size={12} />}<span>{label}</span><sup aria-hidden>↗</sup>
     </span>
-    <FloatingPortal>
+    <FloatingPortal root={refs.domReference.current?.closest<HTMLElement>('[role="dialog"]') ?? undefined}>
       <AnimatePresence>{open && <div ref={refs.setFloating} className="kn-floating" style={floatingStyles}
         {...getFloatingProps()}>
         <motion.div {...pop} className="kn-glass kn-preview">

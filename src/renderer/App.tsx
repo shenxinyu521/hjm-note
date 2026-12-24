@@ -4,13 +4,55 @@ import { AlertCircle, X } from 'lucide-react'
 import { useWorkspace } from './stores/workspaceStore'
 import { SPRING_PANEL } from './motion'
 import { LeftSidebar } from './components/LeftSidebar'
-import { Titlebar } from './components/Titlebar'
+import { SidebarToggle, Titlebar } from './components/Titlebar'
 import { RightInspector } from './components/RightInspector'
-import { DocumentStage } from './components/DocumentStage'
+import { DocumentStage, EmptyStage } from './components/DocumentStage'
 import { CommandPalette } from './components/CommandPalette'
 import { SearchModal } from './components/SearchModal'
 import { VaultSwitcherModal } from './components/VaultSwitcherModal'
 import { IconButton } from './components/common'
+
+import type { PaneTab } from '../shared/contracts/workbench'
+import { DatabaseWorkspace } from './features/database'
+import { KnowledgeGraphView } from './features/knowledge'
+import { SplitWorkbench, TemplatesModal, TrashManagerView, useSplitStore } from './features/workbench'
+import { RowDocument } from './components/EditorSurface'
+
+function TrashTab() {
+  const docs = useWorkspace(state => state.docs)
+  const { replaceTree, acceptPage } = useWorkspace.getState()
+  return <TrashManagerView documents={docs} onDocumentsChange={replaceTree} onRestored={doc => acceptPage(doc, true)} />
+}
+
+function renderTabContent(tab: PaneTab, active: boolean) {
+  const { navigate, open, registerCommands, registerDatabase, selectDatabaseView } = useWorkspace.getState()
+  switch (tab.kind) {
+    case 'document': return <DocumentStage tabId={tab.id} docId={tab.refId} active={active} />
+    case 'database': return <DatabaseWorkspace databaseId={tab.refId} initialViewId={tab.viewId} onViewChange={selectDatabaseView}
+      renderRowDocument={docId => <RowDocument key={docId} docId={docId} />}
+      registerSession={registerDatabase} registerCommands={active ? registerCommands : undefined}
+      onOpenDocument={open} />
+    case 'graph': return <KnowledgeGraphView activeDocId={tab.refId} onOpenDocument={navigate} />
+    case 'trash': return <TrashTab />
+    default: return <EmptyStage />
+  }
+}
+
+function newTab(paneId: string) {
+  useSplitStore.getState().focusPane(paneId)
+  useWorkspace.getState().run('new')
+}
+
+function Templates() {
+  const { acceptPage, showModal, flush } = useWorkspace.getState()
+  const modal = useWorkspace(state => state.modal)
+  const currentDocId = useWorkspace(state => state.target ?? state.activeId)
+  const vaultId = useWorkspace(state => state.status?.activeVault.id)
+  return <TemplatesModal open={modal === 'templates' || modal === 'saveTemplate'} vaultId={vaultId}
+    startSaving={modal === 'saveTemplate'} currentDocId={currentDocId}
+    beforeSave={flush} onClose={() => showModal(null)}
+    onSaved={page => acceptPage(page)} onCreated={page => acceptPage(page, true)} />
+}
 
 function useWindowWidth() {
   const [width, setWidth] = useState(window.innerWidth)
@@ -24,7 +66,8 @@ function useWindowWidth() {
 
 export function App() {
   const settings = useWorkspace(state => state.settings)
-  const ready = useWorkspace(state => !!state.status)
+  const vaultId = useWorkspace(state => state.status?.activeVault.id)
+  const isMac = useWorkspace(state => state.isMac)
   const error = useWorkspace(state => state.error)
   const focus = useWorkspace(state => state.focus)
   const modal = useWorkspace(state => state.modal)
@@ -41,7 +84,7 @@ export function App() {
     document.documentElement.dataset.theme = settings.theme
   }, [settings.theme])
 
-  if (!ready) return <div className="drag flex h-full flex-col items-center justify-center gap-3">
+  if (!vaultId) return <div className="drag flex h-full flex-col items-center justify-center gap-3">
     <strong className="brand">HJM·NOTE</strong>
     <p className="text-secondary">{error || '正在打开本地知识库…'}</p>
     {error && <button className="action" onClick={() => void initialize()}>重试</button>}
@@ -49,9 +92,9 @@ export function App() {
 
   return <div className="workspace" data-resizing={resizing !== null}>
     <motion.div className="side-frame" initial={false} animate={{ width: showSidebar ? sidebarWidth : 0 }}
-      transition={transition} inert={!showSidebar}>
+      transition={transition} inert={!showSidebar} aria-hidden={!showSidebar}>
       <div style={{ width: sidebarWidth }} className="h-full">
-        <LeftSidebar />
+        <LeftSidebar key={vaultId} />
       </div>
       {showSidebar && <div role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度"
         aria-valuemin={212} aria-valuemax={maxWidth} aria-valuenow={sidebarWidth} tabIndex={0}
@@ -77,18 +120,17 @@ export function App() {
         }}
         onPointerCancel={() => setResizing(null)} />}
     </motion.div>
-    <div className="flex min-w-0 grow flex-col">
-      <Titlebar showSidebar={showSidebar} showInspector={showInspector} />
-      <div className="flex min-h-0 grow">
-        <DocumentStage />
-        <motion.div className="inspector-frame" initial={false} animate={{ width: showInspector ? 280 : 0 }}
-          transition={transition} inert={!showInspector}>
-          <RightInspector />
-        </motion.div>
-      </div>
-    </div>
+    <SplitWorkbench key={vaultId} renderTabContent={renderTabContent} renderEmptyPane={() => <EmptyStage />}
+      trafficLightClearance={isMac && !showSidebar} onNewTab={newTab}
+      leading={!showSidebar && <SidebarToggle />} trailing={!showInspector && <Titlebar showInspector={false} />} />
+    <motion.div className="inspector-frame" initial={false} animate={{ width: showInspector ? 280 : 0 }}
+      transition={transition} inert={!showInspector} aria-hidden={!showInspector}>
+      <div className="inspector-chrome drag">{showInspector && <Titlebar showInspector />}</div>
+      <RightInspector />
+    </motion.div>
+    <Templates key={vaultId} />
     {modal === 'search' ? <SearchModal /> : modal === 'vault' ? <VaultSwitcherModal /> :
-      modal && <CommandPalette key={modal} mode={modal} />}
+      modal && modal !== 'templates' && modal !== 'saveTemplate' && <CommandPalette key={modal} mode={modal} />}
     {error && modal !== 'vault' && <div className="error-toast" role="alert">
       <AlertCircle size={16} />{error}
       <IconButton label="关闭提示" onClick={() => useWorkspace.setState({ error: null })}><X size={15} /></IconButton>

@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import { editorArgValidators } from './contracts/editor'
+import { workbenchArgValidators } from './contracts/workbench'
+import { knowledgeArgValidators } from './contracts/knowledge'
+import { databaseArgValidators } from './contracts/database'
 import type { Args, Channel } from './ipc'
 import { documentKinds, fontFamilies, themes } from './types'
 
@@ -39,6 +43,10 @@ export const vaultSchema = z.object({
 const noArgs = z.tuple([])
 const byId = z.tuple([id])
 const validators: { [C in Channel]: z.ZodType<Args<C>> } = {
+  ...editorArgValidators,
+  ...workbenchArgValidators,
+  ...knowledgeArgValidators,
+  ...databaseArgValidators,
   'vault:getStatus': noArgs,
   'vault:openDirectoryDialog': noArgs,
   'vault:switchVault': z.tuple([path]),

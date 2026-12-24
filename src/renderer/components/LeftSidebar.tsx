@@ -1,12 +1,14 @@
-import { memo, useMemo, useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Files, Hash,
-  PanelLeft, Plus, Search, SquarePen, Star, Trash2 } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { useMemo, useState } from 'react'
+import { CalendarDays, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Files, Hash, LayoutTemplate, Network,
+  PanelLeft, Plus, Search, SquarePen, Star, Table2, Trash2 } from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { displayTitle } from '../../shared/text'
 import type { DocumentSummary } from '../../shared/types'
-import { SPRING_SNAPPY } from '../motion'
+import { DailyCalendarWidget, DraggableDocTree } from '../features/workbench'
+import { isTreePage } from '../stores/workspaceLayout'
+import { SPRING_PANEL, SPRING_SNAPPY } from '../motion'
 import { useWorkspace } from '../stores/workspaceStore'
-import { IconButton, Kbd, MenuAction, MenuSeparator, PageIcon, Popup, themeInfo } from './common'
+import { IconButton, Kbd, MenuAction, MenuSeparator, Popup, themeInfo } from './common'
 
 function VaultMark() {
   return <svg aria-hidden className="vault-mark" width="31" height="31" viewBox="0 0 32 32">
@@ -17,52 +19,22 @@ function VaultMark() {
   </svg>
 }
 
-const TreeRow = memo(function TreeRow({ page, depth, hasChildren, expanded }: {
-  page: DocumentSummary; depth: number; hasChildren: boolean; expanded: boolean
-}) {
-  const active = useWorkspace(state => state.activeId === page.id)
-  const { toggleBranch, open, patch, trash, createDoc } = useWorkspace.getState()
+function TreeActions({ page }: { page: DocumentSummary }) {
+  const { patch, createDoc, trash, showModal } = useWorkspace.getState()
   const title = displayTitle(page.title)
-  return <div className="tree-row" data-active={active} style={{ paddingLeft: Math.min(4, depth) * 16 + 4 }}>
-      {hasChildren ? <IconButton className="tree-chevron" label={(expanded ? '收起 ' : '展开 ') + title}
-        aria-expanded={expanded} onClick={() => toggleBranch(page.id)}>
-        <ChevronRight size={13} />
-      </IconButton> : <span className="w-4 shrink-0" />}
-      <button className="tree-link" aria-current={active ? 'page' : undefined} title={title}
-        onClick={() => void open(page.id)}
-        onKeyDown={event => {
-          if (hasChildren && ((event.key === 'ArrowLeft' && expanded) || (event.key === 'ArrowRight' && !expanded))) {
-            event.preventDefault()
-            toggleBranch(page.id)
-          }
-        }}>
-        <PageIcon icon={page.icon} /><span className="truncate">{title}</span>
-      </button>
-      <div className="tree-actions">
-        <Popup label="文档选项" trigger={<IconButton label={'更多操作 ' + title}><Ellipsis size={15} /></IconButton>}>
-          <MenuAction icon={Star} label={page.isFavorite ? '取消收藏' : '加入收藏'} onSelect={() =>
-            patch(page.id, { isFavorite: !page.isFavorite }, true)} />
-          <MenuAction icon={Plus} label="新建子页面" onSelect={() => void createDoc({ parentId: page.id })} />
-          <MenuSeparator />
-          <MenuAction icon={Trash2} label="移入回收站" danger onSelect={() => void trash(page.id, 'softDelete')} />
-        </Popup>
-        <IconButton label={'在 ' + title + ' 下新建子页面'} onClick={() => void createDoc({ parentId: page.id })}>
-          <Plus size={15} />
-        </IconButton>
-      </div>
-    </div>
-})
-
-function TreeItem({ page, depth, tree }: {
-  page: DocumentSummary; depth: number; tree: Map<string | null, DocumentSummary[]>
-}) {
-  const expanded = useWorkspace(state => !state.collapsed.includes(page.id))
-  const children = tree.get(page.id)
-  return <li>
-    <TreeRow page={page} depth={depth} hasChildren={!!children} expanded={expanded} />
-    {children && expanded && <ul>{children.map(child =>
-      <TreeItem key={child.id} page={child} depth={depth + 1} tree={tree} />)}</ul>}
-  </li>
+  return <>
+    <Popup label="文档选项" trigger={<IconButton label={'更多操作 ' + title}><Ellipsis size={15} /></IconButton>}>
+      <MenuAction icon={Star} label={page.isFavorite ? '取消收藏' : '加入收藏'} onSelect={() =>
+        patch(page.id, { isFavorite: !page.isFavorite }, true)} />
+      <MenuAction icon={Plus} label="新建子页面" onSelect={() => void createDoc({ parentId: page.id })} />
+      <MenuAction icon={LayoutTemplate} label="存为模板" onSelect={() => showModal('saveTemplate', page.id)} />
+      <MenuSeparator />
+      <MenuAction icon={Trash2} label="移入回收站" danger onSelect={() => void trash(page.id)} />
+    </Popup>
+    <IconButton label={'在 ' + title + ' 下新建子页面'} onClick={() => void createDoc({ parentId: page.id })}>
+      <Plus size={15} />
+    </IconButton>
+  </>
 }
 
 function SavedStatus() {
@@ -86,19 +58,19 @@ export function LeftSidebar() {
   const tags = useWorkspace(state => state.tags)
   const status = useWorkspace(state => state.status)
   const settings = useWorkspace(state => state.settings)
-  const { run, showModal } = useWorkspace.getState()
+  const databases = useWorkspace(state => state.databases)
+  const active = useWorkspace(state => state.activeTab)
+  const activeId = useWorkspace(state => state.activeId)
+  const { run, showModal, selectDate, openDatabase, open, move } = useWorkspace.getState()
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [databasesOpen, setDatabasesOpen] = useState(true)
   const [documentsOpen, setDocumentsOpen] = useState(true)
   const [tagsOpen, setTagsOpen] = useState(true)
-  const tree = useMemo(() => {
-    const nodes = new Map<string | null, DocumentSummary[]>()
-    for (const page of docs) {
-      if (page.deletedAt !== null) continue
-      const siblings = nodes.get(page.parentId) ?? []
-      siblings.push(page)
-      nodes.set(page.parentId, siblings)
-    }
-    return nodes
-  }, [docs])
+  const tree = useMemo(() => docs.filter(isTreePage), [docs])
+  const dailyKey = tree.find(page => page.id === activeId)?.dailyKey
+  const dates = useMemo(() => tree.flatMap(page => page.dailyKey ?
+    [{ docId: page.id, dailyKey: page.dailyKey, wordCount: page.wordCount }] : []), [tree])
+  const trashCount = docs.filter(doc => doc.deletedAt !== null).length
   const theme = themeInfo[settings.theme]
   const vault = status?.activeVault
 
@@ -121,10 +93,28 @@ export function LeftSidebar() {
     <div className="sidebar-scroll">
       <nav aria-label="快捷访问" className="quick-nav">
         <button onClick={() => showModal('all')}><Files />全部文档</button>
-        <button onClick={() => run('daily')}><CalendarDays />今日日记</button>
+        <div className="daily-shortcut">
+          <button onClick={() => run('daily')}><CalendarDays />今日日记</button>
+          <IconButton label={calendarOpen ? '收起日记日历' : '展开日记日历'} aria-expanded={calendarOpen}
+            onClick={() => setCalendarOpen(!calendarOpen)}>
+            <motion.span initial={false} animate={{ rotate: calendarOpen ? 90 : 0 }}
+              transition={reduced ? { duration: 0 } : SPRING_SNAPPY}><ChevronRight size={14} /></motion.span>
+          </IconButton>
+        </div>
+        <AnimatePresence initial={false}>
+          {calendarOpen && <motion.div className="calendar-wrap"
+            initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_PANEL}>
+            <DailyCalendarWidget dailyKey={dailyKey} dates={dates} onSelectDate={selectDate} />
+          </motion.div>}
+        </AnimatePresence>
+        <button aria-label="知识图谱" aria-current={active?.kind === 'graph' ? 'page' : undefined}
+          onClick={() => run('graph')}><Network /><span className="grow">知识图谱</span><Kbd id="graph" /></button>
+        <button onClick={() => run('templates')}><LayoutTemplate />模板库</button>
         <button onClick={() => showModal('favorites')}><Star />收藏夹</button>
-        <button onClick={() => showModal('trash')}><Trash2 />回收站
-          <span className="count ml-auto">{docs.filter(doc => doc.deletedAt !== null).length}</span>
+        <button aria-label="回收站" aria-current={active?.kind === 'trash' ? 'page' : undefined}
+          onClick={() => run('trashView')}><Trash2 />回收站
+          {!!trashCount && <span className="count ml-auto">{trashCount}</span>}
         </button>
       </nav>
       <section>
@@ -134,9 +124,25 @@ export function LeftSidebar() {
           </button>
           <IconButton label="新建根文档" onClick={() => { setDocumentsOpen(true); run('new') }}><Plus size={15} /></IconButton>
         </div>
-        {documentsOpen && <nav aria-label="文档树">
-          <ul>{tree.get(null)?.map(doc => <TreeItem key={doc.id} page={doc} tree={tree} depth={0} />)}</ul>
-          {!tree.size && <button className="empty-hint px-2 py-1" onClick={() => run('new')}>新建第一篇文档</button>}
+        {documentsOpen && <DraggableDocTree documents={tree} activeId={activeId} onOpen={open}
+          onMove={move} renderActions={page => <TreeActions page={page} />} />}
+      </section>
+      <section>
+        <div className="section-head">
+          <button className="label" aria-expanded={databasesOpen} onClick={() => setDatabasesOpen(!databasesOpen)}>
+            数据库<ChevronDown size={12} />
+          </button>
+          <IconButton label="新建数据库" hotkey="newDatabase" onClick={() => {
+            setDatabasesOpen(true)
+            run('newDatabase')
+          }}><Plus size={15} /></IconButton>
+        </div>
+        {databasesOpen && <nav aria-label="数据库" className="database-nav">
+          {databases.map(db => <button key={db.id} title={db.title || '未命名数据库'}
+            aria-current={active?.kind === 'database' && active.refId === db.id ? 'page' : undefined}
+            onClick={() => openDatabase(db.id)}>
+            <Table2 size={15} /><span className="truncate">{db.title || '未命名数据库'}</span>
+          </button>)}
         </nav>}
       </section>
       {tags.length > 0 && <section>

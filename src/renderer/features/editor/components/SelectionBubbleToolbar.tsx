@@ -11,10 +11,10 @@ import { isComposing, MenuItem, Popover, ToolButton } from './Popover'
 
 const marks = [
   ['bold', Bold, '加粗', '⌘B', 'toggleBold'],
-  ['italic', Italic, '斜体', '⌘I', 'toggleItalic'],
+  ['italic', Italic, '斜体', '⇧⌘I', 'toggleItalic'],
   ['underline', Underline, '下划线', '⌘U', 'toggleUnderline'],
   ['strike', Strikethrough, '删除线', '⇧⌘S', 'toggleStrike'],
-  ['code', Code, '行内代码', '⌘E', 'toggleCode']
+  ['code', Code, '行内代码', '⇧⌘E', 'toggleCode']
 ] as const satisfies readonly (readonly [string, LucideIcon, string, string, string])[]
 const swatches = [['note', '琥珀'], ['info', '雾蓝'], ['tip', '青苔'], ['warn', '麦黄'], ['danger', '蔷薇']] as const
 
@@ -88,30 +88,27 @@ export function SelectionBubbleToolbar({ editor }: { editor: Editor }) {
     onDismiss={() => { setDismissed(key); setPanel(undefined) }}>
     <div className="ed-tools">
       <div className="ed-tool-group">
-        <span className="ed-micro">块</span>
         <ToolButton label="转换块类型" icon={Pilcrow} aria-expanded={panel === 'turn'} onClick={() => toggle('turn')}>
           <ChevronDown size={12} />
         </ToolButton>
       </div>
       <div className="ed-tool-group">
-        <div className="ed-micro">文字</div>
         {marks.map(([, icon, label, hint, command], i) =>
-          <ToolButton label={label} key={command} icon={icon} shortcut={hint} aria-pressed={selection?.active[i]}
+          <ToolButton label={label} key={command} icon={icon} title={undefined} aria-pressed={selection?.active[i]}
             onClick={() => { editor.chain().focus()[command]().run(); setPanel(undefined) }}>
             <kbd>{hint}</kbd>
           </ToolButton>)}
       </div>
       <div className="ed-tool-group">
-        <div className="ed-micro">标注</div>
-        <ToolButton label="高亮颜色" icon={Highlighter} aria-pressed={selection?.highlight}
+        <ToolButton label="高亮颜色" title={undefined} icon={Highlighter} aria-pressed={selection?.highlight}
           aria-expanded={panel === 'highlight'} onClick={() => toggle('highlight')}><kbd>⇧⌘H</kbd></ToolButton>
         <ToolButton label="添加链接" icon={Link2} aria-pressed={selection?.link}
           aria-expanded={panel === 'link'} onClick={() => toggle('link')} />
       </div>
     </div>
     <AnimatePresence initial={false} mode="wait">
-      {panel && <motion.div key={panel} className="ed-subpanel" initial={{ opacity: 0, y: reduced ? 0 : 4 }}
-        animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
+      {panel && <motion.div key={panel} className="ed-subpanel" initial={{ opacity: 0, y: reduced ? 0 : 4, scale: reduced ? 1 : .97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
         {panel === 'turn' && <TurnIntoMenu editor={editor} onDone={() => setPanel(undefined)} />}
         {panel === 'highlight' && <div className="ed-row">
           <span className="ed-micro">高亮</span>

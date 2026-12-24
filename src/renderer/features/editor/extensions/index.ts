@@ -1,4 +1,4 @@
-import type { AnyExtension } from '@tiptap/react'
+import { Extension, type AnyExtension } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Typography from '@tiptap/extension-typography'
 import Placeholder from '@tiptap/extension-placeholder'
@@ -42,6 +42,15 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
       dropcursor: { width: 2, color: 'var(--accent)' }
     }),
     BlockIdExtension, Typography,
+    Extension.create({
+      name: 'desktopFormatting',
+      addKeyboardShortcuts() {
+        return {
+          'Mod-Shift-i': () => this.editor.commands.toggleItalic(),
+          'Mod-Shift-e': () => this.editor.commands.toggleCode()
+        }
+      }
+    }),
     Placeholder.configure({
       placeholder: ({ editor, node, pos }) => {
         if (node.type.name === 'heading') return '标题'

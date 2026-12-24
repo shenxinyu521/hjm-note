@@ -1,7 +1,9 @@
-import { uuidv7 } from '../../shared/ids'
 import { dailyNote } from '../../shared/text'
 import type { Connection } from '../db/connection'
 import { DocumentRepo } from '../db/repositories/documentRepo'
+import { ensureShowcaseDatabase } from '../features/database'
+import { pageLookup, syncDocumentLinks } from '../features/knowledge/linkRepo'
+import { ensureBuiltInTemplates } from '../features/workbench/dailyTemplateService'
 
 const welcomeText = `这里是你的本地知识工作室。在这里记下灵感，整理思绪，让笔记之间自然地生长出联系。
 
@@ -35,7 +37,7 @@ export function seedVault(db: Connection, vaultId: string) {
       title: '欢迎使用 HJM·NOTE', icon: 'book', cover: 'mountains', isFavorite: true,
       tagNames: ['入门指南', '笔记'], plainText: welcomeText
     })
-    const writing = repo.create({
+    repo.create({
       title: '写作指南', icon: 'pen', parentId: welcome.id, tagNames: ['入门指南'],
       plainText: `## 从一行文字开始
 
@@ -70,7 +72,7 @@ export function seedVault(db: Connection, vaultId: string) {
 - 专注模式 \`⌘⇧\\\`
 - 关闭标签页 \`⌘W\`
 
-在 Windows 和 Linux 上，用 Ctrl 代替 ⌘。`
+在 Windows 和 Linux 上，用 Ctrl 代替 ⌘。更多用法参见 [[写作指南]]。`
     })
     const architecture = repo.create({
       title: '知识库架构', icon: 'layers', isFavorite: true, tagNames: ['知识管理', '笔记'],
@@ -80,29 +82,40 @@ Local-first architecture 让数据跟随文件夹。正文存入 SQLite，附件
 
 ## 从文档到块
 
-每一段笔记都有稳定的标识。日后可以通过 [[双链与块引用]] 连接相关的想法。
+每一段笔记都有稳定的标识。可以通过 [[双链与块引用]] 连接相关的想法。
 
 ## 结构化视图
 
 同一组页面可以有不同的观察角度，参见 [[多维数据库]]。`
     })
-    const links = repo.create({
+    repo.create({
       title: '双链与块引用', icon: 'link', parentId: architecture.id, tagNames: ['知识管理'],
-      plainText: '## 双向链接\n\n从一篇笔记跳到另一篇，再沿着反向链接回来。\n\n## 块级引用\n\n保留原始段落的上下文，在不同主题下复用同一段文字。这是 M2 的探索方向。'
+      plainText: '## 双向链接\n\n从一篇笔记跳到另一篇，再沿着反向链接回来。\n\n## 块级引用\n\n保留原始段落的上下文，在不同主题下复用同一段文字。键入 (( 搜索段落，或键入 !(( 把原文嵌入当前笔记。参见 [[写作指南]]。'
     })
-    const databases = repo.create({
+    repo.create({
       title: '多维数据库', icon: 'table', parentId: architecture.id, tagNames: ['知识管理'],
-      plainText: '## 一份资料，多种视图\n\n想象一组阅读笔记。用表格梳理书目，用看板跟踪阅读进度，在日历里发现自己的阅读节奏。\n\n## 设计草图\n\nDatabase views · 表格、看板、日历。'
+      plainText: '## 一份资料，多种视图\n\n想象一组阅读笔记。用表格梳理书目，用看板跟踪阅读进度，在日历里发现自己的阅读节奏。\n\n## 从示例开始\n\n打开侧栏里的「产品路线图与任务追踪」，试着把一张任务卡拖到下一列。另见 [[知识库架构]]。'
     })
     repo.create({
       title: '灵感收集箱', icon: 'bulb', tagNames: ['灵感'],
       plainText: '## 随手记\n\n路上听到的一句话、阅读时冒出的疑问，先收在这里。\n\n## 待探索\n\n- 把散步时遇到的植物画成一张地图\n- 整理这一季的读书笔记'
     })
     repo.create(dailyNote())
-
-    for (const [from, to] of [[welcome, architecture], [writing, welcome], [architecture, links], [architecture, databases]] as const) {
-      db.run(`INSERT INTO links(id, source_doc_id, target_doc_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?)`, uuidv7(), from.id, to.id, now, now)
-    }
   })
+}
+
+/** Upgrade M0 once per vault. Removing all pages or the showcase is a durable user choice. */
+export function seedStudio(session: { db: Connection; documents: DocumentRepo }, vaultId: string) {
+  const { db } = session
+  const version = db.get<{ seeded: number }>('SELECT seeded FROM vault_settings WHERE id=?', vaultId)!.seeded
+  if (version >= 2) return
+  if (db.get('SELECT 1 FROM documents LIMIT 1')) {
+    ensureBuiltInTemplates(db)
+    ensureShowcaseDatabase(session)
+    const pages = db.all<{ id: string; title: string }>(
+      'SELECT id, title FROM documents WHERE deleted_at IS NULL ORDER BY id')
+    const lookup = pageLookup(pages)
+    for (const page of pages) syncDocumentLinks(db, page.id, lookup)
+  }
+  db.run('UPDATE vault_settings SET seeded=2, updated_at=?, revision=revision+1 WHERE id=?', Date.now(), vaultId)
 }

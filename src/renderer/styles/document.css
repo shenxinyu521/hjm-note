@@ -1,4 +1,5 @@
 .document-stage {
+  height: 100%;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -24,6 +25,7 @@
   color: var(--text-secondary);
   font-size: 12px;
 }
+.breadcrumbs { overflow: hidden; }
 .breadcrumbs button { padding: 4px; border-radius: var(--radius-chip); }
 .breadcrumbs button:hover { background: var(--bg-hover); }
 .breadcrumbs > button { flex-shrink: 0; max-width: 140px; }
@@ -122,62 +124,27 @@
 .icon-button.tag-add { width: 22px; height: 22px; margin-left: -4px; border-radius: var(--radius-chip); }
 .meta-divider { height: 12px; width: 1px; margin-right: 4px; background: var(--border-strong); }
 .meta-dot { width: 2px; height: 2px; background: var(--text-muted); border-radius: 50%; }
-.editor-surface { color: var(--text-primary); font: 400 15.5px/1.75 var(--reading-font); }
-.markdown, .body-input {
-  min-height: 240px;
-  width: 100%;
-  display: block;
-  border-radius: 4px;
-  user-select: text;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  cursor: text;
-  caret-color: var(--accent);
-}
-.body-input {
-  field-sizing: content;
-  overflow: hidden;
-  resize: none;
-  font: inherit;
-  padding: 0;
-}
-.body-input:focus-visible, .markdown:focus-visible, .page-title:focus-visible { outline-offset: 5px; }
-.markdown h1, .markdown h2, .markdown h3 { margin-top: 28px; margin-bottom: 12px; font-weight: 600; }
-.markdown h1 { font-size: 24px; line-height: 1.3; font-weight: 650; letter-spacing: -.02em; }
-.markdown h2 { font-size: 19px; line-height: 1.38; letter-spacing: -.015em; }
-.markdown h3 { font-size: 16px; line-height: 1.45; }
-.markdown > :first-child { margin-top: 0; }
-.blank-line { height: 12px; }
-.markdown :is(h1,h2,h3) + .blank-line, .blank-line:has(+ :is(h1,h2,h3)) { height: 0; }
-.bullet { padding-left: 20px; position: relative; }
-.bullet::before { content: '•'; color: var(--accent); position: absolute; left: 4px; }
-.guide-action {
-  display: flex;
-  width: calc(100% + 20px);
-  margin: 0 -10px;
-  align-items: center;
-  gap: 12px;
-  padding: 0 10px;
-  height: 39px;
-  border-radius: var(--radius-row);
-  font: 450 14px/1.4 var(--font-ui);
-  text-align: left;
-}
-.guide-action:hover { background: var(--bg-hover); }
-.guide-action > svg { color: var(--accent); }
-.guide-action strong { font-weight: 550; }
-.guide-action span { color: var(--text-secondary); font-size: 13px; }
-.guide-action kbd { margin-left: auto; min-width: 34px; }
-.wiki-link {
+.page-title:focus-visible { outline-offset: 5px; }
+.page-canvas:has(.use-template) .ed-content { min-height: 44px; }
+.use-template {
   display: inline-flex;
-  gap: 2px;
   align-items: center;
-  padding: 0 2px;
-  color: var(--accent);
-  border-bottom: 1px solid var(--focus-ring);
-  line-height: 1.45;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: color-mix(in oklch, var(--bg-hover) 64%, transparent);
+  transition: background 120ms, scale 75ms;
 }
-.wiki-link:hover { background: var(--accent-soft); }
+.use-template:hover { background: var(--bg-hover); color: var(--accent); }
+.use-template:active { scale: .97; }
+.db-body-slot .hjm-editor { font-size: 14px; }
+.db-body-slot .ed-content { min-height: 120px; }
+.db-body-slot .ed-content h2 { font-size: 16px; }
+.db-body-slot .ed-gutter { width: 32px; }
+.db-body-slot .ed-gutter .ed-tool:first-child { display: none; }
+.page-canvas .wb-daily-nav { border-bottom: 1px solid var(--border-subtle); }
 .page-save { margin-top: 36px; display: flex; gap: 4px; align-items: center; color: var(--text-muted); }
 .empty-stage { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .empty-stage h1 { font-size: 19px; font-weight: 600; margin: 12px 0 20px; letter-spacing: -.015em; }
@@ -197,6 +164,19 @@
   .page-metadata { column-gap: 6px; }
   .updated-prefix { display: none; }
   .stage-scroll { padding-inline: 24px; }
-  .guide-action { gap: 8px; }
+  .page-canvas .ed-gutter { width: 26px; padding-right: 0; }
+  .page-canvas .ed-gutter .ed-tool:first-child { display: none; }
   .page-title { font-size: 30px; }
+}
+
+@container (width < 390px) {
+  .breadcrumbs > button { max-width: 32px; }
+  .breadcrumbs > button span { display: none; }
+  .page-title { font-size: 26px; }
+  .page-stats .word-count, .page-stats .meta-dot { display: none; }
+}
+@container (width < 260px) {
+  .page-toolbar .breadcrumbs { display: none; }
+  .page-toolbar { justify-content: flex-end; }
+  .page-toolbar .icon-button { width: 24px; }
 }

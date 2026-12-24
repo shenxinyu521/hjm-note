@@ -8,7 +8,9 @@ export const paneTabSchema = z.strictObject({
   id: key,
   kind: z.enum(['document', 'database', 'graph', 'canvas', 'trash', 'templates']),
   refId: key,
-  title: title.optional()
+  title: title.optional(),
+  /** A database may display a different view in each pane. */
+  viewId: z.uuidv7().optional()
 })
 export type PaneTab = z.infer<typeof paneTabSchema>
 export interface PaneLeaf {

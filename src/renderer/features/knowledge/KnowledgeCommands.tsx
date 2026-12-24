@@ -2,6 +2,8 @@ import { Command } from 'cmdk'
 import type { Editor } from '@tiptap/react'
 import { ArrowLeftRight, Link2, Network, PanelsTopLeft, TextQuote } from 'lucide-react'
 
+import { Kbd } from '../../components/common'
+
 export interface KnowledgeCommandsProps {
   editor?: Editor | null
   onClose: () => void
@@ -24,7 +26,7 @@ export function KnowledgeCommands({ editor, onClose, onOpenGlobalGraph, onOpenBa
   }
   return <Command.Group heading="知识网络">
     <Command.Item keywords={['knowledge', 'graph']} onSelect={() => select(onOpenGlobalGraph)}>
-      <Network size={16} />打开全局图谱
+      <Network size={16} /><span className="grow">打开知识图谱</span><Kbd id="graph" />
     </Command.Item>
     {onOpenBacklinks && <Command.Item keywords={['backlinks', 'mentions', '局部图谱']}
       onSelect={() => select(onOpenBacklinks)}>

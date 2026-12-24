@@ -12,6 +12,7 @@ export function useDocumentSession(props: BlockEditorProps) {
   const headings = useRef<OutlineHeading[]>([])
   const initialized = useRef(false)
   const currentHeading = useRef<string | null | undefined>(undefined)
+  const lastDraft = useRef<RichBlockDoc | null>(null)
   const pending = useRef<SaveRichDocumentInput | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const saving = useRef(false)
@@ -27,6 +28,10 @@ export function useDocumentSession(props: BlockEditorProps) {
     active(headings.current.findLast(item => item.position <= pos)?.blockId ?? null)
   }
   async function flush() {
+    if (latest.current.onFlush) {
+      latest.current.onFlush(props.docId)
+      return
+    }
     clearTimeout(timer.current)
     const input = pending.current
     if (!input || saving.current) return
@@ -57,16 +62,22 @@ export function useDocumentSession(props: BlockEditorProps) {
     }
     selection(editor)
     if (!save) return
-    pending.current = { docId: props.docId, content, plainText: extractPlainTextFromDoc(content) }
+    const input = { docId: props.docId, content, plainText: extractPlainTextFromDoc(content) }
+    if (latest.current.onFlush) {
+      lastDraft.current = content
+      void latest.current.onSaveRichContent(input)
+      return
+    }
+    pending.current = input
     clearTimeout(timer.current)
     timer.current = setTimeout(flush, 260)
   }
   useEffect(() => () => { void flush() }, [])
-  return { callbacks: latest, headings, active, selection, update, flush, failed }
+  return { callbacks: latest, lastDraft, headings, active, selection, update, flush, failed }
 }
 
 export function useDocumentNavigation(editor: Editor, blockId: string | null | undefined,
-  session: ReturnType<typeof useDocumentSession>) {
+  session: ReturnType<typeof useDocumentSession>, navigationKey?: object) {
   const active = useRef(session.active)
   active.current = session.active
   useLayoutEffect(() => {
@@ -76,7 +87,10 @@ export function useDocumentNavigation(editor: Editor, blockId: string | null | u
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         if (editor.isDestroyed) return
-        const edge = (scroller instanceof Element ? scroller.getBoundingClientRect().top : 0) + 72
+        const atEnd = scroller instanceof Element && scroller.scrollTop > 0 &&
+          scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1
+        const edge = atEnd ? scroller.getBoundingClientRect().bottom :
+          (scroller instanceof Element ? scroller.getBoundingClientRect().top : 0) + 72
         const heading = session.headings.current.findLast(item => {
           const dom = editor.view.nodeDOM(item.position)
           return dom instanceof Element && !dom.closest('[inert]') && dom.getBoundingClientRect().top <= edge
@@ -109,5 +123,5 @@ export function useDocumentNavigation(editor: Editor, blockId: string | null | u
       if (editor.state.doc.nodeAt(target!)?.type.name === 'heading') active.current(blockId)
     })
     return () => cancelAnimationFrame(frame)
-  }, [blockId, editor])
+  }, [blockId, editor, navigationKey])
 }

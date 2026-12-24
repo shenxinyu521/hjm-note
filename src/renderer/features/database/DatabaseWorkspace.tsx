@@ -24,17 +24,20 @@ import './database.css'
 export interface DatabaseCommand {
   id: string
   label: string
+  view?: Pick<DatabaseView, 'name' | 'type'> & { selected: boolean }
   run: () => void
 }
 export interface DatabaseWorkspaceProps {
   databaseId: string
   mode?: 'standalone' | 'inline'
   initialViewId?: string
+  onViewChange?: (databaseId: string, viewId: string) => void
   /** Defaults to window.hjmnote.databases when the host binds the feature's IPC contract. */
   api?: DatabaseApi
   renderRowDocument?: (docId: string) => ReactNode
   onOpenDocument?: (docId: string) => void | Promise<void>
   onOpenUrl?: (url: string) => void
+  registerSession?: (session: DatabaseSession) => () => void
   registerCommands?: (commands: DatabaseCommand[]) => void | (() => void)
 }
 
@@ -125,7 +128,7 @@ function Commands({ commands, close }: { commands: DatabaseCommand[]; close: () 
 }
 
 function Surface({ session, source, mode = 'standalone', initialViewId, renderRowDocument, onOpenDocument,
-  onOpenUrl, registerCommands }: DatabaseWorkspaceProps & { session: DatabaseSession; source: DatabaseDetail }) {
+  onOpenUrl, onViewChange, registerCommands }: DatabaseWorkspaceProps & { session: DatabaseSession; source: DatabaseDetail }) {
   const [active, setActive] = useState(initialViewId)
   const [peekId, peek] = useState<string | null>(null)
   const [panel, setPanel] = useState<Panel | null>(null)
@@ -146,6 +149,7 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
 
   function activate(id: string) {
     setActive(id)
+    onViewChange?.(session.id, id)
     setPanel(null)
   }
   function selectPanel(next: Panel | null) {
@@ -169,9 +173,12 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
       entry('add-property', '新建属性', () => manage()),
       entry('add-view', '添加视图', () => selectPanel('add-view')),
       entry('settings', '视图设置', () => selectPanel('settings')),
-      ...detail.views.map(item => entry('view.' + item.id, '切换视图 · ' + item.name, () => activate(item.id)))
+      ...detail.views.map(item => ({
+        ...entry('view.' + item.id, '切换视图 · ' + item.name, () => activate(item.id)),
+        view: { name: item.name, type: item.type, selected: item.id === view.id }
+      }))
     ]
-  }, [session, detail.views])
+  }, [session, detail.views, view.id, onViewChange])
   useEffect(() => registerCommands?.(commands), [registerCommands, commands])
 
   return <DatabaseContext.Provider value={{ session, detail, view, result, visible, related, manage, peek, create,
@@ -223,6 +230,7 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
 function Connected({ api, ...props }: DatabaseWorkspaceProps & { api: DatabaseApi }) {
   const session = useMemo(() => new DatabaseSession(api, props.databaseId), [api, props.databaseId])
   const { detail, error, loading } = useSyncExternalStore(session.subscribe, session.snapshot)
+  useEffect(() => props.registerSession?.(session), [session, props.registerSession])
   useEffect(() => {
     const refresh = () => { void session.load() }
     refresh()
@@ -245,9 +253,7 @@ function Connected({ api, ...props }: DatabaseWorkspaceProps & { api: DatabaseAp
 }
 
 export function DatabaseWorkspace(props: DatabaseWorkspaceProps) {
-  const bridge: { databases?: DatabaseApi } | undefined = typeof window === 'undefined' ? undefined :
-    (window.hjmnote as Window['hjmnote'] & { databases?: DatabaseApi })
-  const api = props.api ?? bridge?.databases
+  const api = props.api ?? window.hjmnote.databases
   if (!api) return <div className="db-empty" role="status">数据库服务尚未连接</div>
   return <MotionConfig reducedMotion="user" transition={SPRING_SNAPPY}>
     <FloatingTree><Connected key={props.databaseId} {...props} api={api} /></FloatingTree>

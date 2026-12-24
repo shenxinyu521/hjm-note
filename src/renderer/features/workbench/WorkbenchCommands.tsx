@@ -3,6 +3,9 @@ import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Columns2, FilePlus2, LayoutTemplate,
   MoveRight, PanelRightClose, Rows2, Star, Trash2, X, type LucideIcon
 } from 'lucide-react'
+import { commands } from '../../../shared/commands'
+import { Kbd } from '../../components/common'
+import type { MenuCommand } from '../../../shared/ipc'
 import { findLeaf, type MoveDocumentInput } from '../../../shared/contracts/workbench'
 import { localDateKey } from '../../../shared/text'
 import type { DocumentSummary } from '../../../shared/types'
@@ -31,9 +34,9 @@ export function WorkbenchCommands({ store = useSplitStore, onDismiss, onTemplate
   const doc = tab?.kind === 'document' ? documents?.find(item => item.id === tab.refId) : undefined
   const daily = doc?.dailyKey
   const tree = doc && documents && onMove ? indexTree(documents) : null
-  function command(Icon: LucideIcon, label: string, execute: () => void) {
+  function command(Icon: LucideIcon, label: string, execute: () => void, shortcut?: MenuCommand) {
     return <Command.Item key={label} value={'工作台 ' + label} onSelect={() => { onDismiss(); execute() }}>
-      <Icon size={16} />{label}
+      <Icon size={16} /><span className="grow">{label}</span>{shortcut && <Kbd id={shortcut} />}
     </Command.Item>
   }
   const moves = [
@@ -41,8 +44,8 @@ export function WorkbenchCommands({ store = useSplitStore, onDismiss, onTemplate
     ['ArrowLeft', '文档提升一级', ArrowLeft], ['ArrowRight', '移为上一页的子页面', ArrowRight]
   ] as const
   return <Command.Group heading="工作台">
-    {command(Columns2, '向右分屏', () => state.split('horizontal'))}
-    {command(Rows2, '向下分屏', () => state.split('vertical'))}
+    {command(Columns2, commands.splitRight[0], () => state.split('horizontal'), 'splitRight')}
+    {command(Rows2, commands.splitDown[0], () => state.split('vertical'), 'splitDown')}
     {state.layout.type === 'split' && <>
       {command(MoveRight, '切换到下一个分屏', () => state.focusPane(adjacentPane(state, 1).id))}
       {tab && command(MoveRight, '将标签移到下一个分屏', () =>
@@ -57,12 +60,12 @@ export function WorkbenchCommands({ store = useSplitStore, onDismiss, onTemplate
       const input = keyboardMove(tree, doc, key)
       return input && command(Icon, label, () => onMove(input))
     })}
-    {command(CalendarDays, '打开今日日记', () => onSelectDate(localDateKey()))}
+    {command(CalendarDays, commands.daily[0], () => onSelectDate(localDateKey()), 'daily')}
     {daily && command(ArrowLeft, '前一天日记', () => onSelectDate(dayOffset(daily, -1)))}
     {daily && command(ArrowRight, '后一天日记', () => onSelectDate(dayOffset(daily, 1)))}
-    {command(LayoutTemplate, '打开模板库', onTemplates)}
-    {tab?.kind === 'document' && onSaveAsTemplate && command(FilePlus2, '保存当前文档为模板', onSaveAsTemplate)}
-    {command(Star, '管理收藏夹', onFavorites)}
-    {command(Trash2, '管理回收站', onTrash)}
+    {command(LayoutTemplate, commands.templates[0], onTemplates, 'templates')}
+    {tab?.kind === 'document' && onSaveAsTemplate && command(FilePlus2, commands.saveTemplate[0], onSaveAsTemplate, 'saveTemplate')}
+    {command(Star, '打开收藏夹', onFavorites)}
+    {command(Trash2, commands.trashView[0], onTrash, 'trashView')}
   </Command.Group>
 }

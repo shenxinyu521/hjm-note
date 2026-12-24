@@ -117,6 +117,10 @@ function stringAttr(node: ProseMirrorNode, key: string): string {
 
 export function extractNodeText(node: ProseMirrorNode): string {
   if (node.text !== undefined) return node.text
+  if (['wikiLink', 'blockRef', 'transclusionCard'].includes(node.type)) {
+    return stringAttr(node, 'alias') || stringAttr(node, 'targetTitle') || stringAttr(node, 'excerpt') ||
+      stringAttr(node, 'title') || (node.type === 'blockRef' ? '块引用' : '嵌入内容')
+  }
   if (node.type === 'hardBreak') return '\n'
   if (node.type === 'mathInline' || node.type === 'mathBlock') return stringAttr(node, 'latex')
   if (node.type === 'mermaidBlock' && !node.content) return stringAttr(node, 'source')
@@ -195,7 +199,7 @@ function listLine(line: string) {
 }
 
 /** M0 stores one block per line, including deliberate empty lines. */
-export function markdownToRichDoc(markdown: string): RichBlockDoc {
+export function markdownToRichDoc(markdown: string, lineIds?: readonly string[]): RichBlockDoc {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
   const content: ProseMirrorNode[] = []
   let i = 0
@@ -220,6 +224,9 @@ export function markdownToRichDoc(markdown: string): RichBlockDoc {
     return { type: first.type, content: items, ...(first.type === 'orderedList' && { attrs: { start: first.start } }) }
   }
   while (i < lines.length) {
+    // M0 backlinks and transclusions point at persisted line IDs. A grouped block
+    // (list, fence, quote) inherits the ID of its first line on upgrade.
+    const blockId = lineIds?.[i] ?? uuidv7()
     const line = lines[i]!
     const heading = /^(#{1,6})[ \t]+(.+)$/.exec(line)
     const fence = /^```([\w+-]*)\s*$/.exec(line)
@@ -246,20 +253,20 @@ export function markdownToRichDoc(markdown: string): RichBlockDoc {
       node = /^(?:---+|\*\*\*+)$/.test(line) ? { type: 'horizontalRule' } : paragraph(line)
       i++
     }
-    content.push({ ...node, attrs: { ...node.attrs, blockId: uuidv7() } })
+    content.push({ ...node, attrs: { ...node.attrs, blockId } })
   }
   return { type: 'doc', content }
 }
 
 /** Convert both the old heading/paragraph JSON and a plain Markdown fallback exactly once. */
-export function initialRichDoc(initial: RichBlockDoc | null, fallbackMarkdown?: string): RichBlockDoc {
-  if (!initial?.content?.length) return markdownToRichDoc(fallbackMarkdown ?? '')
+export function initialRichDoc(initial: RichBlockDoc | null, fallbackMarkdown?: string, lineIds?: readonly string[]): RichBlockDoc {
+  if (!initial?.content?.length) return markdownToRichDoc(fallbackMarkdown ?? '', lineIds)
   if (initial.content.every(node => typeof node.text === 'string' && ['paragraph', 'heading'].includes(node.type))) {
     const source = initial.content.map(node => {
       const level = 'level' in node && typeof node.level === 'number' ? node.level : 1
       return (node.type === 'heading' ? '#'.repeat(Math.min(6, Math.max(1, level))) + ' ' : '') + node.text
     }).join('\n')
-    return markdownToRichDoc(fallbackMarkdown || source)
+    return markdownToRichDoc(fallbackMarkdown || source, lineIds)
   }
   const seen = new Set<string>()
   const content = initial.content.map(node => {

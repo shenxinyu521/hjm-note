@@ -1,45 +1,73 @@
 import { create } from 'zustand'
-import { dailyNote } from '../../shared/text'
+import type { Editor } from '@tiptap/react'
+import { localDateKey, wordCount } from '../../shared/text'
+import { uuidv7 } from '../../shared/ids'
 import { defaultSettings, themes, type AppSettings, type CreateDocumentInput, type DocumentDetail,
   type DocumentSummary, type TagWithCount, type UpdateDocumentInput, type VaultStatus } from '../../shared/types'
+import { findLeaf, listLeaves, type MoveDocumentInput, type PaneTab } from '../../shared/contracts/workbench'
+import type { OutlineHeading, SaveRichDocumentInput } from '../../shared/contracts/editor'
+import type { DatabaseSummary } from '../../shared/contracts/database'
+import type { DatabaseSession } from '../../shared/formula/databaseSession'
 import type { MenuCommand } from '../../shared/ipc'
-import { activate, branchIds, closeTabs, draft, placeholder, toSummary } from './documentState'
+import type { DatabaseCommand } from '../features/database'
+import { notifyKnowledgeChanged } from '../features/knowledge/client'
+import { persistSplitLayout, useSplitStore } from '../features/workbench/splitStore'
+import { branchIds, draft, placeholder, toSummary } from './documentState'
+import { documentTab, isTreePage, reconcileLayout, selectedTab } from './workspaceLayout'
 import { SaveQueue, type SaveState } from './saveQueue'
 
-export type Modal = 'palette' | 'switcher' | 'search' | 'vault' | 'all' | 'favorites' | 'trash' | 'tag' | 'purge'
+export type Modal = 'palette' | 'switcher' | 'search' | 'vault' | 'all' | 'favorites' | 'templates' | 'saveTemplate' | 'tag'
 export type Panel = 'outline' | 'links' | 'info'
-type TrashAction = 'softDelete' | 'permanentDelete' | 'restore'
 
 interface Workspace {
   status: VaultStatus | null
   isMac: boolean
   settings: AppSettings
   docs: DocumentSummary[]
+  databases: DatabaseSummary[]
   tags: TagWithCount[]
   details: Record<string, DocumentDetail>
   saves: Record<string, SaveState>
+  /** Document IDs retained by the split layout, including background tabs. */
   tabs: string[]
+  activeTab?: PaneTab
   activeId: string | null
   editing: boolean
   focus: boolean
-  collapsed: string[]
   panel: Panel
-  activeHeading: number | null
-  jump: { index: number } | null
+  headings: OutlineHeading[]
+  activeHeading: string | null
+  jump: { blockId: string | null } | null
+  editor: Editor | null
+  databaseCommands: DatabaseCommand[]
   modal: Modal | null
   target: string | null
   busy: boolean
   error: string | null
   initialize: () => Promise<void>
-  open: (id: string, replace?: boolean) => Promise<void>
+  open: (id: string, replace?: boolean, blockId?: string) => Promise<void>
+  navigate: (id: string, blockId?: string) => void
+  load: (id: string) => Promise<DocumentDetail | undefined>
   closeTab: (id: string) => void
+  scrollPosition: (tabId: string) => number
+  rememberScroll: (tabId: string, top: number) => void
   createDoc: (input?: CreateDocumentInput) => Promise<void>
+  createLinkedPage: (title: string, id: string) => Promise<DocumentDetail>
+  acceptPage: (doc: DocumentDetail, open?: boolean) => void
+  selectDate: (key: string) => Promise<void>
+  move: (input: MoveDocumentInput) => Promise<DocumentSummary[]>
+  replaceTree: (docs: DocumentSummary[]) => void
+  openDatabase: (id: string) => void
+  selectDatabaseView: (databaseId: string, viewId: string) => void
+  registerDatabase: (session: DatabaseSession) => () => void
+  registerCommands: (commands: DatabaseCommand[]) => () => void
   patch: (id: string, patch: UpdateDocumentInput, immediate?: boolean) => void
-  trash: (id: string, action: TrashAction) => Promise<void>
+  saveRich: (input: SaveRichDocumentInput) => void
+  savePage: (id: string) => void
+  trash: (id: string) => Promise<void>
   updateSettings: (patch: Partial<AppSettings>) => void
   flush: () => Promise<boolean>
   showModal: (modal: Modal | null, target?: string) => void
-  toggleBranch: (id: string) => void
   switchVault: (path: string, create: boolean, name?: string) => Promise<void>
   run: (command: MenuCommand) => void
 }
@@ -49,17 +77,32 @@ function message(reason: unknown): string {
 }
 
 const initial = {
-  status: null, isMac: true, settings: defaultSettings, docs: [], tags: [], details: {}, saves: {},
-  tabs: [], activeId: null, editing: false, focus: false, collapsed: [], panel: 'outline' as Panel,
-  activeHeading: null, jump: null, modal: null, target: null, busy: false, error: null
+  status: null, isMac: true, settings: defaultSettings, docs: [], databases: [], tags: [], details: {}, saves: {},
+  tabs: [], activeTab: undefined, activeId: null, editing: false, focus: false, panel: 'outline' as Panel,
+  headings: [], activeHeading: null, jump: null, editor: null, databaseCommands: [],
+  modal: null, target: null, busy: false, error: null
 }
 
 export const useWorkspace = create<Workspace>((set, get) => {
   const api = window.hjmnote
   const newPages = new Map<string, CreateDocumentInput>()
   const operations = new Set<Promise<unknown>>()
+  const sessions = new Set<DatabaseSession>()
+  // Reading positions follow their tabs, without writing to SQLite on every scroll event.
+  const positions = new Map<string, number>()
+  const split = useSplitStore.getState
+  let persistence: ReturnType<typeof persistSplitLayout> | undefined
   let metadataRequest = 0
+  let navigation = 0
+  let generation = 0
   const report = (reason: unknown) => set({ error: message(reason) })
+
+  function track<T>(task: Promise<T>) {
+    operations.add(task)
+    const done = () => { operations.delete(task) }
+    void task.then(done, done)
+    return task
+  }
 
   async function refreshMetadata() {
     const version = ++metadataRequest
@@ -69,13 +112,17 @@ export const useWorkspace = create<Workspace>((set, get) => {
     } catch (error) { report(error) }
   }
 
-  const queue = new SaveQueue(async (id, patch) => {
+  const queue = new SaveQueue(async (id, { rich, ...patch }) => {
     const input = newPages.get(id)
-    if (!input) return api.documents.update(id, patch)
-    // Treat creation as the first save. A disk error keeps both the draft and its retry path.
-    const doc = await api.documents.create({ ...input, ...patch, id })
-    newPages.delete(id)
-    return doc
+    let document: DocumentDetail | undefined
+    if (input) {
+      document = await api.documents.create({ ...input, ...patch, id })
+      newPages.delete(id)
+    } else if (Object.keys(patch).length) {
+      document = await api.documents.update(id, patch)
+    }
+    if (rich) return api.editor.saveRichContent(rich)
+    return document ?? api.documents.update(id, patch)
   }, ({ id, state, document, error }) => {
     set(current => {
       const saves = { ...current.saves, [id]: state }
@@ -85,118 +132,254 @@ export const useWorkspace = create<Workspace>((set, get) => {
       }
       delete saves[id]
       const details = { ...current.details }
-      delete details[id]
-      // A daily note can already exist on disk. Replace its provisional ID without duplicating a tab.
-      const sameId = id === document.id
-      const tabs = sameId ? current.tabs : [...new Set(current.tabs.map(tab => tab === id ? document.id : tab))]
-      if (tabs.includes(document.id)) details[document.id] = document
-      const existing = sameId ? current.docs : current.docs.filter(item => item.id !== document.id)
-      const docs = existing.map(item => item.id === id ? toSummary(document) : item)
-      return {
-        saves, details, docs, tabs,
-        activeId: current.activeId === id ? document.id : current.activeId
-      }
+      if (details[id] || current.tabs.includes(id)) details[id] = document
+      const docs = current.docs.map(item => item.id === id ? toSummary(document) : item)
+      return { saves, details, docs }
     })
-    if (document) void refreshMetadata()
+    if (document) {
+      void refreshMetadata()
+      notifyKnowledgeChanged()
+      if (document.kind === 'database_row') refreshRows()
+    }
+  })
+
+  // Only the split store owns tabs. Publish a projection for the inspector and shell commands.
+  useSplitStore.subscribe((layout, previous) => {
+    const activeTab = selectedTab(layout)
+    const activeId = activeTab?.kind === 'document' ? activeTab.refId : null
+    const current = get()
+    const changed = activeTab?.id !== current.activeTab?.id || layout.activePaneId !== previous.activePaneId
+    if (changed) {
+      navigation++
+      if (current.activeId) void queue.flush(current.activeId)
+    }
+    const documents = listLeaves(layout.layout).flatMap(pane => pane.tabs.filter(tab => tab.kind === 'document'))
+    const tabIds = new Set(documents.map(tab => tab.id))
+    for (const id of positions.keys()) if (!tabIds.has(id)) positions.delete(id)
+    const tabs = [...new Set(documents.map(tab => tab.refId))]
+    const details = { ...current.details }
+    for (const id of current.tabs) {
+      if (!tabs.includes(id) && !queue.hasChanges(id)) delete details[id]
+    }
+    set({ activeTab, activeId, tabs, details, ...(changed && {
+      editing: false, jump: null, activeHeading: null, headings: [], editor: null, databaseCommands: [],
+      ...(activeTab?.kind === 'graph' && { panel: 'links' as const })
+    }) })
   })
 
   async function initialize() {
-    set({ ...initial, busy: true })
+    persistence?.()
+    persistence = undefined
+    positions.clear()
+    generation++
+    navigation++
     metadataRequest++
+    set({ ...initial, busy: true })
     try {
-      const [status, docs, tags, settings, platform] = await Promise.all([
-        api.vault.getStatus(), api.documents.listTree(true), api.tags.list(), api.settings.get(), api.window.getPlatform()
+      const [status, docs, databases, tags, settings, platform] = await Promise.all([
+        api.vault.getStatus(), api.documents.listTree(true), api.databases.list(), api.tags.list(),
+        api.settings.get(), api.window.getPlatform()
       ])
-      const active = docs.find(doc => doc.deletedAt === null)
-      const page = active ? await api.documents.get(active.id) : null
-      set({
-        ...initial, status, docs, tags, settings, isMac: platform.isMac,
-        tabs: page ? [page.id] : [], activeId: page?.id ?? null, details: page ? { [page.id]: page } : {}
-      })
+      const vaultId = status.activeVault.id
+      const preferences = await api.workbench.getPreferences(vaultId)
+      const layout = reconcileLayout(preferences.layout, docs, databases)
+      useSplitStore.setState(layout)
+      persistence = persistSplitLayout(useSplitStore, vaultId, api.workbench, report, undefined, true)
+      set({ status, docs, databases, tags, settings, isMac: platform.isMac, busy: false })
     } catch (error) {
       set({ busy: false })
       report(error)
     }
   }
 
-  function reveal(id: string | null) {
-    if (!id) return
-    const { docs, collapsed } = get()
-    const expanded = new Set<string>()
-    let parent = docs.find(item => item.id === id)?.parentId
-    while (parent) {
-      expanded.add(parent)
-      parent = docs.find(item => item.id === parent)?.parentId
-    }
-    if (expanded.size) set({ collapsed: collapsed.filter(key => !expanded.has(key)) })
+  function remember(doc: DocumentDetail) {
+    set(state => {
+      const existing = state.docs.find(item => item.id === doc.id)
+      if (queue.hasChanges(doc.id) || (existing && existing.revision > doc.revision)) return state
+      const docs = existing ? state.docs.map(item => item.id === doc.id ? toSummary(doc) : item) :
+        [...state.docs, toSummary(doc)]
+      return { docs, details: { ...state.details, [doc.id]: doc } }
+    })
   }
 
-  async function open(id: string, replace = false) {
-    const { activeId, tabs, details, busy, docs, editing } = get()
-    if (busy || !docs.some(doc => doc.id === id && doc.deletedAt === null)) return
-    if (activeId && id !== activeId) void queue.flush(activeId)
-    reveal(id)
-    const nextTabs = activate(tabs, activeId, id, replace)
-    const retained = { ...details }
-    if (activeId && !nextTabs.includes(activeId) && !queue.hasChanges(activeId)) delete retained[activeId]
-    set({ tabs: nextTabs, details: retained, activeId: id, editing: false, modal: null,
-      target: null, activeHeading: null, jump: null, error: null })
-    if (details[id] && queue.hasChanges(id)) return
-    const vault = get().status?.activeVault.id
+  async function load(id: string) {
+    if (queue.hasChanges(id)) return get().details[id]
+    const owner = generation
     try {
       const doc = await api.documents.get(id)
-      if (vault !== get().status?.activeVault.id || queue.hasChanges(id) || !get().tabs.includes(id)) return
+      if (owner !== generation) return
       if (!doc || doc.deletedAt !== null) throw new Error('文档不存在或已移入回收站')
-      if ((get().details[id]?.revision ?? 0) <= doc.revision) {
-        set(state => ({ details: { ...state.details, [id]: doc } }))
-      }
+      remember(doc)
+      return get().details[id]
     } catch (error) {
-      const current = get()
-      if (vault !== current.status?.activeVault.id || queue.hasChanges(id) || !current.tabs.includes(id)) return
-      if (!current.details[id]) {
-        // Undo a failed search replacement without disturbing tabs opened while the read was pending.
-        const previous = activeId && details[activeId]
-        if (previous && current.tabs === nextTabs && current.activeId === id) {
-          set({ tabs, activeId, editing, details: {
-            ...current.details, [previous.id]: current.details[previous.id] ?? previous
-          } })
-        } else {
-          set(closeTabs(current.tabs, current.activeId, new Set([id])))
-        }
-      }
-      report(error)
+      if (owner === generation) report(error)
     }
+  }
+
+  function select(tab: PaneTab, replace = false) {
+    const state = split()
+    const pane = findLeaf(state.layout, state.activePaneId)!
+    const existing = pane.tabs.find(item => item.kind === tab.kind &&
+      (tab.kind === 'graph' || tab.refId === item.refId))
+    const duplicate = !existing && listLeaves(state.layout).some(leaf => leaf.tabs.some(item => item.id === tab.id))
+    const id = existing?.id ?? (duplicate ? uuidv7() : tab.id)
+    state.openTab({ ...existing, ...tab, id }, pane.id, replace)
+    showModal(null)
+  }
+
+  async function open(id: string, replace = false, blockId?: string) {
+    if (get().busy) return
+    const request = ++navigation
+    const page = get().details[id] ?? await load(id)
+    if (!page || request !== navigation || get().busy || page.deletedAt !== null) return
+    select(documentTab(page), replace)
+    if (blockId) set({ jump: { blockId } })
   }
 
   function closeTab(id: string) {
     if (get().busy) return
-    void queue.flush(id)
-    const { tabs, activeId } = get()
-    const next = closeTabs(tabs, activeId, new Set([id]))
-    const details = { ...get().details }
-    if (!queue.hasChanges(id)) delete details[id]
-    set({ ...next, details })
-    if (activeId === id) {
-      set({ editing: false, activeHeading: null, jump: null })
-      if (next.activeId) void open(next.activeId)
-    }
+    const state = split()
+    const pane = findLeaf(state.layout, state.activePaneId)!
+    const tab = pane.tabs.find(item => item.id === id) ?? pane.tabs.find(item => item.refId === id)
+    if (tab) state.closeTab(tab.id)
   }
 
   async function createDoc(input: CreateDocumentInput = {}) {
-    const { docs, tags, tabs, activeId, busy } = get()
+    const { docs, tags, busy } = get()
     if (busy) return
-    if (activeId) void queue.flush(activeId)
     const page = placeholder(input, docs, tags)
     const id = page.id
     newPages.set(id, input)
-    set(state => ({
-      docs: [...docs, toSummary(page)], tabs: [...tabs, id], activeId: id, editing: true,
-      details: { ...state.details, [id]: page },
-      modal: null, target: null, activeHeading: null, jump: null
-    }))
-    reveal(id)
+    set(state => ({ docs: [...docs, toSummary(page)], details: { ...state.details, [id]: page } }))
+    select(documentTab(page))
+    set({ editing: true })
     queue.enqueue(id, {})
     await queue.flush(id)
+  }
+
+  function refreshRows() {
+    for (const session of sessions) void session.flush().then(() => {
+      if (sessions.has(session)) return session.load()
+    })
+  }
+
+  function acceptPage(doc: DocumentDetail, openPage = false) {
+    remember(doc)
+    if (doc.kind === 'database_row') refreshRows()
+    if (openPage) {
+      select(documentTab(doc))
+      set({ editing: true })
+    }
+    void refreshMetadata()
+    notifyKnowledgeChanged()
+  }
+
+  async function createLinkedPage(title: string, id: string) {
+    const doc = await track(api.documents.create({ title, id }))
+    acceptPage(doc)
+    return doc
+  }
+
+  async function selectDate(key: string) {
+    if (get().busy) return
+    const request = ++navigation
+    const owner = generation
+    try {
+      const doc = await track(api.workbench.openOrCreateDaily(key))
+      if (generation !== owner) return
+      acceptPage(doc, request === navigation && !get().busy)
+    } catch (error) { report(error) }
+  }
+
+  // Tree and row operations return fresh server summaries. Never overwrite uncommitted local titles.
+  function replaceTree(rows: DocumentSummary[]) {
+    set(state => {
+      const local = new Map(state.docs.map(doc => [doc.id, doc]))
+      const details = { ...state.details }
+      const docs = rows.map(row => {
+        const draft = local.get(row.id)
+        local.delete(row.id)
+        if (draft && (queue.hasChanges(row.id) || draft.revision > row.revision)) return draft
+        if (row.deletedAt !== null) delete details[row.id]
+        else if (details[row.id]) details[row.id] = { ...details[row.id]!, ...row }
+        return row
+      })
+      for (const doc of local.values()) {
+        if (queue.hasChanges(doc.id)) docs.push(doc)
+        else delete details[doc.id]
+      }
+      return { docs, details }
+    })
+    void refreshMetadata()
+    notifyKnowledgeChanged()
+  }
+
+  async function move(input: MoveDocumentInput) {
+    if (!await queue.flush(input.id)) throw new Error('请先保存文档再移动')
+    const rows = await track(api.workbench.moveDocument(input))
+    replaceTree(rows)
+    return rows.filter(isTreePage)
+  }
+
+  function openDatabase(id: string) {
+    const db = get().databases.find(item => item.id === id)
+    if (db) select({ kind: 'database', refId: id, id, title: db.title || '未命名数据库' })
+  }
+
+  function selectDatabaseView(databaseId: string, viewId: string) {
+    const { activeTab } = get()
+    if (activeTab?.kind !== 'database' || activeTab.refId !== databaseId || activeTab.viewId === viewId) return
+    split().openTab({ ...activeTab, viewId })
+  }
+
+  async function createDatabase() {
+    const now = Date.now()
+    const id = uuidv7()
+    const database: DatabaseSummary = {
+      id, title: '', icon: 'table', description: null, docId: null, rowCount: 0,
+      createdAt: now, updatedAt: now, deletedAt: null, revision: 1
+    }
+    set(state => ({ databases: [database, ...state.databases] }))
+    try {
+      const result = await track(api.databases.create({ id, title: '', icon: 'table' }))
+      set(state => ({ databases: state.databases.map(db => db.id === id ? result.database : db) }))
+      if (!get().busy) openDatabase(id)
+    } catch (error) {
+      set(state => ({ databases: state.databases.filter(db => db.id !== id) }))
+      report(error)
+    }
+  }
+
+  function registerDatabase(session: DatabaseSession) {
+    sessions.add(session)
+    const owner = generation
+    const update = () => {
+      const db = session.snapshot().detail?.database
+      if (!db || generation !== owner) return
+      const current = get().databases.find(item => item.id === db.id)
+      if (current?.title === db.title && current.icon === db.icon && current.rowCount === db.rowCount &&
+        current.revision === db.revision) return
+      set(state => ({ databases: state.databases.map(item => item.id === db.id ? db : item) }))
+    }
+    const stop = session.subscribe(update)
+    const committed = session.observeWrites(writer => {
+      if (writer !== session || generation !== owner) return
+      void api.documents.listTree(true).then(rows => {
+        if (owner === generation) replaceTree(rows)
+      }, report)
+    })
+    update()
+    return () => {
+      stop()
+      sessions.delete(session)
+      if (session.snapshot().saving) void track(session.flush().finally(committed))
+      else committed()
+    }
+  }
+
+  function registerCommands(databaseCommands: DatabaseCommand[]) {
+    set({ databaseCommands })
+    return () => { if (get().databaseCommands === databaseCommands) set({ databaseCommands: [] }) }
   }
 
   function patch(id: string, patch: UpdateDocumentInput, immediate = false) {
@@ -204,15 +387,21 @@ export const useWorkspace = create<Workspace>((set, get) => {
     set(state => {
       const current = state.details[id]
       const next = current && draft(current, patch, state.tags)
-      // The tree never needs the body. Publish its new word count with the save response.
-      const bodyOnly = next && patch.plainText !== undefined && Object.keys(patch).length === 1
-      const docs = bodyOnly ? state.docs : state.docs.map(item => {
-        if (item.id !== id) return item
-        return next ? toSummary(next) : draft(item, patch, state.tags)
-      })
+      const docs = state.docs.map(item => item.id !== id ? item :
+        next ? toSummary(next) : draft(item, patch, state.tags))
       return { docs, details: next ? { ...state.details, [id]: next } : state.details }
     })
     queue.enqueue(id, patch, immediate)
+  }
+
+  function saveRich(input: SaveRichDocumentInput) {
+    const id = input.docId
+    const page = get().details[id]
+    if (!page || page.deletedAt !== null) return
+    const next = { ...page, content: { ...input.content, content: input.content.content ?? [] },
+      plainText: input.plainText, updatedAt: Date.now(), wordCount: wordCount(input.plainText) }
+    set(state => ({ details: { ...state.details, [id]: next } }))
+    queue.enqueue(id, { rich: input })
   }
 
   function updateSettings(patch: Partial<AppSettings>) {
@@ -220,53 +409,45 @@ export const useWorkspace = create<Workspace>((set, get) => {
     const previous = get().settings
     const next = { ...previous, ...patch }
     set({ settings: next })
-    const task = api.settings.update(patch).catch(error => {
+    void track(api.settings.update(patch).catch(error => {
       if (get().settings === next) set({ settings: previous })
       report(error)
-    })
-    operations.add(task)
-    void task.finally(() => operations.delete(task))
+    }))
   }
 
   async function flush() {
     try {
-      await Promise.all(operations)
-      return await queue.flushAll()
+      await Promise.all([...operations, ...[...sessions].map(session => session.flush())])
+      if (!await queue.flushAll()) return false
+      return persistence ? await persistence.flush() : true
     } catch (error) {
       report(error)
       return false
     }
   }
 
-  async function trash(id: string, action: TrashAction) {
+  async function trash(id: string) {
     if (get().busy) return
     set({ busy: true })
     if (!await flush()) { set({ busy: false }); return }
-    const { tabs, activeId, docs, editing } = get()
+    const { docs, editing, details } = get()
+    const { layout, activePaneId } = split()
     const affected = branchIds(docs, id)
-    if (action === 'softDelete') {
-      set({
-        ...closeTabs(tabs, activeId, affected), editing: editing && !affected.has(activeId ?? ''), modal: null,
-        docs: docs.map(doc => affected.has(doc.id) ? { ...doc, deletedAt: Date.now() } : doc)
-      })
-    } else if (action === 'restore') {
-      set({ docs: docs.map(doc => doc.id === id ? { ...doc, deletedAt: null } : doc) })
-    } else {
-      set({ docs: docs.filter(doc => !affected.has(doc.id)), modal: 'trash' })
+    set({ modal: null, docs: docs.map(doc => affected.has(doc.id) ? { ...doc, deletedAt: Date.now() } : doc) })
+    try {
+      await api.documents.softDelete(id)
+    } catch (error) {
+      set({ docs, details, busy: false })
+      useSplitStore.setState({ layout, activePaneId })
+      set({ editing })
+      report(error)
+      return
     }
     try {
-      await api.documents[action](id)
-      const updated = await api.documents.listTree(true)
-      const details = { ...get().details }
-      for (const key of affected) delete details[key]
-      set({ docs: updated, details, busy: false })
-      void refreshMetadata()
-      if (action === 'restore') await open(id)
-      else if (get().activeId && affected.has(activeId ?? '')) await open(get().activeId!)
-    } catch (error) {
-      set({ tabs, activeId, docs, editing, busy: false })
-      report(error)
-    }
+      replaceTree(await api.documents.listTree(true))
+      refreshRows()
+    } catch (error) { report(error) }
+    finally { set({ busy: false }) }
   }
 
   async function switchVault(path: string, create: boolean, name?: string) {
@@ -288,31 +469,46 @@ export const useWorkspace = create<Workspace>((set, get) => {
   }
 
   function run(command: MenuCommand) {
-    const { tabs, activeId, docs, settings, focus, busy } = get()
+    const { activeTab, activeId, docs, settings, focus, busy } = get()
     if (busy) return
     const active = docs.find(doc => doc.id === activeId)
+    const state = split()
     showModal(null)
     switch (command) {
-      case 'palette': case 'search': case 'switcher': case 'vault': return showModal(command)
+      case 'palette': case 'search': case 'switcher': case 'vault': case 'templates': return showModal(command)
+      case 'saveTemplate': if (activeId) showModal('saveTemplate', activeId); break
       case 'new': void createDoc(); break
-      case 'child': if (activeId) void createDoc({ parentId: activeId }); break
-      case 'edit': if (activeId) set(state => ({ editing: !state.editing })); break
-      case 'closeTab': if (activeId) closeTab(activeId); break
-      case 'nextTab': case 'previousTab': {
+      case 'child': if (active && isTreePage(active)) void createDoc({ parentId: active.id }); break
+      case 'edit': {
         if (!activeId) break
-        const direction = command === 'nextTab' ? 1 : -1
-        void open(tabs[(tabs.indexOf(activeId) + direction + tabs.length) % tabs.length]!)
+        const editing = !get().editing
+        set({ editing })
+        if (editing) queueMicrotask(() => {
+          const state = get()
+          const editor = state.editor
+          if (state.activeId === activeId && editor && !editor.isDestroyed && editor.isEditable) editor.view.focus()
+        })
         break
       }
+      case 'closeTab': {
+        if (activeTab) closeTab(activeTab.id)
+        else if (state.layout.type === 'split') state.closePane(state.activePaneId)
+        break
+      }
+      case 'nextTab': case 'previousTab': state.stepTab(command === 'nextTab' ? 1 : -1); break
+      case 'splitRight': case 'splitDown': state.split(command === 'splitRight' ? 'horizontal' : 'vertical'); break
+      case 'graph': {
+        const origin = activeId ?? (activeTab?.kind === 'graph' ? activeTab.refId :
+          docs.find(isTreePage)?.id ?? 'graph')
+        select({ kind: 'graph', id: 'graph', refId: origin, title: '知识图谱' })
+        set({ panel: 'links' })
+        break
+      }
+      case 'trashView': select({ kind: 'trash', id: 'trash', refId: 'trash', title: '回收站' }); break
+      case 'newDatabase': void createDatabase(); break
       case 'favorite': if (active) patch(active.id, { isFavorite: !active.isFavorite }, true); break
       case 'save': void flush(); break
-      case 'daily': {
-        const today = dailyNote()
-        const existing = docs.find(doc => doc.dailyKey === today.dailyKey && doc.deletedAt === null)
-        if (existing) void open(existing.id)
-        else void createDoc(today)
-        break
-      }
+      case 'daily': void selectDate(localDateKey()); break
       case 'sidebar':
         set({ focus: false })
         updateSettings({ sidebarOpen: focus || !settings.sidebarOpen })
@@ -329,11 +525,21 @@ export const useWorkspace = create<Workspace>((set, get) => {
   }
 
   return {
-    ...initial, initialize, open, closeTab, createDoc, patch, trash, updateSettings, flush, switchVault, showModal, run,
-    toggleBranch: id => set(({ collapsed }) => ({
-      collapsed: collapsed.includes(id) ? collapsed.filter(key => key !== id) : [...collapsed, id]
-    }))
+    ...initial, initialize, open, load, navigate: (id, blockId) => { void open(id, false, blockId) },
+    scrollPosition: id => positions.get(id) ?? 0,
+    rememberScroll: (id, top) => { positions.set(id, top) },
+    closeTab, createDoc, acceptPage, createLinkedPage, selectDate, move, replaceTree, openDatabase, selectDatabaseView,
+    registerCommands, registerDatabase, patch, saveRich, savePage: id => { void queue.flush(id) },
+    trash, updateSettings, flush, switchVault, showModal, run
   }
+})
+
+useWorkspace.subscribe((current, previous) => {
+  if (!current.status || current.status.activeVault.id !== previous.status?.activeVault.id ||
+    (current.docs === previous.docs && current.databases === previous.databases)) return
+  const before = useSplitStore.getState()
+  const snapshot = reconcileLayout(before, current.docs, current.databases)
+  if (snapshot.layout !== before.layout) useSplitStore.setState(snapshot)
 })
 
 export function usePage() {
