@@ -1,0 +1,78 @@
+.wb-tree { padding: 2px 0; -webkit-app-region: no-drag; }
+.wb-tree[data-virtual=true] { max-height: min(52vh, 480px); overflow: auto; overscroll-behavior: contain; }
+.wb-tree-row {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  position: relative;
+  gap: 2px;
+  padding-right: 4px;
+  color: var(--text-secondary);
+  border-radius: var(--radius-row);
+  transition: color 120ms, background-color 120ms, opacity 120ms, box-shadow 120ms;
+}
+.wb-tree-row:is(:hover,:focus-within) { background: var(--bg-hover); }
+.wb-tree-row[data-active=true] { background: var(--bg-active); font-weight: 550; }
+.wb-tree-row[data-active=true] .wb-tree-open svg, .wb-drag-pill svg { color: var(--accent); }
+.wb-tree-row[data-zone=inside] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.wb-tree-row[data-dragging=true] { opacity: .36; }
+.wb-tree-toggle { flex: none; width: 16px; height: 20px; border-radius: 4px; }
+.wb-tree-toggle.wb-icon:hover { background: var(--bg-active); }
+.wb-tree-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  text-align: left;
+  touch-action: none;
+  outline-offset: -2px;
+  border-radius: var(--radius-row);
+}
+.wb-tree-open .wb-clip { color: var(--text-primary); }
+.wb-tree-actions { display: flex; opacity: 0; pointer-events: none; transition: opacity 120ms; }
+.wb-tree-row:is(:hover,:focus-within,:has([aria-expanded=true][aria-haspopup])) .wb-tree-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.wb-beam {
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  right: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--accent) 20%, transparent);
+  transform-origin: left;
+}
+.wb-tree-row[data-zone=before] .wb-beam { top: -1px; }
+.wb-tree-row[data-zone=after] .wb-beam { bottom: -1px; }
+.wb-beam::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -3px;
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+.wb-drag-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  width: max-content;
+  max-width: min(248px, 100%);
+  padding: 0 12px;
+  border-radius: 16px;
+  color: var(--text-primary);
+  font-weight: 550;
+  pointer-events: none;
+  background: color-mix(in oklch, var(--bg-elevated) 85%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-popover), var(--shadow-highlight);
+}
