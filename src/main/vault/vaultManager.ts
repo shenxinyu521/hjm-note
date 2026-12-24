@@ -64,6 +64,9 @@ export class VaultManager {
     return this.current
   }
 
+  get db() { return this.session.db }
+  get vaultRoot() { return this.session.vault.path }
+  get vaultId() { return this.session.vault.id }
   get documents() { return this.session.documents }
   get search() { return this.session.search }
 
