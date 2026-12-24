@@ -1,0 +1,149 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { EditorContent, useEditor, type AnyExtension, type Editor } from '@tiptap/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { X } from 'lucide-react'
+import {
+  extractPlainTextFromDoc, initialRichDoc, type AssetRecord, type OutlineHeading, type RichBlockDoc,
+  type SaveAssetInput, type SaveRichDocumentInput
+} from '../../../shared/contracts/editor'
+import { SPRING_SNAPPY } from '../../motion'
+import { BlockHandleGutter } from './components/BlockHandleGutter'
+import { isComposing, ToolButton } from './components/Popover'
+import { SelectionBubbleToolbar } from './components/SelectionBubbleToolbar'
+import { SlashCommandMenu } from './components/SlashCommandMenu'
+import { TableToolbar } from './components/TableToolbar'
+import { createBaseExtensions } from './extensions'
+import { imageTypes, uploadImages } from './uploads'
+import { useDocumentNavigation, useDocumentSession } from './useDocumentSession'
+import './editor.css'
+
+export interface BlockEditorProps {
+  docId: string
+  initialContent: RichBlockDoc | null
+  fallbackMarkdown?: string
+  editable?: boolean
+  extraExtensions?: AnyExtension[]
+  onSaveRichContent: (input: SaveRichDocumentInput) => void | Promise<void>
+  onUploadAsset?: (input: SaveAssetInput) => Promise<AssetRecord>
+  onOutlineChange?: (headings: OutlineHeading[]) => void
+  onActiveHeadingChange?: (blockId: string | null) => void
+  scrollToBlockId?: string | null
+  /** Integration hooks for the shell palette and the four M0 welcome links. */
+  onEditorReady?: (editor: Editor | null) => void
+  onGuideAction?: (action: 'new' | 'palette' | 'search' | 'switcher') => void
+}
+
+export function BlockEditor(props: BlockEditorProps) {
+  return <EditorSession key={props.docId} {...props} />
+}
+
+function EditorSession(props: BlockEditorProps) {
+  const { editable = true } = props
+  const [content] = useState(() => initialRichDoc(props.initialContent, props.fallbackMarkdown))
+  const [extensions] = useState(() => createBaseExtensions(props.extraExtensions))
+  const migration = useRef(props.initialContent?.content?.length
+    ? props.initialContent.content.some((node, i) => node.attrs?.blockId !== content.content?.[i]?.attrs?.blockId)
+    : !!props.fallbackMarkdown)
+  const invalid = useRef(false)
+  const composing = useRef(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const reduced = useReducedMotion()
+  const file = useRef<HTMLInputElement>(null)
+  const session = useDocumentSession(props)
+
+  function images(files: FileList | undefined, pos?: number) {
+    const selected = Array.from(files ?? []).filter(item => item.type.startsWith('image/'))
+    if (!selected.length || !editor.isEditable) return false
+    void uploadImages(editor, selected, session.callbacks.current.onUploadAsset, setNotice, pos)
+    return true
+  }
+  const editor = useEditor({
+    content, extensions, editable, enableContentCheck: true, shouldRerenderOnTransaction: false,
+    editorProps: {
+      attributes: { class: 'ed-content', 'aria-label': '文档正文', 'aria-multiline': 'true', spellcheck: 'false' },
+      handleDOMEvents: {
+        compositionstart() { composing.current = true; return false },
+        compositionend() { composing.current = false; return false },
+        keydown(view, event) {
+          // Returning true from handleDOMEvents bypasses the PM keymaps without
+          // preventDefault, leaving Enter and arrow keys to the native candidate UI.
+          if (isComposing(event) || composing.current || view.composing) {
+            event.stopPropagation()
+            return true
+          }
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && !event.shiftKey) void session.flush()
+          return false
+        },
+        click(_, event) {
+          const href = event.target instanceof Element ? event.target.closest('a')?.getAttribute('href') : null
+          if (!href) return false
+          const action = href.startsWith('action:') ? href.slice(7) : ''
+          if (action === 'new' || action === 'palette' || action === 'search' || action === 'switcher') {
+            event.preventDefault()
+            session.callbacks.current.onGuideAction?.(action)
+            return true
+          }
+          if (editor.isEditable && !event.metaKey && !event.ctrlKey) event.preventDefault()
+          return false
+        }
+      },
+      handlePaste: (_, event) => images(event.clipboardData?.files),
+      handleDrop(view, event, _, moved) {
+        if (moved) return false
+        const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+        return images(event.dataTransfer?.files, pos)
+      }
+    },
+    onContentError: () => { invalid.current = true },
+    onCreate: ({ editor }) => {
+      if (invalid.current) return
+      session.update(editor, editor.isEditable && migration.current)
+      if (editor.isEditable) migration.current = false
+    },
+    onUpdate: ({ editor, transaction }) => {
+      if (!invalid.current && transaction.docChanged) session.update(editor, editor.isEditable)
+    },
+    onSelectionUpdate: ({ editor }) => session.selection(editor),
+    onBlur: () => { void session.flush() }
+  }, [props.docId])
+  useLayoutEffect(() => {
+    editor.setEditable(editable && !invalid.current)
+    if (editor.isEditable && editor.isInitialized && migration.current) {
+      session.update(editor, true)
+      migration.current = false
+    }
+    if (!editable) void session.flush()
+  }, [editor, editable])
+  useLayoutEffect(() => {
+    if (invalid.current) return
+    session.callbacks.current.onEditorReady?.(editor)
+    return () => session.callbacks.current.onEditorReady?.(null)
+  }, [editor])
+  useDocumentNavigation(editor, props.scrollToBlockId, session)
+
+  if (invalid.current) return <div className="hjm-editor">
+    <div className="ed-error" role="alert">文档包含暂不支持的块，已暂停保存。请启用对应扩展。</div>
+    <div className="ed-fallback">{props.fallbackMarkdown ?? extractPlainTextFromDoc(content)}</div>
+  </div>
+
+  return <div className="hjm-editor" data-editable={editable}>
+    <EditorContent editor={editor} />
+    {editable && <>
+      <input ref={file} type="file" accept={imageTypes} multiple hidden aria-label="选择本地图片"
+        onChange={event => { images(event.target.files ?? undefined); event.target.value = '' }} />
+      <BlockHandleGutter editor={editor} />
+      <SlashCommandMenu editor={editor} onChooseImage={() => file.current?.click()} />
+      <SelectionBubbleToolbar editor={editor} />
+      <TableToolbar editor={editor} />
+    </>}
+    <AnimatePresence>
+      {(notice || session.failed) && <motion.div role="status" className="ed-notice"
+        initial={{ opacity: 0, y: reduced ? 0 : 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+        transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
+        {session.failed ? <>保存失败，修改仍在编辑器中
+          <button className="ed-text-btn" onClick={() => void session.flush()}>重试</button></> :
+          <>{notice}<ToolButton icon={X} label="关闭提示" onClick={() => setNotice(null)} /></>}
+      </motion.div>}
+    </AnimatePresence>
+  </div>
+}

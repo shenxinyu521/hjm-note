@@ -1,0 +1,119 @@
+import type { Editor, Range } from '@tiptap/react'
+import { NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { preserveBlockId } from './extensions/BlockIdExtension'
+import { CodeXml, Columns2, Columns3, Columns4, Heading1, Heading2, Heading3, ImagePlus, Lightbulb,
+  List, ListChecks, ListOrdered, Minus, Pilcrow, Quote, Radical, Sigma, SquareChevronRight, Table,
+  Waypoints, type LucideIcon } from 'lucide-react'
+
+export const editorCommands = [
+  ['paragraph', '正文', Pilcrow, 'text paragraph zw', '⌥⌘0', '常用'],
+  ['h1', '一级标题', Heading1, '标题1 heading1 bt', '⌥⌘1', '常用'],
+  ['h2', '二级标题', Heading2, '标题2 heading2 bt', '⌥⌘2', '常用'],
+  ['h3', '三级标题', Heading3, '标题3 heading3 bt', '⌥⌘3', '常用'],
+  ['todo', '待办清单', ListChecks, 'task checklist 任务 复选框 db', '⇧⌘9', '常用'],
+  ['bullet', '无序列表', List, 'list bullet ul 项目符号', '⇧⌘8', '常用'],
+  ['ordered', '有序列表', ListOrdered, 'list numbered ol 编号', '⇧⌘7', '常用'],
+  ['quote', '引用', Quote, 'blockquote', '⇧⌘B', '常用'],
+  ['callout', '提示块', Lightbulb, '提示框 注释 高亮 ts', '/callout', '布局'],
+  ['toggle', '折叠块', SquareChevronRight, '折叠列表 collapse zd', '/toggle', '布局'],
+  ['columns', '两栏', Columns2, '分栏 二栏 2栏 columns2', '/columns', '布局'],
+  ['columns3', '三栏', Columns3, '分栏 3栏', '/columns3', '布局'],
+  ['columns4', '四栏', Columns4, '分栏 4栏', '/columns4', '布局'],
+  ['hr', '分割线', Minus, 'divider horizontal rule 分隔线', '---', '布局'],
+  ['code', '代码块', CodeXml, 'codeblock 编程 dm', '⌥⌘C', '插入'],
+  ['math', '块公式', Sigma, '数学 latex katex gs', '/math', '插入'],
+  ['inline', '行内公式', Radical, 'inline math latex katex', '/inline', '插入'],
+  ['mermaid', '流程图表', Waypoints, '图表 流程图 diagram chart', '/mermaid', '插入'],
+  ['table', '表格', Table, 'grid bg', '/table', '插入'],
+  ['image', '图片', ImagePlus, '上传 image photo tp', '/image', '插入']
+] as const satisfies readonly (readonly [string, string, LucideIcon, string, string, string])[]
+
+export type EditorCommand = typeof editorCommands[number][0]
+export const turnIntoOptions = editorCommands.filter(([key]) =>
+  ['paragraph', 'h1', 'h2', 'h3', 'todo', 'bullet', 'ordered', 'quote', 'callout', 'toggle', 'code'].includes(key))
+
+export function filterCommands(query: string) {
+  const input = query.trim().toLowerCase()
+  return editorCommands.filter(([key, label, , aliases]) => {
+    const tokens = [key, label, ...aliases.split(' ')]
+    return tokens.some(token => {
+      let offset = 0
+      for (const char of input) {
+        offset = token.indexOf(char, offset) + 1
+        if (!offset) return false
+      }
+      return true
+    })
+  })
+}
+
+/** Shared by slash, the two turn-into menus and the host command palette. */
+export function runEditorCommand(editor: Editor, key: EditorCommand, range?: Range, pickImage?: () => void) {
+  if (!editor.isEditable || editor.view.composing) return false
+  const chain = editor.chain().focus()
+  const { selection } = editor.state
+  const { $from } = selection
+  const parent = $from.depth ? $from.node(1) : selection instanceof NodeSelection ? selection.node : null
+  const start = $from.depth ? $from.before(1) : $from.pos
+  if (parent && (!range || ($from.depth === 1 && range.from === $from.start() && range.to === $from.end()))) {
+    chain.setMeta(preserveBlockId, { pos: start, id: parent.attrs.blockId })
+  }
+  if (range) chain.deleteRange(range)
+  const paragraph = { type: 'paragraph' }
+  // Turning a whole container into another kind of block must unwrap it,
+  // not just format the text inside it. Keep the toggle title as a separate line.
+  if (!range && parent && ['toggleBlock', 'callout', 'blockquote'].includes(parent.type.name) &&
+    turnIntoOptions.some(([name]) => name === key)) {
+    const same = { toggleBlock: 'toggle', callout: 'callout', blockquote: 'quote' }[parent.type.name]
+    if (key === same) return true
+    chain.command(({ tr, state }) => {
+      const children = [...parent.content.content]
+      if (parent.attrs.title) children.unshift(state.schema.nodes.paragraph!.create(null, state.schema.text(parent.attrs.title)))
+      tr.replaceWith(start, start + parent.nodeSize, children)
+      const end = start + children.reduce((size, node) => size + node.nodeSize, 0)
+      tr.setSelection(children.length === 1 && children[0]!.isAtom
+        ? NodeSelection.create(tr.doc, start)
+        : TextSelection.between(tr.doc.resolve(start + 1), tr.doc.resolve(end - 1)))
+      return true
+    })
+    if (key === 'paragraph') return chain.run()
+  }
+  switch (key) {
+    case 'paragraph':
+      if (editor.isActive('listItem')) return chain.liftListItem('listItem').setParagraph().run()
+      if (editor.isActive('taskItem')) return chain.liftListItem('taskItem').setParagraph().run()
+      if (editor.isActive('blockquote')) return chain.unsetBlockquote().setParagraph().run()
+      if (editor.isActive('callout')) return chain.lift('callout').setParagraph().run()
+      return chain.setParagraph().run()
+    case 'h1': case 'h2': case 'h3':
+      return chain.setHeading({ level: key === 'h1' ? 1 : key === 'h2' ? 2 : 3 }).run()
+    case 'bullet': return chain.toggleBulletList().run()
+    case 'ordered': return chain.toggleOrderedList().run()
+    case 'todo': return chain.toggleTaskList().run()
+    case 'quote': return chain.setBlockquote().run()
+    case 'code': return chain.setCodeBlock({ language: 'plaintext' }).run()
+    case 'callout': return chain.wrapIn('callout').run()
+    case 'toggle': return chain.wrapIn('toggleBlock').run()
+    case 'hr': return chain.setHorizontalRule().run()
+    case 'columns': case 'columns3': case 'columns4': {
+      const count = key === 'columns4' ? 4 : key === 'columns3' ? 3 : 2
+      const content = Array.from({ length: count }, () => ({ type: 'column', content: [paragraph] }))
+      return chain.insertContent({ type: 'columns', content }).command(({ tr, commands }) => {
+        const { $from } = tr.selection
+        for (let depth = $from.depth; depth > 0; depth--) {
+          if ($from.node(depth).type.name === 'columns') return commands.setTextSelection($from.before(depth) + 3)
+        }
+        return true
+      }).run()
+    }
+    case 'table': return chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+    case 'inline': return chain.insertContent({ type: 'mathInline' }).run()
+    case 'math': return chain.insertContent({ type: 'mathBlock' }).run()
+    case 'mermaid': return chain.insertContent({ type: 'mermaidBlock' }).run()
+    case 'image':
+      if (!pickImage) return false
+      chain.run()
+      pickImage()
+      return true
+  }
+}
