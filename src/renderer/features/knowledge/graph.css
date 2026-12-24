@@ -1,0 +1,198 @@
+.kn-global, .kn-mini {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font: 450 13px/1.4 var(--font-ui);
+  -webkit-app-region: no-drag;
+}
+.kn-global { container-type: size; width: 100%; height: 100%; min-height: 220px; min-width: 0; }
+.kn-canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  outline-offset: -3px;
+  cursor: grab;
+  touch-action: none;
+}
+.kn-canvas:focus-visible { outline-offset: -3px; }
+.kn-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.kn-graph-search, .kn-zoom, .kn-stats, .kn-controls, .kn-tag-filter { position: absolute; }
+.kn-graph-search, .kn-zoom, .kn-stats { display: flex; align-items: center; }
+.kn-graph-search {
+  top: 20px;
+  left: 20px;
+  height: 36px;
+  width: min(218px, calc(100% - 96px));
+  padding: 4px 8px 4px 12px;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+.kn-graph-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.kn-graph-search:has(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.kn-graph-search kbd { color: var(--text-muted); font-size: 11px; padding: 1px 5px; }
+.kn-graph-search .kn-action { margin-right: -4px; }
+.kn-tag-filter { left: 20px; top: 64px; max-width: min(210px, 55%); padding: 0 9px; font-size: 12px; }
+.kn-controls { right: 20px; top: 20px; z-index: 2; }
+.kn-settings-trigger.kn-action { width: 36px; height: 36px; border-radius: 11px; }
+.kn-settings-trigger.kn-action[aria-expanded=true] { color: var(--accent); background: var(--accent-soft); }
+.kn-settings {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  width: min(226px, calc(100cqw - 40px));
+  max-height: max(100px, calc(100cqh - 132px));
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform-origin: top right;
+}
+.kn-settings h3 {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+  letter-spacing: .04em;
+}
+.kn-toggle.kn-action {
+  height: 32px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  justify-content: space-between;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.kn-toggle > span {
+  display: flex;
+  align-items: center;
+  width: 31px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--border-strong);
+  transition: background 120ms ease-out;
+}
+.kn-toggle[aria-checked=true] > span { background: var(--accent); }
+.kn-toggle > span > span {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px color-mix(in oklch, var(--text-primary) 12%, transparent);
+  border-radius: 50%;
+}
+.kn-force-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.kn-force-title h3 { margin: 0; }
+.kn-force-title .kn-action { margin-right: -6px; }
+.kn-force { display: block; margin-top: 7px; }
+.kn-force > span { display: flex; justify-content: space-between; align-items: center; }
+.kn-force output { font-size: 11.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.kn-force input[type=range] {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  margin-top: 3px;
+  cursor: pointer;
+  border-radius: var(--radius-chip);
+  background: transparent;
+}
+.kn-force input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 8px;
+  background: linear-gradient(to right, var(--accent) var(--kn-progress), var(--border-strong) var(--kn-progress));
+}
+.kn-force input::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  margin-top: -5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 3px color-mix(in oklch, var(--text-primary) 18%, transparent);
+  transition: border-color 120ms ease-out, scale 75ms ease-out;
+}
+.kn-force input:hover::-webkit-slider-thumb { border-color: var(--accent); }
+.kn-force input:active::-webkit-slider-thumb { scale: .97; }
+.kn-stats {
+  bottom: 28px;
+  left: 24px;
+  gap: 14px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.kn-stats span { display: inline-flex; align-items: center; gap: 5px; }
+.kn-stats svg { color: var(--text-muted); }
+.kn-zoom { right: 20px; bottom: 20px; padding: 4px; gap: 2px; }
+.kn-zoom output {
+  min-width: 42px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.kn-divider { width: 1px; height: 15px; background: var(--border-subtle); margin: 0 3px; }
+.kn-graph-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  text-align: center;
+  pointer-events: none;
+}
+.kn-graph-message > svg { color: var(--text-muted); }
+.kn-graph-message .kn-action { pointer-events: auto; color: var(--accent); }
+.kn-local > header { display: flex; align-items: center; gap: 4px; }
+.kn-section-title.kn-action {
+  font: 560 12px/1.4 var(--font-ui);
+  margin-left: -6px;
+  gap: 4px;
+  color: var(--text-primary);
+}
+.kn-section-title > span { display: inline-grid; color: var(--text-secondary); }
+.kn-local > header > button:last-child { margin-right: -6px; }
+.kn-local .kn-segment button { padding-inline: 7px; height: 21px; }
+.kn-collapse { overflow: hidden; }
+.kn-mini { height: 190px; margin-top: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); }
+.kn-mini .kn-zoom { right: 7px; bottom: 7px; padding: 2px; border-radius: 8px; gap: 0; }
+.kn-mini .kn-zoom .kn-action { width: 22px; height: 22px; min-width: 0; border-radius: 6px; }
+.kn-mini .kn-zoom svg { width: 13px; height: 13px; }
+.kn-no-neighbors { position: absolute; left: 12px; bottom: 11px; color: var(--text-muted); font-size: 11.5px; }
+@container (max-width: 360px) {
+  .kn-stats { left: 16px; bottom: 18px; flex-direction: column; gap: 4px; align-items: flex-start; }
+}

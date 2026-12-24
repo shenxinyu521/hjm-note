@@ -1,0 +1,72 @@
+.kn-connections { min-width: 0; color: var(--text-primary); font: 450 13px/1.4 var(--font-ui); }
+.kn-section {
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.kn-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font: 560 11.5px/1.3 var(--font-ui);
+  letter-spacing: .035em;
+  margin: 0 0 10px;
+}
+.kn-section h3 .kn-count, .kn-source .kn-count { font-size: 11.5px; color: var(--text-muted); }
+.kn-empty { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.7; }
+.kn-source + .kn-source { margin-top: 10px; }
+.kn-row {
+  display: flex;
+  gap: 6px;
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  padding: 5px 6px;
+  text-align: left;
+  border-radius: var(--radius-row);
+  transition: background 120ms ease-out;
+}
+.kn-row:is(:hover, :focus-within) { background: var(--bg-hover); }
+.kn-row .kn-page { font-weight: 540; }
+.kn-row .kn-page > svg, .kn-row > svg { color: var(--text-secondary); }
+.kn-source-title { align-items: center; }
+.kn-context { position: relative; align-items: flex-start; gap: 8px; padding-block: 4px; }
+.kn-context > svg { margin: 4px 0 0 2px; color: var(--text-muted); }
+.kn-snippet {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  user-select: text;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kn-snippet mark {
+  color: var(--accent);
+  background: color-mix(in oklch, var(--accent-soft) 84%, transparent);
+  padding: 1px 2px;
+  border-radius: 3px;
+  font-weight: 550;
+}
+.kn-mention { position: relative; margin-bottom: 6px; }
+.kn-mention > button:first-child { display: grid; min-width: 0; width: 100%; gap: 5px; text-align: left; }
+.kn-mention .kn-page { padding-right: 76px; }
+.kn-mention .kn-snippet { padding-left: 20px; }
+.kn-convert.kn-action {
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  height: 23px;
+  font-size: 11.5px;
+  font-weight: 540;
+  gap: 4px;
+  border-radius: var(--radius-chip);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.kn-convert.kn-action:hover { background: var(--accent); color: var(--accent-foreground); }
+@media (prefers-reduced-motion: no-preference) {
+  button.kn-row:active, .kn-mention > button:first-child:active { scale: .97; transition: scale 75ms ease-out; }
+}
