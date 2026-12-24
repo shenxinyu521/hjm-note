@@ -1,0 +1,4 @@
+allowBuilds:
+  # v13 ships Node-API prebuilds for supported platforms.
+  better-sqlite3: false
+  electron: true

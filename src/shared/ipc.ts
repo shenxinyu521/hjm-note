@@ -1,0 +1,55 @@
+import type {
+  AppSettings, CreateDocumentInput, DocumentDetail, DocumentSummary, SearchHit, SearchOptions,
+  TagWithCount, UpdateDocumentInput, VaultStatus
+} from './types'
+
+export type MenuCommand =
+  | 'new' | 'child' | 'closeTab' | 'nextTab' | 'previousTab' | 'save' | 'palette' | 'switcher'
+  | 'search' | 'sidebar' | 'inspector' | 'focus' | 'vault' | 'daily' | 'favorite' | 'theme' | 'edit'
+
+export interface IpcContract {
+  'vault:getStatus': () => VaultStatus
+  'vault:openDirectoryDialog': () => string | null
+  'vault:switchVault': (vaultPath: string) => VaultStatus
+  'vault:createVault': (vaultPath: string, name?: string) => VaultStatus
+  'documents:listTree': (includeTrash?: boolean) => DocumentSummary[]
+  'documents:get': (id: string) => DocumentDetail | null
+  'documents:create': (input: CreateDocumentInput) => DocumentDetail
+  'documents:update': (id: string, patch: UpdateDocumentInput) => DocumentDetail
+  'documents:softDelete': (id: string) => { ok: true }
+  'documents:restore': (id: string) => DocumentDetail
+  'documents:permanentDelete': (id: string) => { ok: true }
+  'tags:list': () => TagWithCount[]
+  'search:query': (q: string, options?: SearchOptions) => SearchHit[]
+  'settings:get': () => AppSettings
+  'settings:update': (patch: Partial<AppSettings>) => AppSettings
+  'window:getPlatform': () => { platform: string; isMac: boolean }
+}
+
+export type Channel = keyof IpcContract
+export type Args<C extends Channel> = Parameters<IpcContract[C]>
+export type Result<C extends Channel> = ReturnType<IpcContract[C]>
+export type Reply<C extends Channel> = { ok: true; value: Result<C> } | { ok: false; message: string }
+
+type ApiGroup<G extends string> = {
+  [C in Channel as C extends `${G}:${infer Method}` ? Method : never]: (...args: Args<C>) => Promise<Result<C>>
+}
+
+export const appEvents = {
+  command: 'window:command',
+  requestClose: 'window:requestClose',
+  confirmClose: 'window:confirmClose'
+} as const
+
+export interface HjmNoteApi {
+  vault: ApiGroup<'vault'>
+  documents: ApiGroup<'documents'>
+  tags: ApiGroup<'tags'>
+  search: ApiGroup<'search'>
+  settings: ApiGroup<'settings'>
+  window: ApiGroup<'window'> & {
+    onCommand: (callback: (command: MenuCommand) => void) => () => void
+    onRequestClose: (callback: () => void) => () => void
+    confirmClose: (saved: boolean) => void
+  }
+}

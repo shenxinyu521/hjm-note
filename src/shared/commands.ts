@@ -1,0 +1,32 @@
+import type { MenuCommand } from './ipc'
+
+export const commands = {
+  new: ['新建文档', 'N'],
+  child: ['新建子页面', '⇧N'],
+  closeTab: ['关闭当前标签页', 'W'],
+  nextTab: ['下一个标签页', '⇧]'],
+  previousTab: ['上一个标签页', '⇧['],
+  save: ['立即保存', 'S'],
+  palette: ['命令面板', 'K'],
+  switcher: ['快速切换', 'O'],
+  search: ['全局搜索', '⇧F'],
+  sidebar: ['切换侧边栏', '\\'],
+  inspector: ['切换检查器', 'I'],
+  focus: ['切换专注模式', '⇧\\'],
+  vault: ['切换知识库', '⇧O'],
+  daily: ['今日日记', '⇧D'],
+  favorite: ['切换收藏', 'D'],
+  theme: ['切换主题', '⇧L'],
+  edit: ['切换编辑与阅读', 'E']
+} as const satisfies Record<MenuCommand, readonly [string, string]>
+
+export const commandIds = Object.keys(commands) as MenuCommand[]
+
+export function accelerator(id: MenuCommand): string {
+  return 'CmdOrCtrl+' + commands[id][1].replace('⇧', 'Shift+')
+}
+
+export function shortcut(id: MenuCommand, isMac: boolean): string {
+  const keys = commands[id][1]
+  return isMac ? '⌘' + keys : 'Ctrl+' + keys.replace('⇧', 'Shift+')
+}
