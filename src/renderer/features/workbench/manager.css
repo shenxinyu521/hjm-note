@@ -1,0 +1,60 @@
+.wb-manager {
+  container-type: inline-size;
+  height: 100%;
+  overflow: auto;
+  color: var(--text-primary);
+  -webkit-app-region: no-drag;
+}
+.wb-manager-inner { width: 100%; max-width: 816px; margin-inline: auto; padding: 36px clamp(12px, 6cqw, 38px); }
+.wb-manager-head { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+.wb-manager-head > svg, .wb-manager-row .wb-star { color: var(--accent); }
+.wb-manager-head h2 { font-size: 24px; line-height: 1.3; font-weight: 650; letter-spacing: -.02em; }
+.wb-manager-count { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.wb-empty-trash { margin-left: auto; font-size: 12px; }
+.wb-empty-trash:hover:not(:disabled) { color: var(--danger); }
+.wb-manager .wb-search { background: var(--bg-elevated); }
+.wb-manager ul { margin: 16px 0 0; }
+.wb-manager-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.wb-manager-row:is(:hover, :focus-within) > svg { color: var(--accent); }
+.wb-manager-info { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
+.wb-manager-info > :first-child { color: var(--text-primary); font-weight: 550; font-size: 13.5px; }
+.wb-open-favorite { display: inline-flex; text-align: left; align-self: start; align-items: center; max-width: 100%; gap: 6px; }
+.wb-open-favorite svg { color: var(--text-secondary); opacity: 0; transition: opacity 120ms; }
+.wb-manager-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.wb-manager-meta span { max-width: 42%; }
+.wb-manager-meta time { white-space: nowrap; }
+.wb-manager-actions { display: flex; gap: 6px; opacity: 0; transition: opacity 120ms; }
+.wb-manager-row:is(:hover, :focus-within) :is(.wb-manager-actions, .wb-open-favorite svg) { opacity: 1; }
+.wb-restore { width: auto; display: inline-flex; gap: 5px; align-items: center; padding: 0 8px; font-size: 12px; }
+.wb-restore:hover:not(:disabled) { color: var(--accent); }
+.wb-manager .wb-error { margin: 12px 0; display: flex; align-items: center; gap: 8px; }
+.wb-manager .wb-blank { padding-top: 12cqw; }
+@container (width < 408px) {
+  .wb-manager-meta span, .wb-restore span { display: none; }
+  .wb-manager-row { gap: 8px; padding-inline: 0; }
+  .wb-manager-actions { gap: 2px; }
+  .wb-manager-head { gap: 6px; flex-wrap: wrap; }
+  .wb-manager-head h2 { font-size: 19px; }
+}
+@container (width < 290px) {
+  .wb-manager-row { flex-wrap: wrap; }
+  .wb-manager-actions { width: 100%; justify-content: end; }
+  .wb-manager-meta time { white-space: normal; }
+}
+@media (hover: none) {
+  .wb-manager-actions, .wb-tree-actions, .wb-tab-close { opacity: 1; pointer-events: auto; }
+}
