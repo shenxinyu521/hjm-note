@@ -8,6 +8,7 @@ import {
 import { isChoice, parseFormula, propertyReferences, renamePropertyReferences } from '../../../shared/formula'
 import { rankForMove, retainedOptions, withoutProperty } from '../../../shared/formula/mutations'
 import { uuidv7 } from '../../../shared/ids'
+import type { Connection } from '../../db/connection'
 import type { VaultManager } from '../../vault/vaultManager'
 import {
   listDatabases, nextRank, properties, readDetail, requireDatabase, requireProperty, requireRow, requireView, views
@@ -19,6 +20,13 @@ import { normalizeValues, validateProperty, validateView } from './validation'
 const ok = { ok: true } as const
 
 type DatabaseSession = Pick<VaultManager, 'db' | 'documents'>
+
+function checkParent(db: Connection, docId?: string | null) {
+  if (docId != null && !db.get(`SELECT 1 FROM documents WHERE id=? AND deleted_at IS NULL
+    AND kind IN ('page','daily','folder')`, docId)) {
+    throw new Error('上级目录不存在或已移入回收站')
+  }
+}
 
 export class DatabaseRepo {
   constructor(private readonly manager: DatabaseSession) {}
@@ -32,6 +40,7 @@ export class DatabaseRepo {
   create(input: CreateDatabaseInput) {
     return this.db.transaction(() => {
       const { id = uuidv7(), title, icon, description, docId } = createDatabaseSchema.parse(input)
+      checkParent(this.db, docId)
       const now = Date.now()
       this.db.run(`INSERT INTO databases(id, title, icon, description, doc_id, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)`, id, title, icon ?? null, description ?? null, docId ?? null, now, now)
@@ -45,6 +54,7 @@ export class DatabaseRepo {
     return this.db.transaction(() => {
       const current = requireDatabase(this.db, id)
       const patch = updateDatabaseSchema.parse(input)
+      if (patch.docId !== undefined) checkParent(this.db, patch.docId)
       this.db.run(`UPDATE databases SET title=?, icon=?, description=?, doc_id=?, updated_at=?,
         revision=revision+1 WHERE id=?`, patch.title ?? current.title,
         patch.icon === undefined ? current.icon : patch.icon,

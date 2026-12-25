@@ -1,10 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, FilePlus2, Folder, FolderOpen, FolderPlus, LayoutGrid, List, Search } from 'lucide-react'
+import {
+  ArrowUpRight, ChevronDown, FilePlus2, Folder, FolderOpen, FolderPlus, LayoutGrid, List, PanelsTopLeft, Plus, Search, Table2
+} from 'lucide-react'
 import { motion } from 'motion/react'
+import type { CanvasSummary } from '../../../shared/contracts/canvas'
+import type { DatabaseSummary } from '../../../shared/contracts/database'
 import type { DocumentSummary } from '../../../shared/types'
-import { PageIcon } from '../../components/common'
+import { MenuAction, PageIcon, Popup } from '../../components/common'
 import { DocumentMeta, MiniCover, TagStrip } from './DocumentMeta'
-import { folderDocumentCounts, isTreeKind, treeTitle } from './treeModel'
+import { folderItemCounts, indexUnifiedTree, treeTitle, type UnifiedEntityType, type UnifiedTreeItem } from './treeModel'
 import { useWorkbenchMotion } from './useWorkbenchMotion'
 import { WorkbenchSearch } from './WorkbenchDialog'
 
@@ -12,12 +16,19 @@ export interface FolderOverviewViewProps {
   folder: DocumentSummary
   childrenDocs: DocumentSummary[]
   allDocs: DocumentSummary[]
+  databases?: DatabaseSummary[]
+  canvases?: CanvasSummary[]
+  onOpenDatabase?: (id: string) => void
+  onOpenCanvas?: (id: string) => void
+  onCreateDatabase?: (parentId: string) => void
+  onCreateCanvas?: (parentId: string) => void
   onOpen: (id: string) => void
   onCreatePage: (parentId: string) => void
   onCreateFolder: (parentId: string) => void
   onRename: (id: string, title: string) => void
 }
 
+const filters = [['all', '全部'], ['document', '文档'], ['database', '数据库'], ['canvas', '白板']] as const
 const views = [['grid', '网格', LayoutGrid], ['list', '列表', List]] as const
 type View = typeof views[number][0]
 
@@ -43,46 +54,87 @@ function EditableTitle({ folder, onRename }: Pick<FolderOverviewViewProps, 'fold
   </h1>
 }
 
-function FolderContent({ folder, childrenDocs, allDocs, onOpen, onCreatePage, onCreateFolder, onRename }:
-  FolderOverviewViewProps) {
+function itemInfo(item: UnifiedTreeItem, counts: Map<string, number>) {
+  switch (item.entityType) {
+    case 'database': return {
+      label: '数据库', icon: <Table2 size={19} />, updatedAt: item.database.updatedAt,
+      count: item.database.rowCount.toLocaleString() + ' 条记录'
+    }
+    case 'canvas': return {
+      label: '白板', icon: <PanelsTopLeft size={19} />, updatedAt: item.canvas.updatedAt,
+      count: item.canvas.nodeCount.toLocaleString() + ' 个元素'
+    }
+    case 'document': return item.doc.kind === 'folder' ? {
+      label: '文件夹', icon: <Folder size={19} />, updatedAt: item.doc.updatedAt,
+      count: (counts.get(item.id) ?? 0).toLocaleString() + ' 个项目'
+    } : {
+      label: null, icon: <PageIcon icon={item.doc.icon} size={18} />, updatedAt: item.doc.updatedAt,
+      count: item.doc.wordCount.toLocaleString() + ' 字'
+    }
+  }
+}
+
+function FolderContent({ folder, childrenDocs, allDocs, databases, canvases, onOpen, onOpenDatabase,
+  onOpenCanvas, onCreatePage, onCreateFolder, onCreateDatabase, onCreateCanvas, onRename }: FolderOverviewViewProps) {
   const [view, setView] = useState<View>('grid')
+  const [filter, setFilter] = useState<'all' | UnifiedEntityType>('all')
   const [query, setQuery] = useState('')
   const [now, setNow] = useState(Date.now)
   const { reduced, spring } = useWorkbenchMotion()
   const indicator = useId()
-  const counts = useMemo(() => folderDocumentCounts(allDocs), [allDocs])
-  const items = useMemo(() => childrenDocs.filter(doc =>
-    doc.parentId === folder.id && doc.deletedAt === null && isTreeKind(doc.kind)), [childrenDocs, folder.id])
+  const filterIndicator = useId()
+  const tree = useMemo(() => indexUnifiedTree(allDocs, databases, canvases), [allDocs, databases, canvases])
+  const counts = useMemo(() => folderItemCounts(tree), [tree])
+  const items = useMemo(() => {
+    const direct = tree.groups.get(folder.id) ?? []
+    if (childrenDocs === allDocs) return direct
+    const included = new Set(childrenDocs.map(doc => doc.id))
+    return direct.filter(item => item.entityType !== 'document' || included.has(item.id))
+  }, [tree, folder.id, childrenDocs, allDocs])
   const term = query.trim().toLocaleLowerCase()
-  const visible = term ? items.filter(doc => treeTitle(doc).toLocaleLowerCase().includes(term)
-    || doc.tags.some(tag => tag.name.toLocaleLowerCase().includes(term))) : items
+  const visible = items.filter(item => {
+    if (filter !== 'all' && (item.entityType !== filter ||
+        (item.entityType === 'document' && item.doc.kind === 'folder'))) return false
+    return !term || item.title.toLocaleLowerCase().includes(term) ||
+      (item.entityType === 'document' && item.doc.tags.some(tag => tag.name.toLocaleLowerCase().includes(term)))
+  })
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000)
     return () => window.clearInterval(timer)
   }, [])
 
-  const create = <div className="wb-folder-create">
-    <button type="button" className="wb-action" onClick={() => onCreateFolder(folder.id)}>
-      <FolderPlus size={15} />新建子文件夹
-    </button>
-    <button type="button" className="wb-action wb-primary" onClick={() => onCreatePage(folder.id)}>
-      <FilePlus2 size={15} />新建文档
-    </button>
-  </div>
+  const create = [
+    ['新建文档', FilePlus2, onCreatePage], ['新建子文件夹', FolderPlus, onCreateFolder],
+    ['新建数据库', Table2, onCreateDatabase], ['新建白板', PanelsTopLeft, onCreateCanvas]
+  ] as const
 
   return <section className="wb-folder" aria-label="文件夹总览">
     <div className="wb-folder-inner">
       <header className="wb-folder-head">
         <div className="wb-folder-name">
           <div className="wb-folder-kicker"><FolderOpen size={16} />文件夹
-            <span aria-live="polite">{term ? visible.length + ' / ' : ''}{items.length} 个项目</span>
+            <span aria-live="polite">{term || filter !== 'all' ? visible.length + ' / ' : ''}{items.length} 个项目</span>
           </div>
           <EditableTitle folder={folder} onRename={onRename} />
         </div>
-        {!!items.length && create}
+        <Popup label="在当前文件夹中新建" trigger={
+          <motion.button type="button" className="wb-action wb-primary wb-folder-new" aria-label="新建"
+            whileTap={reduced ? undefined : { scale: .97 }} transition={spring}>
+            <Plus size={15} />新建<ChevronDown size={13} />
+          </motion.button>}>
+          {create.map(([label, Icon, action]) => action && <MenuAction key={label} icon={Icon}
+            label={label} onSelect={() => action(folder.id)} />)}
+        </Popup>
       </header>
       {!!items.length && <div className="wb-folder-tools">
+        <div className="wb-folder-views wb-folder-filters" role="group" aria-label="类型筛选">
+          {filters.map(([id, label]) => <motion.button key={id} type="button" aria-pressed={filter === id}
+            onClick={() => setFilter(id)} whileTap={reduced ? undefined : { scale: .97 }} transition={spring}>
+            {id === filter && <motion.span className="wb-view-indicator" layoutId={filterIndicator} transition={spring} />}
+            {label}
+          </motion.button>)}
+        </div>
         <WorkbenchSearch value={query} setValue={setQuery} label="筛选标题或标签" />
         <div className="wb-folder-views" role="group" aria-label="显示方式">
           {views.map(([id, label, Icon]) => <motion.button key={id} type="button" aria-label={label}
@@ -95,23 +147,21 @@ function FolderContent({ folder, childrenDocs, allDocs, onOpen, onCreatePage, on
       </div>}
       {visible.length ? <motion.ul key={view} className="wb-folder-items" data-view={view}
         initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={spring}>
-        {visible.map(doc => {
-          const isFolder = doc.kind === 'folder'
-          const title = treeTitle(doc)
-          const count = isFolder ? (counts.get(doc.id) ?? 0).toLocaleString() + ' 篇文档'
-            : doc.wordCount.toLocaleString() + ' 字'
-          return <li key={doc.id}>
-            <motion.button type="button" className="wb-folder-item" onClick={() => onOpen(doc.id)}
-              title={title} whileHover={reduced || view === 'list' ? undefined : { y: -3 }}
-              whileTap={reduced ? undefined : { scale: .98 }} transition={spring}>
-              {view === 'grid' && <MiniCover cover={doc.cover} />}
-              <span className="wb-folder-symbol" data-folder={isFolder}>
-                {isFolder ? <><Folder size={19} /><span className="wb-kind-badge">文件夹</span></>
-                  : <PageIcon icon={doc.icon} size={18} />}
+        {visible.map(item => {
+          const { icon, label, count, updatedAt } = itemInfo(item, counts)
+          const doc = item.entityType === 'document' ? item.doc : null
+          const open = item.entityType === 'document' ? onOpen : item.entityType === 'database' ? onOpenDatabase : onOpenCanvas
+          return <li key={item.id}>
+            <motion.button type="button" className="wb-folder-item" onClick={() => open?.(item.id)}
+              data-entity={item.entityType} title={item.title} whileHover={reduced || view === 'list' ? undefined : { y: -3 }}
+              whileTap={reduced ? undefined : { scale: .97 }} transition={spring}>
+              {view === 'grid' && doc && doc.kind !== 'folder' && <MiniCover cover={doc.cover} />}
+              <span className="wb-folder-symbol" data-accent={!!label}>
+                {icon}{label && <span className="wb-kind-badge">{label}</span>}
               </span>
-              <span className="wb-folder-label">{title}</span>
-              <TagStrip tags={doc.tags} />
-              <DocumentMeta label={count} updatedAt={doc.updatedAt} now={now} />
+              <span className="wb-folder-label">{item.title}</span>
+              {doc && <TagStrip tags={doc.tags} />}
+              <DocumentMeta label={count} updatedAt={updatedAt} now={now} />
               <ArrowUpRight size={15} className="wb-folder-arrow" aria-hidden />
             </motion.button>
           </li>
@@ -120,11 +170,15 @@ function FolderContent({ folder, childrenDocs, allDocs, onOpen, onCreatePage, on
         animate={{ opacity: 1, y: 0 }} transition={spring}>
         {items.length ? <>
           <Search size={28} /><h2>没有匹配的项目</h2>
-          <button type="button" className="wb-action" onClick={() => setQuery('')}>清除筛选</button>
+          <button type="button" className="wb-action" onClick={() => { setQuery(''); setFilter('all') }}>清除筛选</button>
         </> : <>
           <FolderOpen size={42} /><h2>这个文件夹还是空的</h2>
-          <p>写下第一篇文档，或用子文件夹整理主题。</p>
-          {create}
+          <div className="wb-folder-create">
+            {create.map(([label, Icon, action]) => action && <motion.button type="button" className="wb-action"
+              key={label} onClick={() => action(folder.id)} whileTap={reduced ? undefined : { scale: .97 }} transition={spring}>
+              <Icon size={15} />{label}
+            </motion.button>)}
+          </div>
         </>}
       </motion.div>}
     </div>

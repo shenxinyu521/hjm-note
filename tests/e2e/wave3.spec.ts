@@ -20,17 +20,17 @@ async function closeDialog(page: Page, name: string) {
 test('showcase canvas, sticky and connector persist, live TipTap cards sync in both directions', async ({ desktop }) => {
   const { page } = desktop
   await studio(desktop, 1520, 960)
-  const boards = page.getByRole('navigation', { name: '白板' })
+  const boards = page.getByRole('tree', { name: '知识目录' })
   const sidebar = page.getByRole('complementary', { name: '侧边栏' })
-  const disclosure = sidebar.getByRole('button', { name: '白板', exact: true })
+  const disclosure = sidebar.getByRole('button', { name: '知识目录', exact: true })
   await disclosure.click()
   await expect(boards).toHaveCount(0)
   await disclosure.click()
   await page.keyboard.press(modifier + '+i')
   await expect(page.locator('.inspector-frame')).toHaveCSS('width', '0px')
-  await boards.getByRole('button', { name: showcase }).click()
+  await boards.getByRole('treeitem', { name: showcase }).click()
   const stage = page.getByRole('application', { name: '无限画布' })
-  const card = stage.locator('.cv-live').filter({ hasText: '知识库架构' }).last()
+  const card = stage.locator('.cv-live').filter({ has: page.getByRole('heading', { name: '知识库架构', exact: true }) })
   await expect(card).toContainText('Local-first')
   await expect(stage.locator('.cv-node[data-kind=sticky]')).toHaveCount(2)
   await expect(stage.locator('.cv-link')).toHaveCount(4)
@@ -238,7 +238,7 @@ test('imports real Obsidian images and Notion rows, then exports MD, HTML, print
   }, { folders: [obsidian, notion, vault], files: ['md', 'html', 'pdf'].map(ext => join(target, '海边札记.' + ext)) })
 
   await studio(desktop, 1440, 920)
-  await page.getByRole('button', { name: '导入与导出', exact: true }).click()
+  await command(page, '导入 Obsidian')
   const transfer = page.getByRole('dialog', { name: '导入与导出', exact: true })
   await transfer.getByRole('radio', { name: /Obsidian Vault/ }).click()
   await capture(page, '05-import-export-modal')
@@ -255,7 +255,7 @@ test('imports real Obsidian images and Notion rows, then exports MD, HTML, print
   await expect(result.locator('dd')).toHaveText(['1', '1', '0', '0'])
   await closeDialog(page, '导入与导出')
   await expect(page.getByRole('treeitem', { name: '阅读计划', exact: true })).toBeVisible()
-  await expect(page.locator('.database-nav')).toContainText('一起读书')
+  await expect(page.getByRole('treeitem', { name: '一起读书' })).toHaveAttribute('data-entity', 'database')
   const rows = await page.evaluate(async () => {
     const api = window.hjmnote.databases
     const table = (await api.list()).find(item => item.title === '一起读书')
@@ -385,7 +385,7 @@ test('standalone quick capture syncs theme, tagged daily content and drafts with
   await panel.getByRole('button', { name: '关闭速记' }).click()
   await expect.poll(() => visibleCapture(desktop)).toBe(false)
 
-  await page.getByRole('button', { name: '闪念速记', exact: true }).click()
+  await command(page, '闪念速记')
   const inline = page.getByRole('dialog', { name: '闪念速记' })
   await inline.getByRole('button', { name: /^目标位置：/ }).click()
   await page.getByRole('menuitemradio', { name: /新建文档/ }).click()
@@ -533,8 +533,8 @@ test('configured accelerators, draft ownership, and themes follow the active vau
   await expect(chooser).toContainText('新空间')
   await expect.poll(() => panel.isClosed()).toBe(true)
   await expect.poll(readKey).toBe('CmdOrCtrl+Shift+N')
-  await expect(page.locator('.canvas-nav button')).toHaveCount(1)
-  await expect(page.locator('.canvas-nav')).toContainText(showcase)
+  await expect(page.locator('[role=tree] [role=treeitem][data-entity=canvas]')).toHaveCount(1)
+  await expect(page.getByRole('treeitem', { name: showcase })).toHaveAttribute('data-entity', 'canvas')
   const second = app.waitForEvent('window', { timeout: 8000 })
   await page.evaluate(() => window.hjmnote.window.openQuickCapture())
   const fresh = await second
@@ -548,7 +548,7 @@ test('configured accelerators, draft ownership, and themes follow the active vau
   await expect(chooser).toContainText('我的知识库')
   await expect.poll(readKey).toBe('CmdOrCtrl+Alt+J')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'deep-obsidian')
-  await expect(page.locator('.canvas-nav button')).toHaveCount(1)
+  await expect(page.locator('[role=tree] [role=treeitem][data-entity=canvas]')).toHaveCount(1)
 })
 
 test('compact studio and reduced motion keep the new tools within reach via the command palette', async ({ desktop }) => {
@@ -593,9 +593,10 @@ test('compact studio and reduced motion keep the new tools within reach via the 
   await fits('.cv-title')
   await fits('.inspector-body')
   await expect(page.locator('.cv-link')).toHaveCount(4)
-  await page.getByRole('button', { name: '新建白板', exact: true }).click()
+  await page.getByRole('button', { name: '新建内容' }).click()
+  await page.getByRole('menuitem', { name: '新建白板' }).click()
   await expect(page.getByRole('textbox', { name: '白板标题' })).toHaveValue('')
-  await expect(page.locator('.canvas-nav button')).toHaveCount(2)
+  await expect(page.locator('[role=tree] [role=treeitem][data-entity=canvas]')).toHaveCount(2)
 })
 
 test('native menu opens the board and an immediate application quit flushes an unfinished sticky draft', async ({ root }) => {
