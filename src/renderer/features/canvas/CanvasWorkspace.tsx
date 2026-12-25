@@ -1,21 +1,25 @@
 import {
-  useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore,
-  type KeyboardEvent, type ReactNode
+  useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore,
+  type KeyboardEvent, type ReactNode, type Ref
 } from 'react'
 import { AnimatePresence, LayoutGroup, motion, MotionConfig } from 'motion/react'
 import { Check, CircleAlert, Command, PanelsTopLeft, Plus, X } from 'lucide-react'
 import {
-  screenToCanvas, type CanvasApi, type CanvasDetail, type CanvasEdge, type CanvasNodeData, type CanvasPoint
+  screenToCanvas, type CanvasApi, type CanvasDetail, type CanvasEdge, type CanvasNode, type CanvasNodeData, type CanvasPoint
 } from '../../../shared/contracts/canvas'
 import type { AssetRecord, SaveAssetInput } from '../../../shared/contracts/editor'
 import { SPRING_SNAPPY } from '../../motion'
 import { imageTypes } from '../editor/uploads'
 import { useCamera } from './camera'
+import { downloadCanvas, type CanvasExportFormat } from './canvasExport'
 import { keyAction, useCommands, type Action } from './commands'
 import { Dock, Minimap, StyleBar } from './controls'
+import { DOCUMENT_MIME, FOLDER_MIME, documentCard, folderNodes, readCanvasDrop, type CanvasWorkspaceHandle } from './drops'
 import { Edges, Guides } from './Edges'
+import { ExportMenu } from './ExportMenu'
 import { useGestures } from './gestures'
-import { insertImages } from './images'
+import { imageFiles, insertImages } from './images'
+import { layoutSelection, layoutTargets, type LayoutAction } from './layoutTools'
 import { ExpandedCard, openDocument } from './LiveCard'
 import {
   duplicate, fitViewport, makeEdge, makeNode, minimumSize, movingIds, none, placeInView, removeSelection, reorder, resizeBounds, translate,
@@ -29,6 +33,7 @@ import './canvas.css'
 
 export interface CanvasWorkspaceProps {
   canvasId: string
+  ref?: Ref<CanvasWorkspaceHandle>
   api?: CanvasApi
   session?: CanvasSession
   onOpenDocument?: (docId: string, blockId?: string) => void
@@ -43,7 +48,7 @@ interface BoardProps extends CanvasWorkspaceProps {
   detail: CanvasDetail
 }
 
-function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAsset, registerCommands }: BoardProps) {
+function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAsset, registerCommands, ref }: BoardProps) {
   const stage = useRef<HTMLDivElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const upload = useRef<AbortController | null>(null)
@@ -57,6 +62,8 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
   const [popup, show] = useState<'picker' | 'palette'>()
   const [notice, notify] = useState<string>()
   const [uploading, setUploading] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [dots, setDots] = useState(true)
   const pop = usePop()
   const focusNode = useCallback((id: string) => select({ ids: [id] }), [])
   const focusEdge = useCallback((edge: string) => select({ ids: [], edge }), [])
@@ -96,6 +103,10 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
   const byId = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes])
   const ids = useMemo(() => new Set(preview.selected ?? selection.ids), [preview.selected, selection.ids])
   const selected = nodes.filter(node => ids.has(node.id))
+  const frames = selected.filter(node => node.kind === 'frame')
+  const selectedFrame = frames.length === 1 ? frames[0] : undefined
+  const targetCount = useMemo(() => action || ids.size < 2 ? ids.size : layoutTargets(nodes, ids).targets.length,
+    [action, nodes, ids])
   const edge = detail.edges.find(item => item.id === selection.edge)
   const reference = selected.length === 1 && selected[0]?.kind.endsWith('_card') ? selected[0] : undefined
   const card = expanded ? byId.get(expanded) : undefined
@@ -103,6 +114,53 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
   const centerPoint = () => screenToCanvas(center, camera.view)
   const board = () => session.snapshot().detail!
   const fit = () => camera.set(fitViewport(board().nodes, size), true)
+
+  function arrange(action: LayoutAction) {
+    const { nodes, edges } = board()
+    session.commit({ nodes: layoutSelection(nodes, ids, action), edges })
+    focus()
+  }
+
+  async function download(format: CanvasExportFormat, frameOnly: boolean) {
+    const host = stage.current?.parentElement
+    if (exporting || !host || (frameOnly && !selectedFrame)) return
+    setExporting(true)
+    notify(undefined)
+    try {
+      const snapshot = board()
+      const { missing } = await downloadCanvas(snapshot, host, snapshot.canvas.title, format, {
+        background: dots ? 'dots' : 'solid', frameId: frameOnly ? selectedFrame?.id : undefined,
+        files: imageFiles(session)
+      })
+      if (missing) notify(`已导出，${missing} 个无法读取的来源已用文字替代`)
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : '无法导出白板')
+    } finally { setExporting(false) }
+  }
+
+  function drop(additions: CanvasNode[]) {
+    const { nodes, edges } = board()
+    gesture.reset()
+    session.commit({ nodes: [...nodes, ...additions], edges })
+    setTool('select')
+    focusNode(additions[0]!.id)
+    focus()
+  }
+
+  function dropDocument(docId: string, worldPoint: CanvasPoint) {
+    drop([documentCard(session.id, board().nodes, docId, worldPoint)])
+  }
+
+  function dropFolder(folderTitle: string, childDocIds: readonly string[], worldPoint: CanvasPoint) {
+    drop(folderNodes(session.id, board().nodes, folderTitle, childDocIds, worldPoint))
+  }
+
+  useImperativeHandle(ref, () => ({ dropDocument, dropFolder }))
+
+  function eventPoint({ clientX, clientY }: { clientX: number; clientY: number }) {
+    const rect = stage.current!.getBoundingClientRect()
+    return screenToCanvas({ x: clientX - rect.left, y: clientY - rect.top }, camera.view)
+  }
 
   function update(data: CanvasNodeData) {
     const { nodes, edges } = board()
@@ -227,7 +285,7 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
   }
 
   const commands = useCommands(session.id, {
-    run, canOpen: !!reference,
+    run, canOpen: !!reference, arrange, targetCount, download, hasFrame: !!selectedFrame,
     tone: edge || selected.some(n => n.kind !== 'image') ?
       tone => edge ? styleEdge({ tone }) : update({ tone }) : undefined,
     shape: selected.some(n => n.kind === 'shape') ? shape => update({ shape }) : undefined,
@@ -270,7 +328,7 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
     event.preventDefault()
     event.stopPropagation()
   }
-const toolHint = source ? '选择终点，或按 Esc 取消' : tool === 'connect' ? '从一个元素拖到另一个元素' :
+  const toolHint = source ? '选择终点，或按 Esc 取消' : tool === 'connect' ? '从一个元素拖到另一个元素' :
     tool === 'pen' ? '拖动画笔，按 Esc 结束绘制' :
       tool !== 'select' && tool !== 'hand' ? '点按放置，或拖动指定大小' : undefined
   return <section className="cv-board" aria-label={detail.canvas.title || '未命名白板'} onKeyDown={keyDown}
@@ -283,11 +341,32 @@ const toolHint = source ? '选择终点，或按 Esc 取消' : tool === 'connect
     }}>
     <div ref={stage} className="cv-stage" tabIndex={0} role="application" aria-label="无限画布"
       data-tool={space ? 'hand' : tool} data-action={action} {...gesture.events}
-      onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }}
+      onDoubleClick={event => {
+        if (tool !== 'select' || space || event.button !== 0 || event.target !== event.currentTarget) return
+        const { nodes, edges } = board()
+        const note = makeNode(session.id, 'sticky', eventPoint(event), nodes)
+        session.commit({ nodes: [...nodes, note], edges })
+        edit(note.id)
+      }}
+      onDragOver={event => {
+        if (event.dataTransfer.types.some(type => [DOCUMENT_MIME, FOLDER_MIME, 'Files'].includes(type))) {
+          event.preventDefault()
+          event.stopPropagation()
+          event.dataTransfer.dropEffect = 'copy'
+        }
+      }}
       onDrop={event => {
+        const data = event.dataTransfer
+        if (!data.types.some(type => [DOCUMENT_MIME, FOLDER_MIME, 'Files'].includes(type))) return
         event.preventDefault()
-        const rect = event.currentTarget.getBoundingClientRect()
-        void images(event.dataTransfer.files, screenToCanvas({ x: event.clientX - rect.left, y: event.clientY - rect.top }, camera.view))
+        event.stopPropagation()
+        const at = eventPoint(event)
+        try {
+          const payload = readCanvasDrop(data)
+          if (!payload) void images(data.files, at)
+          else if ('docId' in payload) dropDocument(payload.docId, at)
+          else dropFolder(payload.folderTitle, payload.childDocIds, at)
+        } catch (reason) { notify(reason instanceof Error ? reason.message : '无法插入文档') }
       }}>
       <div ref={grid} className="cv-grid" />
       <div ref={world} className="cv-world">
@@ -316,9 +395,11 @@ const toolHint = source ? '选择终点，或按 Esc 取消' : tool === 'connect
       <Check size={13} aria-label="已保存" style={{ visibility: saving || error ? 'hidden' : 'visible' }} />
       <Button label="画布命令" shortcut="⌘K" onClick={() => show('palette')}><Command size={14} /></Button>
     </div>
+    <ExportMenu busy={exporting} hasFrame={!!selectedFrame} dots={dots} setDots={setDots} download={download} />
     <AnimatePresence>
       {tool === 'select' && !action && !editing && !card && !popup && (!!selected.length || edge) &&
         <StyleBar key="styles" camera={camera} size={size} nodes={selected} edge={edge} all={byId}
+          arrange={arrange} targetCount={targetCount}
           update={update} styleEdge={styleEdge} edit={enter} copy={() => run('copy')} remove={() => run('remove')}
           order={front => run(front ? 'front' : 'back')} />}
       {toolHint && !action && !popup && <motion.div className="cv-hint" key="hint" {...pop}>{toolHint}</motion.div>}
@@ -348,7 +429,7 @@ function StickyHint() {
   return <>
     <Plus size={22} />
     <h3>放下第一个想法</h3>
-    <span><kbd>S</kbd> 添加便签 <kbd>D</kbd> 嵌入文档或块</span>
+    <span>双击空白处或按 <kbd>S</kbd> 添加便签 <kbd>D</kbd> 嵌入文档或块</span>
   </>
 }
 

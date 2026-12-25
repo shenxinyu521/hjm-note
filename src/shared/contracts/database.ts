@@ -90,6 +90,7 @@ export const filterGroupSchema = z.unknown().refine(withinFilterBudget, '筛选�
 export const sortRuleSchema = z.strictObject({ propertyId: id, direction: z.enum(['asc', 'desc']) })
 export type SortRule = z.infer<typeof sortRuleSchema>
 export const viewConfigSchema = z.strictObject({
+  rowTemplateDocId: z.uuidv7().nullable().optional(),
   filter: filterGroupSchema.optional(),
   sorts: z.array(sortRuleSchema).max(100).optional(),
   groupByPropertyId: id.nullable().optional(),

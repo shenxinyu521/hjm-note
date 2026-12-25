@@ -13,6 +13,7 @@ import {
   listDatabases, nextRank, properties, readDetail, requireDatabase, requireProperty, requireRow, requireView, views
 } from './queries'
 import { seedShowcase } from './showcase'
+import { createRowDocument, validateTemplate } from './rowTemplate'
 import { normalizeValues, validateProperty, validateView } from './validation'
 
 const ok = { ok: true } as const
@@ -179,6 +180,7 @@ export class DatabaseRepo {
       requireDatabase(this.db, databaseId)
       const { id = uuidv7(), name, type, config = {} } = createViewSchema.parse(input)
       validateView(properties(this.db, databaseId), type, config)
+      validateTemplate(this.db, config.rowTemplateDocId)
       const now = Date.now()
       this.db.run(`INSERT INTO database_views (id, database_id, name, type, config_json, rank, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, databaseId, name, type, JSON.stringify(config),
@@ -192,6 +194,7 @@ export class DatabaseRepo {
       const current = requireView(this.db, id)
       const { name = current.name, type = current.type, config = current.config } = updateViewSchema.parse(input)
       validateView(properties(this.db, current.databaseId), type, config)
+      if (config.rowTemplateDocId !== current.config.rowTemplateDocId) validateTemplate(this.db, config.rowTemplateDocId)
       this.db.run(`UPDATE database_views SET name=?,type=?,config_json=?,updated_at=?,revision=revision+1
         WHERE id=?`, name, type, JSON.stringify(config), Date.now(), id)
       return requireView(this.db, id)
@@ -213,12 +216,12 @@ export class DatabaseRepo {
       requireDatabase(this.db, databaseId)
       const data = createRowSchema.parse(input)
       const { title, values } = normalizeValues(this.db, properties(this.db, databaseId), data.values)
-      const doc = this.manager.documents.create({ id: data.docId, kind: 'database_row',
+      const docId = createRowDocument(this.manager, databaseId, { id: data.docId, kind: 'database_row',
         title: data.title ?? title, icon: data.icon, plainText: data.plainText })
       const id = data.id ?? uuidv7()
       const now = Date.now()
       this.db.run(`INSERT INTO database_rows(id, database_id, doc_id, rank, values_json, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`, id, databaseId, doc.id, nextRank(this.db, 'database_rows', databaseId),
+        VALUES (?, ?, ?, ?, ?, ?, ?)`, id, databaseId, docId, nextRank(this.db, 'database_rows', databaseId),
         JSON.stringify(values), now, now)
       return requireRow(this.db, id)
     })

@@ -1,4 +1,6 @@
 export { CanvasWorkspace, type CanvasWorkspaceProps } from './CanvasWorkspace'
+export { DOCUMENT_MIME, FOLDER_MIME, MAX_FOLDER_CARDS, type CanvasWorkspaceHandle } from './drops'
 export { CanvasHistory, CanvasSession } from './session'
+export { renderCanvasPng, renderCanvasSvg, type CanvasExportOptions } from './canvasExport'
 export type { CanvasCommand } from './Picker'
 export type { CanvasApi } from '../../../shared/contracts/canvas'

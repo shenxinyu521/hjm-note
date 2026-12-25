@@ -3,14 +3,14 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowUpRight, ChevronDown, FileText, Minimize2, RefreshCw, TextQuote, Unlink2 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { canvasToScreen, type CanvasNode } from '../../../shared/contracts/canvas'
-import type { TransclusionPayload } from '../../../shared/contracts/knowledge'
 import { displayTitle } from '../../../shared/text'
 import { RowDocument } from '../../components/EditorSurface'
 import { PageIcon } from '../../components/common'
 import { SPRING_MODAL } from '../../motion'
 import { useWorkspace } from '../../stores/workspaceStore'
-import { previewText, useKnowledgeQuery } from '../knowledge/client'
+import { useKnowledgeQuery } from '../knowledge/client'
 import type { Camera } from './camera'
+import { cardExcerpt, readCardSource } from './cardSource'
 import type { Size } from './model'
 import { Button } from './ui'
 
@@ -20,26 +20,8 @@ export interface CardOptions {
 }
 
 function useSource({ refDocId, refBlockId }: CanvasNode, visible = true) {
-  const load = useCallback(async (): Promise<TransclusionPayload> => {
-    const { knowledge, documents } = window.hjmnote
-    if (knowledge?.resolveTransclusion) return knowledge.resolveTransclusion({
-      docId: refDocId ?? undefined, blockId: refBlockId ?? undefined
-    })
-    const page = refDocId ? await documents.get(refDocId) : undefined
-    const block = page?.blocks.find(item => item.id === refBlockId)
-    return {
-      found: !!page && !page.deletedAt && (!refBlockId || !!block),
-      docId: page?.id ?? '', docTitle: page?.title ?? '', docIcon: page?.icon ?? null,
-      blockId: block?.id, blockType: block?.type, plainText: block?.plainText ?? page?.plainText ?? '',
-      backlinkCount: 0
-    }
-  }, [refDocId, refBlockId])
+  const load = useCallback(() => readCardSource(refDocId, refBlockId), [refDocId, refBlockId])
   return useKnowledgeQuery(visible ? load : null, undefined, true)
-}
-
-function excerpt(value: string) {
-  return previewText(value.slice(0, 1024).replace(/^\s*(?:#{1,6}|[-*+])\s+/gm, ' ')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*(.+?)\*\*/g, '$1'), 180)
 }
 
 export function openDocument(id: string, block?: string) {
@@ -68,7 +50,7 @@ export function LiveCard({ node, expand, onOpenDocument = openDocument }: {
     <div className="cv-excerpt">
       {error ? <button type="button" data-cv-input onClick={refresh}><RefreshCw size={13} />重新读取</button> :
         missing ? <span><Unlink2 size={14} />{block ? '原文块已移除' : '页面已移入回收站'}</span> :
-          data && <p>{excerpt(data.plainText) || (block ? '空白内容块' : '此页面还没有正文')}</p>}
+          data && <p>{cardExcerpt(data.plainText) || (block ? '空白内容块' : '此页面还没有正文')}</p>}
     </div>
     <footer>
       <span className="cv-source-label">{block ? <TextQuote size={13} /> : <FileText size={13} />}
