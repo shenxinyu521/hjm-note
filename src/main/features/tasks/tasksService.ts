@@ -4,7 +4,7 @@ import {
   type ProseMirrorNode, type RichBlockDoc
 } from '../../../shared/contracts/editor'
 import {
-  quickAddTaskSchema, toggleTaskSchema, type QuickAddTaskInput, type RolloverResult,
+  quickAddTaskSchema, taskSourceKindSchema, toggleTaskSchema, type QuickAddTaskInput, type RolloverResult,
   type TaskItemRecord, type TasksOverview, type ToggleTaskInput
 } from '../../../shared/contracts/tasks'
 import { uuidv7 } from '../../../shared/ids'
@@ -44,8 +44,10 @@ function ownContent(node: ProseMirrorNode): ProseMirrorNode {
 }
 
 function locate(doc: Source, content: RichBlockDoc): Located[] {
-  const { id: docId, kind: docKind, title: docTitle, dailyKey, updatedAt } = doc
-  if (docKind === 'template') return []
+  const { id: docId, title: docTitle, dailyKey, updatedAt } = doc
+  const kind = taskSourceKindSchema.safeParse(doc.kind)
+  if (!kind.success) return []
+  const docKind = kind.data
   const items: Located[] = []
   for (const block of content.content ?? []) {
     const blockId = block.attrs?.blockId
@@ -82,7 +84,9 @@ export class TasksService {
 
   private requireDocument(id: string) {
     const doc = this.manager.documents.get(id)
-    if (!doc || doc.deletedAt !== null || doc.kind === 'template') throw new Error('待办来源不存在或不可编辑')
+    if (!doc || doc.deletedAt !== null || !taskSourceKindSchema.safeParse(doc.kind).success) {
+      throw new Error('待办来源不存在或不可编辑')
+    }
     return doc
   }
 
@@ -104,7 +108,7 @@ export class TasksService {
       // legacy Markdown checklists from examples inside fenced code.
       const rows = db.all<Source & { json: string }>(`SELECT id, title, kind, daily_key AS dailyKey,
         updated_at AS updatedAt, content_json AS json FROM documents
-        WHERE deleted_at IS NULL AND kind <> 'template'
+        WHERE deleted_at IS NULL AND kind IN ('page', 'daily', 'database_row')
           AND (instr(content_json, '"taskItem"')
             OR instr(plain_text, '[ ]') OR instr(plain_text, '[x]') OR instr(plain_text, '[X]'))
         ORDER BY updated_at DESC, id DESC`)

@@ -6,9 +6,12 @@ const text = z.string().refine(value => !value.includes('\0'), '文本不能包�
 const count = z.int().nonnegative()
 const location = { docId: id, blockId: id, taskIndex: count }
 
+// Only these document kinds own editable bodies. Navigation containers do not.
+export const taskSourceKindSchema = z.enum(documentKinds).extract(['page', 'daily', 'database_row'])
+
 /** taskIndex is the depth-first offset within the owning top-level block. */
 export const taskItemRecordSchema = z.strictObject({
-  key: text.min(1), ...location, docTitle: text, docKind: z.enum(documentKinds).exclude(['template']),
+  key: text.min(1), ...location, docTitle: text, docKind: taskSourceKindSchema,
   dailyKey: z.iso.date().nullable(), text, checked: z.boolean(), tags: z.array(text.min(1)), updatedAt: z.int()
 })
 export type TaskItemRecord = z.infer<typeof taskItemRecordSchema>

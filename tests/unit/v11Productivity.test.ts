@@ -157,6 +157,21 @@ describe('global task records in the active vault', () => {
     expect(tasks.list().items).toEqual([])
   })
 
+  it('refuses folder containers even when the document repository returns their metadata', () => {
+    const doc = manager.documents.create({ title: '项目归档' })
+    const item = tasks.quickAdd({ docId: doc.id, text: '复核' })
+    const saved = manager.documents.get(doc.id)!
+    // Model the folders track's additional kind without introducing its migration on this branch.
+    const container = structuredClone(saved)
+    Reflect.set(container, 'kind', 'folder')
+    const get = vi.spyOn(manager.documents, 'get').mockReturnValueOnce(container).mockReturnValueOnce(container)
+    expect(() => tasks.quickAdd({ docId: doc.id, text: '不可写入' })).toThrow('不可编辑')
+    expect(() => toggle(item)).toThrow('不可编辑')
+    get.mockRestore()
+    expect(manager.documents.get(doc.id)).toEqual(saved)
+    expect(tasksOverviewSchema.safeParse({ ...tasks.list(), items: [{ ...item, docKind: 'folder' }] }).success).toBe(false)
+  })
+
   it('uses the latest earlier journal, including gaps, and deduplicates both journals on repeated rollover', () => {
     manager.documents.create({ kind: 'daily', dailyKey: '2026-02-22', plainText: '- [ ] 更早' })
     const prior = rich(manager.documents.create({ kind: 'daily', dailyKey: '2026-02-26' }).id,
