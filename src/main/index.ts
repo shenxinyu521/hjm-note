@@ -1,6 +1,6 @@
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, type MenuItemConstructorOptions } from 'electron'
 import { accelerator, commands } from '../shared/commands'
 import { appEvents, type MenuCommand } from '../shared/ipc'
 import { installDesktopRuntime } from './features/desktop'
@@ -139,6 +139,21 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
 }
 
 async function start() {
+  if (isMac) {
+    app.setAboutPanelOptions({
+      applicationName: 'HJM·NOTE',
+      applicationVersion: app.getVersion(),
+      version: app.getVersion(),
+      copyright: 'HJM·NOTE · Local-First Knowledge Studio'
+    })
+    if (!app.isPackaged) {
+      const devIconPath = join(app.getAppPath(), 'build', 'icon.png')
+      if (existsSync(devIconPath)) {
+        const icon = nativeImage.createFromPath(devIconPath)
+        if (!icon.isEmpty()) app.dock?.setIcon(icon)
+      }
+    }
+  }
   const manager = new VaultManager(profile, override ?? join(app.getPath('documents'), 'HJM·NOTE'))
   manager.initialize(override)
   protocol.handle('hjm-asset', request => serveAsset(manager, request, url => net.fetch(url)))

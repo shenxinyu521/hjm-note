@@ -43,15 +43,19 @@
 
 ## macOS DMG 发布模板
 
-`electron-builder.yml` 按 [electron-builder 26 配置](https://www.electron.build/v26/docs/configuration/) 编写。`com.hjmnote.studio` 是待发行团队确认的标识。发布前确认产品图标、版本号和标识，并在目标 Electron 版本验证 `node:sqlite` 与两种 FTS5 分词器。模板使用内置驱动，分别输出 arm64 和 x64 的 [DMG 安装包](https://www.electron.build/v26/docs/dmg/)。
+`electron-builder.yml` 按 [electron-builder 26 配置](https://www.electron.build/v26/docs/configuration/) 编写，绑定了 [icon.icns](../../../../build/icon.icns) 与 Retina 背景图 [dmg-background.tiff](../../../../build/dmg-background.tiff)。`com.hjmnote.studio` 是应用 Bundle ID，采用 Electron 内置 `node:sqlite` 与两种 FTS5 分词器，输出单文件 **macOS Universal（Apple Silicon + Intel 通用）** [DMG 安装包](https://www.electron.build/v26/docs/dmg/)。
 
-在 macOS 发布机上配置 Developer ID Application 证书和公证凭证，例如通过 CI 密钥提供 `APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`。不要在仓库中保存密钥。模板开启 Hardened Runtime、强制签名及公证。具体凭证选项见 [macOS 发布配置](https://www.electron.build/v26/docs/mac/)。
+- **内部测试包（免证书 ad-hoc 签名）**：`build/electron-builder.internal.yml`
+- **正式签名 + Apple 公证包**：`src/main/features/desktop/electron-builder.yml`（需本机钥匙串已安装 `Developer ID Application` 证书，并配置公证环境变量如 `APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER` 或 `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID`，切勿将密钥写入仓库）
 
 ```bash
 export PATH="/usr/local/share/nvm/versions/node/v24.19.0/bin:$PATH"
 pnpm install --frozen-lockfile
-pnpm typecheck && pnpm test && pnpm build
-pnpm dlx electron-builder@26 --config src/main/features/desktop/electron-builder.yml --mac --publish never
+pnpm typecheck && pnpm test
+# 内部测试通用 DMG
+pnpm dist:mac:internal
+# 正式签名 + 公证通用 DMG
+pnpm dist:mac:release
 ```
 
-检查 `release/` 中两个架构的产物，核实公证成功并挂载 DMG。对其中的应用执行 `codesign --verify --deep --strict`、`xcrun stapler validate` 和 `spctl --assess --type execute`。在新建测试知识库中验证离线搜索、全局速记、重启后偏好、样式与插件启停、维护结果和退出时的快捷键释放。检查包内不含测试库、用户配置或签名凭证。
+检查 `release/` 中的通用 DMG 产物，正式版核实公证成功并挂载 DMG，对其中的应用执行 `codesign --verify --deep --strict`、`xcrun stapler validate` 和 `spctl --assess --type execute`。在新建测试知识库中验证离线搜索、全局速记、重启后偏好、样式与插件启停、维护结果和退出时的快捷键释放。检查包内不含测试库、用户配置或签名凭证。

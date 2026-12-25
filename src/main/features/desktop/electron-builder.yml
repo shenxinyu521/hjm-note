@@ -1,4 +1,5 @@
-# electron-builder 26. Run from the repository root with --config.
+# electron-builder 26 — Official Signed & Notarized macOS Universal Release
+# Run from repository root: pnpm dist:mac:release
 appId: com.hjmnote.studio
 productName: HJM·NOTE
 artifactName: 'HJM-NOTE-${version}-mac-${arch}.${ext}'
@@ -13,26 +14,31 @@ files:
   - '!**/*.map'
   - '!**/.hjmnote/**'
   - '!**/*.db{,-shm,-wal}'
-  - '!node_modules/better-sqlite3/**'
+  - '!node_modules/**'
 mac:
+  icon: build/icon.icns
   category: public.app-category.productivity
   hardenedRuntime: true
   notarize: true
   target:
     - target: dmg
       arch:
-        - arm64
-        - x64
+        - universal
 dmg:
+  icon: build/icon.icns
+  background: build/dmg-background.tiff
   sign: true
   format: UDZO
   title: 'HJM·NOTE ${version}'
-  iconSize: 88
+  window:
+    width: 540
+    height: 360
+  iconSize: 96
   contents:
-    - x: 132
-      y: 180
+    - x: 150
+      y: 196
       type: file
-    - x: 408
-      y: 180
+    - x: 390
+      y: 196
       type: link
       path: /Applications

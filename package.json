@@ -1,7 +1,8 @@
 {
   "name": "hjm-note",
   "productName": "HJM·NOTE",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "author": "HJM·NOTE",
   "description": "HJM·NOTE — a local-first desktop knowledge studio",
   "private": true,
   "type": "module",
@@ -16,6 +17,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "build": "electron-vite build",
+    "dist:mac:internal": "pnpm build && electron-builder --config build/electron-builder.internal.yml --mac --publish never",
+    "dist:mac:release": "pnpm build && electron-builder --config src/main/features/desktop/electron-builder.yml --mac --publish never",
     "test:e2e": "playwright test",
     "e2e": "pnpm build && pnpm test:e2e"
   },
@@ -71,6 +74,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.4.0",
     "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",

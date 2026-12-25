@@ -6,7 +6,13 @@ import tailwindcss from '@tailwindcss/vite'
 const devNonce = randomUUID()
 
 export default defineConfig({
-  main: {},
+  // Bundle pure-JS main dependencies (zod, fractional-indexing) so packaged macOS
+  // universal builds carry zero node_modules and rely solely on Electron's built-in node:sqlite.
+  main: {
+    build: {
+      externalizeDeps: false
+    }
+  },
   // A sandboxed preload must be a self-contained CommonJS entry.
   preload: {
     build: {

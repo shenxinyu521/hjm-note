@@ -2,3 +2,5 @@ allowBuilds:
   # v13 ships Node-API prebuilds for supported platforms.
   better-sqlite3: false
   electron: true
+  # macOS-only packaging; skip Windows Squirrel installer build script.
+  electron-winstaller: false

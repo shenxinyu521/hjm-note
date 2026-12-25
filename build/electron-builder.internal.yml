@@ -1,0 +1,46 @@
+# electron-builder 26 — Internal Testing macOS Universal DMG (ad-hoc signed, no notarization)
+# Run from repository root: pnpm dist:mac:internal
+appId: com.hjmnote.studio
+productName: HJM·NOTE
+artifactName: 'HJM-NOTE-${version}-mac-${arch}-internal.${ext}'
+directories:
+  output: release
+asar: true
+npmRebuild: false
+forceCodeSigning: false
+afterSign: build/adhocSign.mjs
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/.hjmnote/**'
+  - '!**/*.db{,-shm,-wal}'
+  - '!node_modules/**'
+mac:
+  icon: build/icon.icns
+  category: public.app-category.productivity
+  identity: null
+  hardenedRuntime: false
+  notarize: false
+  target:
+    - target: dmg
+      arch:
+        - universal
+dmg:
+  icon: build/icon.icns
+  background: build/dmg-background.tiff
+  sign: false
+  format: UDZO
+  title: 'HJM·NOTE ${version}'
+  window:
+    width: 540
+    height: 360
+  iconSize: 96
+  contents:
+    - x: 150
+      y: 196
+      type: file
+    - x: 390
+      y: 196
+      type: link
+      path: /Applications
