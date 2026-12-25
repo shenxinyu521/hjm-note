@@ -1,0 +1,45 @@
+.ds-recorder, .ds-keycaps, .ds-health dt, .ds-maintained {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ds-recorder {
+  min-height: 36px;
+  padding: 0 10px;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-row);
+}
+.ds-recorder[aria-pressed='true'] { color: var(--ds-tint-ink); background: var(--accent-soft); }
+.ds-recorder:not([aria-pressed='true']):hover { background: var(--bg-hover); }
+.ds-keycaps { gap: 4px; }
+.ds-keycaps kbd { font-size: 12.5px; min-width: 23px; min-height: 22px; padding-inline: 6px; box-shadow: 0 1px var(--border-subtle); }
+.ds-panel .ds-shortcut-hint { margin-top: 10px; }
+.ds-shortcut-guide .ds-row { min-height: 44px; padding-block: 9px; justify-content: space-between; }
+.ds-health .ds-row:first-child { padding-block: 16px; }
+.ds-health .ds-badge { padding: 4px 8px; border-radius: 99px; }
+.ds-health dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 20px 0;
+  border-block: 1px solid var(--border-subtle);
+}
+.ds-health dl > div { min-width: 0; }
+.ds-health dl > div + div { padding-left: 16px; border-left: 1px solid var(--border-subtle); }
+.ds-health dt { color: var(--text-secondary); font-size: 12px; }
+.ds-health dd { font-size: 21px; font-weight: 590; margin-top: 4px; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.ds-health .ds-storage { min-height: 44px; font-size: 12px; gap: 8px; color: var(--text-secondary); }
+.ds-storage strong { color: var(--text-primary); }
+.ds-storage span:last-child { margin-left: auto; }
+.ds-maintain .ds-row { padding-block: 16px; }
+.ds-maintain .ds-maintained {
+  color: var(--ds-good);
+  padding: 12px 0;
+  width: 100%;
+  margin: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.ds-progress { background: var(--bg-active); overflow: hidden; height: 3px; margin: 0 0 12px; border-radius: 99px; }
+.ds-progress span { display: block; height: 100%; width: 34%; background: var(--accent); border-radius: inherit; }
