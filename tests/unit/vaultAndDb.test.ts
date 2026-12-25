@@ -19,7 +19,7 @@ describe('migration and DB drivers', () => {
       expect(db.engine).toBe(engine)
       migrate(db)
       migrate(db)
-      expect(db.all('SELECT version FROM schema_migrations')).toEqual([{ version: 1 }])
+      expect(db.all('SELECT version FROM schema_migrations')).toEqual([{ version: 1 }, { version: 2 }])
       const names = db.all<{ name: string }>("SELECT name FROM sqlite_schema WHERE type='table'").map(t => t.name)
       expect(names).toEqual(expect.arrayContaining([
         'documents', 'blocks', 'tags', 'document_tags', 'links', 'databases',
@@ -43,7 +43,7 @@ describe('migration and DB drivers', () => {
       expect(db.get("SELECT name FROM sqlite_schema WHERE name='documents'")).toBeUndefined()
       db.exec('DROP TABLE blocks')
       migrate(db)
-      db.run('INSERT INTO schema_migrations VALUES (2, 0)')
+      db.run('INSERT INTO schema_migrations VALUES (3, 0)')
       expect(() => migrate(db)).toThrow(/版本/)
     } finally { db.close() }
   })

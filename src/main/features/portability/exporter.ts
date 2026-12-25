@@ -1,3 +1,4 @@
+import { mkdirSync, rmdirSync } from 'node:fs'
 import { basename, relative, sep } from 'node:path'
 import { scanKnowledgeText, titleKey } from '../../../shared/contracts/knowledge'
 import {
@@ -96,8 +97,9 @@ function wikiPaths(docs: DocumentSummary[], paths: Map<string, string>, root: st
     if (!doc) return ''
     const path = paths.get(doc.id)!
     const name = basename(path, '.md')
-    const target = duplicate.has(titleKey(doc.title)) || name !== doc.title
-      ? relative(root, path).slice(0, -3).split(sep).join('/') : name
+    const qualify = doc.kind === 'folder' || duplicate.has(titleKey(doc.title)) || name !== doc.title
+    const target = qualify
+      ? relative(root, path).slice(0, -3).split(sep).join('/') + (doc.kind === 'folder' ? '/' : '') : name
     const label = (alias || doc.title).replace(/[[\]|\r\n]/g, ' ').trim()
     return target + (label && label !== target ? '|' + label : '')
   }
@@ -105,22 +107,40 @@ function wikiPaths(docs: DocumentSummary[], paths: Map<string, string>, root: st
 
 export function exportVaultMarkdown(manager: VaultManager, input: ExportVaultInput): ExportReport {
   const target = new ExportTarget(exportVaultSchema.parse(input).targetDir)
+  const emptyFolders: string[] = []
   try {
     const docs = manager.documents.listTree()
-    const paths = target.paths(docs)
+    const parents = new Set(docs.map(doc => doc.parentId))
+    const paths = target.paths(docs.map(doc => doc.kind === 'folder' && !doc.title.trim()
+      ? { ...doc, title: '未命名文件夹' } : doc))
     const wiki = wikiPaths(docs, paths, target.root)
     const rows = rowMarkdown(manager)
     // Resolve structured links by stable ID first, even if a page has been
     // renamed or two folders contain documents with the same title.
     const stableTarget = (id: string) => paths.has(id) ? id : undefined
-    for (const { id } of docs) {
-      const doc = manager.documents.get(id)!
+    let exportedDocs = 0
+    for (const { id, kind } of docs) {
       const path = paths.get(id)!
+      if (kind === 'folder') {
+        // ExportTarget reserves both names and creates the directory for every
+        // parent. Only leaf folders need an explicit, exclusively owned directory.
+        if (!parents.has(id)) {
+          const dir = path.slice(0, -3)
+          mkdirSync(dir, { mode: 0o700 })
+          emptyFolders.push(dir)
+        }
+        continue
+      }
+      const doc = manager.documents.get(id)!
       const text = resolveMarkdown(body(doc, rows.get(id), stableTarget), asset => target.copyAsset(manager, asset, path), wiki)
       target.write(path, Buffer.from(frontmatter(doc) + text))
+      exportedDocs++
     }
-    return { exportedDocs: docs.length, exportedAssets: target.assets.size, targetDir: target.root }
+    return { exportedDocs, exportedAssets: target.assets.size, targetDir: target.root }
   } catch (error) {
+    for (const dir of emptyFolders) {
+      try { rmdirSync(dir) } catch { /* Leave directories that now contain other files. */ }
+    }
     target.rollback()
     throw error
   }
@@ -133,6 +153,7 @@ export async function exportDocument(manager: VaultManager, input: ExportDocumen
   const { docId, format, targetPath } = exportDocumentSchema.parse(input)
   const doc = manager.documents.get(docId)
   if (!doc || doc.deletedAt !== null) throw new Error('文档不存在或已移入回收站')
+  if (doc.kind === 'folder') throw new Error('请导出 Markdown 知识库以保留文件夹目录')
   const { target, path } = singleTarget(targetPath, extensions[format])
   const titleFor = (id: string) => manager.db.get<{ title: string }>(
     'SELECT title FROM documents WHERE id=? AND deleted_at IS NULL', id)?.title

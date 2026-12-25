@@ -1,6 +1,6 @@
 import { Command } from 'cmdk'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Columns2, FilePlus2, LayoutTemplate,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarDays, Columns2, FilePlus2, FolderPlus, LayoutTemplate,
   MoveRight, PanelRightClose, Rows2, Star, Trash2, X, type LucideIcon
 } from 'lucide-react'
 import { commands } from '../../../shared/commands'
@@ -11,7 +11,7 @@ import { localDateKey } from '../../../shared/text'
 import type { DocumentSummary } from '../../../shared/types'
 import { dayOffset } from './calendar'
 import { adjacentPane, useSplitStore, type SplitStore } from './splitStore'
-import { indexTree, keyboardMove } from './treeModel'
+import { indexTree, isTreeKind, keyboardMove } from './treeModel'
 
 export interface WorkbenchCommandsProps {
   store?: SplitStore
@@ -23,11 +23,12 @@ export interface WorkbenchCommandsProps {
   onSelectDate: (date: string) => void
   documents?: DocumentSummary[]
   onMove?: (input: MoveDocumentInput) => void
+  onCreateFolder?: (parentId: string | null) => void
 }
 
 /** Mount within the shell's existing cmdk list, so there is a single owner of ⌘K. */
 export function WorkbenchCommands({ store = useSplitStore, onDismiss, onTemplates, onSaveAsTemplate, onTrash,
-  onFavorites, onSelectDate, documents, onMove }: WorkbenchCommandsProps) {
+  onFavorites, onSelectDate, documents, onMove, onCreateFolder }: WorkbenchCommandsProps) {
   const state = store()
   const pane = findLeaf(state.layout, state.activePaneId)!
   const tab = pane.tabs.find(item => item.id === pane.activeTabId)
@@ -44,6 +45,9 @@ export function WorkbenchCommands({ store = useSplitStore, onDismiss, onTemplate
     ['ArrowLeft', '文档提升一级', ArrowLeft], ['ArrowRight', '移为上一页的子页面', ArrowRight]
   ] as const
   return <Command.Group heading="工作台">
+    {onCreateFolder && command(FolderPlus, '新建根文件夹', () => onCreateFolder(null))}
+    {onCreateFolder && doc && isTreeKind(doc.kind) &&
+      command(FolderPlus, '新建子文件夹', () => onCreateFolder(doc.id))}
     {command(Columns2, commands.splitRight[0], () => state.split('horizontal'), 'splitRight')}
     {command(Rows2, commands.splitDown[0], () => state.split('vertical'), 'splitDown')}
     {state.layout.type === 'split' && <>
@@ -64,7 +68,8 @@ export function WorkbenchCommands({ store = useSplitStore, onDismiss, onTemplate
     {daily && command(ArrowLeft, '前一天日记', () => onSelectDate(dayOffset(daily, -1)))}
     {daily && command(ArrowRight, '后一天日记', () => onSelectDate(dayOffset(daily, 1)))}
     {command(LayoutTemplate, commands.templates[0], onTemplates, 'templates')}
-    {tab?.kind === 'document' && onSaveAsTemplate && command(FilePlus2, commands.saveTemplate[0], onSaveAsTemplate, 'saveTemplate')}
+    {tab?.kind === 'document' && doc?.kind !== 'folder' && onSaveAsTemplate &&
+      command(FilePlus2, commands.saveTemplate[0], onSaveAsTemplate, 'saveTemplate')}
     {command(Star, '打开收藏夹', onFavorites)}
     {command(Trash2, commands.trashView[0], onTrash, 'trashView')}
   </Command.Group>

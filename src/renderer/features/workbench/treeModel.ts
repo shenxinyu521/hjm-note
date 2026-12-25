@@ -1,5 +1,14 @@
 import type { MoveDocumentInput } from '../../../shared/contracts/workbench'
-import type { DocumentSummary } from '../../../shared/types'
+import { displayTitle } from '../../../shared/text'
+import type { DocumentKind, DocumentSummary } from '../../../shared/types'
+
+export function isTreeKind(kind: DocumentKind) {
+  return kind === 'page' || kind === 'daily' || kind === 'folder'
+}
+
+export function treeTitle(doc: Pick<DocumentSummary, 'kind' | 'title'>) {
+  return doc.kind === 'folder' ? doc.title.trim() || '未命名文件夹' : displayTitle(doc.title)
+}
 
 export type DropZone = 'before' | 'inside' | 'after'
 export interface TreeRow {
@@ -7,6 +16,7 @@ export interface TreeRow {
   depth: number
   position: number
   count: number
+  childCount: number
   hasChildren: boolean
 }
 export interface TreeIndex {
@@ -24,7 +34,7 @@ export function indexTree(docs: DocumentSummary[], move?: MoveDocumentInput): Tr
   const byId = new Map<string, DocumentSummary>()
   const groups = new Map<string | null, DocumentSummary[]>()
   for (const doc of docs) {
-    if (doc.deletedAt !== null) continue
+    if (doc.deletedAt !== null || !isTreeKind(doc.kind)) continue
     byId.set(doc.id, doc)
     if (move?.id === doc.id) continue
     const group = groups.get(doc.parentId)
@@ -36,8 +46,9 @@ export function indexTree(docs: DocumentSummary[], move?: MoveDocumentInput): Tr
     const doc = { ...byId.get(move.id)!, parentId: move.parentId }
     byId.set(doc.id, doc)
     const group = groups.get(doc.parentId) ?? []
-    const at = group.findIndex(item => item.id === move.afterId)
-    group.splice(at < 0 ? group.length : at, 0, doc)
+    const anchor = group.findIndex(item => item.id === (move.afterId ?? move.beforeId))
+    const at = anchor < 0 ? group.length : anchor + Number(!move.afterId)
+    group.splice(at, 0, doc)
     groups.set(doc.parentId, group)
   }
   return { byId, groups }
@@ -51,7 +62,8 @@ export function visibleRows({ groups }: TreeIndex, collapsed: ReadonlySet<string
     if (!group) return
     for (let i = group.length - 1; i >= 0; i--) {
       const doc = group[i]!
-      stack.push({ doc, depth, count: group.length, position: i + 1, hasChildren: groups.has(doc.id) })
+      const childCount = groups.get(doc.id)?.length ?? 0
+      stack.push({ doc, depth, count: group.length, position: i + 1, childCount, hasChildren: childCount > 0 })
     }
   }
   push(null, 0)
@@ -61,6 +73,18 @@ export function visibleRows({ groups }: TreeIndex, collapsed: ReadonlySet<string
     if (row.hasChildren && !collapsed.has(row.doc.id)) push(row.doc.id, row.depth + 1)
   }
   return rows
+}
+
+/** Each page contributes once, including pages nested directly under other pages. */
+export function folderDocumentCounts(docs: DocumentSummary[]) {
+  const counts = new Map<string, number>()
+  const rows = visibleRows(indexTree(docs), new Set())
+  for (const { doc } of rows.reverse()) {
+    if (!doc.parentId) continue
+    const total = (counts.get(doc.id) ?? 0) + Number(doc.kind !== 'folder')
+    counts.set(doc.parentId, (counts.get(doc.parentId) ?? 0) + total)
+  }
+  return counts
 }
 
 export function dropInput(tree: TreeIndex, id: string, targetId: string, zone: DropZone): MoveDocumentInput | null {
