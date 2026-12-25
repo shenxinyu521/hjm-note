@@ -5,7 +5,7 @@
   -webkit-app-region: no-drag;
 }
 .ed-overlay { z-index: 60; max-width: calc(100vw - 20px); }
-.ed-pop, .ed-notice, .ed-image-resize, .ed-column-actions {
+.ed-pop, .ed-notice, .ed-image-tools, .ed-image-percent, .ed-column-actions {
   padding: 4px;
   border-radius: var(--radius-popover);
   background: color-mix(in oklch, var(--bg-elevated) 89%, transparent);
@@ -220,4 +220,49 @@
 @container (width < 650px) {
   .ed-gutter { width: 24px; padding: 0; flex-direction: column-reverse; }
   .ed-gutter .ed-tool { height: 22px; }
+}
+
+.ed-find-host { container-type: inline-size; }
+.ed-find-bar {
+  padding: 5px;
+  border-radius: 19px;
+  color: var(--text-primary);
+  background: color-mix(in oklch, var(--bg-elevated) 90%, transparent);
+  backdrop-filter: blur(20px) saturate(1.12);
+  box-shadow: var(--shadow-popover), var(--shadow-highlight);
+  transform-origin: right top;
+}
+.ed-find-row { display: flex; align-items: center; gap: 2px; }
+.ed-find-row button { flex: none; border-radius: 14px; }
+.ed-find-input {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  height: 29px;
+  border-radius: 15px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in oklch, var(--bg-canvas) 76%, transparent);
+}
+.ed-find-input:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 2px var(--accent-soft); }
+.ed-find-input input { flex: 1; width: 100%; color: var(--text-primary); }
+.ed-overlay .ed-find-input input:focus-visible { outline: none; }
+.ed-find-input span { font: 450 11.5px/1.3 var(--font-ui); font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-secondary); }
+.ed-find-expand[aria-expanded='true'] svg { rotate: 90deg; }
+.ed-find-replace { overflow: clip; }
+.ed-find-replace .ed-find-row { padding: 6px 0 1px 30px; gap: 4px; }
+@container (width < 326px) {
+  .ed-find-row .ed-tool { min-width: 24px; padding-inline: 4px; }
+  .ed-find-input { gap: 4px; padding-inline: 7px; }
+  .ed-find-input span { font-size: 11px; }
+  .ed-find-replace .ed-find-row { padding-left: 26px; }
+  .ed-find-replace .ed-primary { padding-inline: 8px; }
+}
+@container (width < 236px) {
+  .ed-find-row { flex-wrap: wrap; justify-content: flex-end; }
+  .ed-find-bar > .ed-find-row .ed-find-input { order: -1; flex-basis: 100%; margin: 2px 2px 4px; }
+  .ed-find-replace .ed-find-row { padding-left: 0; }
+  .ed-find-expand { margin-right: auto; }
 }

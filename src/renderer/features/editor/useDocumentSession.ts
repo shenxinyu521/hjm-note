@@ -4,6 +4,7 @@ import {
   extractOutlineFromDoc, extractPlainTextFromDoc, type OutlineHeading, type RichBlockDoc, type SaveRichDocumentInput
 } from '../../../shared/contracts/editor'
 import type { BlockEditorProps } from './BlockEditor'
+import { revealBlock, scrollBehavior } from './navigation'
 
 /** One session per document. Keep at most one save in flight and one newer snapshot. */
 export function useDocumentSession(props: BlockEditorProps) {
@@ -115,11 +116,9 @@ export function useDocumentNavigation(editor: Editor, blockId: string | null | u
     if (target === undefined) return
     const dom = editor.view.nodeDOM(target)
     if (!(dom instanceof HTMLElement)) return
-    for (let parent = dom.parentElement; parent; parent = parent.parentElement) {
-      if (parent.matches('.ed-toggle-body[inert]')) parent.previousElementSibling?.querySelector('button')?.click()
-    }
+    revealBlock(dom)
     const frame = requestAnimationFrame(() => {
-      dom.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+      dom.scrollIntoView({ block: 'start', behavior: scrollBehavior() })
       if (editor.state.doc.nodeAt(target!)?.type.name === 'heading') active.current(blockId)
     })
     return () => cancelAnimationFrame(frame)

@@ -51,7 +51,7 @@ export const BlockIdExtension = Extension.create({
         state.doc.descendants((node, pos, parent) => {
           const top = parent === state.doc
           let key = node.attrs.blockId
-          if (!top && node.type.name !== 'heading') {
+          if (!top && node.type.name !== 'heading' && node.type.name !== 'tocBlock') {
             if (key && used.has(key)) tr.setNodeAttribute(pos, 'blockId', null)
             return !node.isTextblock
           }
