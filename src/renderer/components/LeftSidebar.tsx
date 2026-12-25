@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowRightLeft, CalendarDays, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Feather, Files, Hash,
+import { ArrowRightLeft, ArrowUpCircle, CalendarDays, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Feather, Files, Hash,
   LayoutTemplate, Network, PanelLeft, PanelsTopLeft, Plus, Search, Settings, SquarePen, Star, Table2, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { displayTitle } from '../../shared/text'
@@ -100,7 +100,8 @@ export function LeftSidebar() {
   const tags = useWorkspace(state => state.tags)
   const status = useWorkspace(state => state.status)
   const settings = useWorkspace(state => state.settings)
-  const { openCapture, openSettings, state: desktop } = useDesktop()
+  const { openCapture, openSettings, state: desktop, updateState } = useDesktop()
+  const hasUpdate = updateState?.status === 'available' || updateState?.status === 'downloaded'
   const active = useWorkspace(state => state.activeTab)
   const activeId = useWorkspace(state => state.activeId)
   const { run, showModal, selectDate, open, move } = useWorkspace.getState()
@@ -192,6 +193,12 @@ export function LeftSidebar() {
         <IconButton label={'切换主题，当前' + theme.label} hotkey="theme" onClick={() => run('theme')}>
           <theme.Icon size={16} />
         </IconButton>
+        {hasUpdate && <IconButton
+          label={updateState.status === 'downloaded' ? '更新已就绪，点击重启安装' : `发现新版本 v${updateState.availableVersion ?? ''}`}
+          title={updateState.status === 'downloaded' ? '更新已就绪 · 点击重启安装' : `发现新版本 v${updateState.availableVersion ?? ''}`}
+          onClick={() => openSettings('updates')}>
+          <ArrowUpCircle size={16} className="text-accent" />
+        </IconButton>}
       </nav>
       <SavedStatus />
     </div>

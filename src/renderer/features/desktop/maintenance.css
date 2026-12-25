@@ -43,3 +43,78 @@
 }
 .ds-progress { background: var(--bg-active); overflow: hidden; height: 3px; margin: 0 0 12px; border-radius: 99px; }
 .ds-progress span { display: block; height: 100%; width: 34%; background: var(--accent); border-radius: inherit; }
+.ds-progress-determinate { height: 5px; margin: 4px 0 8px; }
+.ds-progress-determinate span { width: 0; }
+.ds-nav-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.ds-update .ds-badge { padding: 4px 9px; border-radius: 99px; gap: 5px; }
+.ds-badge[data-status='accent'] { color: var(--ds-tint-ink); background: var(--accent-soft); }
+.ds-badge[data-status='neutral'] { color: var(--text-secondary); background: var(--bg-active); }
+.ds-extension-icon[data-highlight='true'] { color: var(--accent); background: var(--accent-soft); }
+.ds-update-release { border-top: 1px solid var(--border-subtle); }
+.ds-update-release .ds-row { border-top: 0; }
+.ds-update-progress { padding: 0 0 14px; }
+.ds-update-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ds-release-notes {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  max-height: 164px;
+  overflow-y: auto;
+  border-radius: var(--radius-row);
+  background: color-mix(in oklch, var(--bg-sidebar) 76%, transparent);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ds-update-footnote { min-height: 44px; padding-block: 10px; }
+.ds-update-error { color: var(--ds-error); min-height: 48px; }
+.ds-update-error p { color: var(--ds-error); margin: 0; }
+.ds-update-privacy { margin-top: 10px; padding-inline: 2px; }
+.ds-changelog { padding-block: 4px; }
+.ds-changelog-entry { padding-block: 14px; }
+.ds-changelog-entry + .ds-changelog-entry { border-top: 1px solid var(--border-subtle); }
+.ds-changelog-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ds-changelog-head .ds-badge { padding: 2px 8px; border-radius: 99px; font-variant-numeric: tabular-nums; }
+.ds-changelog-head strong { font-size: 13.5px; color: var(--text-primary); }
+.ds-changelog-head time { margin-left: auto; font-size: 11.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.ds-changelog-entry ul { display: grid; gap: 6px; padding-left: 16px; list-style: none; }
+.ds-changelog-entry li {
+  position: relative;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+.ds-changelog-entry li::before {
+  content: '';
+  position: absolute;
+  left: -12px;
+  top: 9px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.ds-spin { animation: ds-spin 1s linear infinite; }
+@keyframes ds-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ds-spin { animation: none; } }

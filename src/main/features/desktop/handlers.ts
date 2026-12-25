@@ -1,9 +1,19 @@
 import type { ZodType } from 'zod'
-import { desktopArgValidators as args, type DesktopIpcContract } from '../../../shared/contracts/desktop'
+import {
+  desktopArgValidators as args, type DesktopChannel, type DesktopIpcContract
+} from '../../../shared/contracts/desktop'
 import type { VaultManager } from '../../vault/vaultManager'
 import { QuickCaptureService } from './quickCaptureService'
 import { ExtensionsService } from './extensionsService'
 import { HealthService } from './healthService'
+import { UpdateService } from './updateService'
+
+type AsyncDesktopChannel = 'desktop:checkForUpdates' | 'desktop:downloadUpdate'
+export type DesktopHandlers = {
+  [K in DesktopChannel]: K extends AsyncDesktopChannel
+    ? (...args: Parameters<DesktopIpcContract[K]>) => Promise<ReturnType<DesktopIpcContract[K]>>
+    : DesktopIpcContract[K]
+}
 
 function checked<A extends unknown[], R>(schema: ZodType<A>, handler: (...args: A) => R) {
   return (...values: A): R => {
@@ -13,10 +23,20 @@ function checked<A extends unknown[], R>(schema: ZodType<A>, handler: (...args: 
   }
 }
 
-export function createDesktopHandlers(manager: VaultManager): DesktopIpcContract {
+export interface DesktopHandlerOptions {
+  updates?: UpdateService
+}
+
+export function createDesktopHandlers(manager: VaultManager, options: DesktopHandlerOptions = {}): DesktopHandlers {
   const capture = new QuickCaptureService(manager)
   const extensions = new ExtensionsService(manager)
   const health = new HealthService(manager)
+  const updates = options.updates ?? new UpdateService({
+    currentVersion: '1.0.0',
+    isPackaged: false,
+    feedConfigured: false,
+    getAutoCheckEnabled: () => extensions.getPreferences().autoCheckUpdates
+  })
   return {
     'desktop:quickCapture': checked(args['desktop:quickCapture'], input => capture.submitQuickCapture(input)),
     'desktop:getPreferences': checked(args['desktop:getPreferences'], () => extensions.getPreferences()),
@@ -28,6 +48,10 @@ export function createDesktopHandlers(manager: VaultManager): DesktopIpcContract
     'desktop:listPlugins': checked(args['desktop:listPlugins'], () => extensions.listPlugins()),
     'desktop:togglePlugin': checked(args['desktop:togglePlugin'], input => extensions.togglePlugin(input)),
     'desktop:checkVaultHealth': checked(args['desktop:checkVaultHealth'], () => health.checkVaultHealth()),
-    'desktop:runVaultMaintenance': checked(args['desktop:runVaultMaintenance'], () => health.runVaultMaintenance())
+    'desktop:runVaultMaintenance': checked(args['desktop:runVaultMaintenance'], () => health.runVaultMaintenance()),
+    'desktop:getUpdateState': checked(args['desktop:getUpdateState'], () => updates.getState()),
+    'desktop:checkForUpdates': checked(args['desktop:checkForUpdates'], () => updates.checkForUpdates()),
+    'desktop:downloadUpdate': checked(args['desktop:downloadUpdate'], () => updates.downloadUpdate()),
+    'desktop:installUpdate': checked(args['desktop:installUpdate'], () => updates.installUpdate())
   }
 }

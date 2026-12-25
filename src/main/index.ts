@@ -23,6 +23,7 @@ app.setPath('sessionData', profile)
 
 let window: BrowserWindow | null = null
 let quitting = false
+let installingUpdate = false
 
 function showWindow() {
   if (!window) {
@@ -56,7 +57,7 @@ function createWindow() {
   let closing = false
   let confirmed = false
   win.on('close', event => {
-    if (confirmed || contents.isCrashed() || contents.isLoadingMainFrame()) return
+    if (confirmed || installingUpdate || contents.isCrashed() || contents.isLoadingMainFrame()) return
     event.preventDefault()
     if (closing) return
     closing = true
@@ -85,6 +86,15 @@ function createWindow() {
   if (!app.isPackaged && process.env.NODE_ENV_ELECTRON_VITE === 'development' && devURL &&
     new URL(devURL).hostname === '127.0.0.1') void win.loadURL(devURL)
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+}
+
+function openUpdatesPanel() {
+  if (!window?.isFocused() || window.isMinimized()) showWindow()
+  const contents = window?.webContents
+  if (!contents) return
+  const send = () => contents.send(appEvents.openUpdates)
+  if (contents.isLoadingMainFrame()) contents.once('did-finish-load', send)
+  else send()
 }
 
 function installMenu(toggleCapture: () => void, captureShortcut: string) {
@@ -132,7 +142,7 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
     { role: 'windowMenu' }
   ]
   if (isMac) template.unshift({ label: app.name, submenu: [
-    { role: 'about' }, separator, action('preferences'), separator, { role: 'services' },
+    { role: 'about' }, { label: '检查更新…', click: openUpdatesPanel }, separator, action('preferences'), separator, { role: 'services' },
     separator, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, separator, { role: 'quit' }
   ] })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
@@ -165,9 +175,17 @@ async function start() {
   const toggleCapture = () => desktop.toggle()
   const desktop = installDesktopRuntime(manager, {
     disableGlobalShortcuts: process.env.HJM_DISABLE_GLOBAL_SHORTCUTS === '1',
+    disableAutoUpdateCheck: !!override || process.env.HJM_DISABLE_AUTO_UPDATE === '1',
     onShortcutChange: shortcut => {
       captureShortcut = shortcut
       if (window) installMenu(toggleCapture, shortcut)
+    },
+    onUpdateStateChange: state => {
+      if (window && !window.isDestroyed()) window.webContents.send(appEvents.updateState, state)
+    },
+    onBeforeInstallUpdate: () => {
+      quitting = true
+      installingUpdate = true
     },
     onError: message => dialog.showErrorBox('闪念速记', message)
   })

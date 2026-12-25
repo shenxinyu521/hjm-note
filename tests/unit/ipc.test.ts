@@ -46,7 +46,7 @@ it('accepts only the active main frame, validates arguments, and routes operatio
     const invoke = (channel: Channel, ...args: unknown[]) => calls.get(channel)!(event, ...args)
     const features = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
     ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators }
-    expect(Object.keys(features)).toHaveLength(58)
+    expect(Object.keys(features)).toHaveLength(62)
     for (const route of Object.keys(features) as Channel[]) {
       expect(calls.has(route)).toBe(true)
       expect(await invoke(route, null, null, 'extra')).toEqual({ ok: false, message: '请求参数无效' })

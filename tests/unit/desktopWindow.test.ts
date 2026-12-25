@@ -169,7 +169,7 @@ describe('desktop runtime', () => {
 
   it('limits the capture frame to preferences and capture and rejects requests from a previous vault', async () => {
     const runtime = start()
-    expect(registered()).toBe(11)
+    expect(registered()).toBe(15)
     await expect(from(main, {}).getPreferences()).rejects.toThrow('无权')
     await expect(from({ mainFrame: {} }).getPreferences()).rejects.toThrow('无权')
     await expect(from(main).checkVaultHealth()).resolves.toMatchObject({ integrityOk: true })
@@ -232,7 +232,7 @@ describe('desktop runtime', () => {
     original.dispose()
     const next = start()
     original.dispose()
-    expect(registered()).toBe(11)
+    expect(registered()).toBe(15)
     expect(shortcuts.size).toBe(1)
     const previous = TestWindow.last
     original.toggle()

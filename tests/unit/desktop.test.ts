@@ -3,14 +3,14 @@ import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import {
-  createDesktopHandlers, ExtensionsService, HealthService, QuickCaptureService, starterSnippet, submitQuickCapture
+  createDesktopHandlers, ExtensionsService, HealthService, QuickCaptureService, starterSnippet, submitQuickCapture,
+  type DesktopHandlers
 } from '../../src/main/features/desktop'
 import { AssetService, saveRichContent } from '../../src/main/features/editor'
 import { VaultManager } from '../../src/main/vault/vaultManager'
 import { extractPlainTextFromDoc, markdownToRichDoc } from '../../src/shared/contracts/editor'
 import {
-  createDesktopApi, defaultDesktopPreferences, desktopArgValidators, MAX_CSS_BYTES, sanitizeCustomCss,
-  type DesktopIpcContract
+  createDesktopApi, defaultDesktopPreferences, desktopArgValidators, MAX_CSS_BYTES, sanitizeCustomCss
 } from '../../src/shared/contracts/desktop'
 import { localDateKey } from '../../src/shared/text'
 import { uuidv7 } from '../../src/shared/ids'
@@ -19,7 +19,7 @@ const indexes = ['documents_fts_trigram', 'documents_fts_unicode']
 let root: string
 let manager: VaultManager
 let extensions: ExtensionsService
-let handlers: DesktopIpcContract
+let handlers: DesktopHandlers
 let metadata: string
 
 beforeEach(() => {
@@ -38,12 +38,12 @@ afterEach(() => {
 })
 
 describe('Desktop IPC', () => {
-  it('exposes exactly the eleven validated routes and rejects extra arguments even on read-only calls', async () => {
+  it('exposes exactly the fifteen validated routes and rejects extra arguments even on read-only calls', async () => {
     const api = createDesktopApi(async (channel, ...args) => ({
-      ok: true, value: Reflect.apply(handlers[channel], undefined, args)
+      ok: true, value: await Reflect.apply(handlers[channel], undefined, args)
     }))
     expect(Object.keys(api).map(name => 'desktop:' + name).sort()).toEqual(Object.keys(desktopArgValidators).sort())
-    expect(Object.keys(handlers)).toHaveLength(11)
+    expect(Object.keys(handlers)).toHaveLength(15)
     expect(api).not.toHaveProperty('invoke')
     expect(await api.getPreferences()).toEqual(defaultDesktopPreferences)
     expect(await api.checkVaultHealth()).toMatchObject({ integrityOk: true })

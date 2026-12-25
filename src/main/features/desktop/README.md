@@ -41,21 +41,27 @@
 
 计数排除回收站、软删除的块和无效双链。附件异常数是磁盘上未登记的文件与缺失文件的有效记录之和，扫描跳过符号链接和临时文件。维护不会清理附件。体积显示 `vault.db` 主文件的实际字节数。释放量比较维护前后已完成 WAL 检查点的主文件尺寸，增长时显示零。
 
-## macOS DMG 发布模板
+## macOS DMG 发布模板与自动更新
 
-`electron-builder.yml` 按 [electron-builder 26 配置](https://www.electron.build/v26/docs/configuration/) 编写，绑定了 [icon.icns](../../../../build/icon.icns) 与 Retina 背景图 [dmg-background.tiff](../../../../build/dmg-background.tiff)。`com.hjmnote.studio` 是应用 Bundle ID，采用 Electron 内置 `node:sqlite` 与两种 FTS5 分词器，输出单文件 **macOS Universal（Apple Silicon + Intel 通用）** [DMG 安装包](https://www.electron.build/v26/docs/dmg/)。
+`electron-builder.yml` 按 [electron-builder 26 配置](https://www.electron.build/v26/docs/configuration/) 编写，绑定了 [icon.icns](../../../../build/icon.icns)、Retina 背景图 [dmg-background.tiff](../../../../build/dmg-background.tiff) 与 GitHub Releases 更新源（`shenxinyu521/hjm-note`）。`com.hjmnote.studio` 是应用 Bundle ID，采用 Electron 内置 `node:sqlite` 与两种 FTS5 分词器，同时输出 **macOS Universal（Apple Silicon + Intel 通用）** `.dmg`（首次安装）与 `.zip` + `latest-mac.yml`（`electron-updater` 自动更新）。
 
 - **内部测试包（免证书 ad-hoc 签名）**：`build/electron-builder.internal.yml`
-- **正式签名 + Apple 公证包**：`src/main/features/desktop/electron-builder.yml`（需本机钥匙串已安装 `Developer ID Application` 证书，并配置公证环境变量如 `APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER` 或 `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID`，切勿将密钥写入仓库）
+- **正式签名 + Apple 公证包**：`src/main/features/desktop/electron-builder.yml`（使用本机钥匙串 `Developer ID Application` 证书与 `APPLE_KEYCHAIN_PROFILE=hjmnote-notary` 公证配置，切勿将密钥写入仓库）
 
 ```bash
 export PATH="/usr/local/share/nvm/versions/node/v24.19.0/bin:$PATH"
 pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test
-# 内部测试通用 DMG
-pnpm dist:mac:internal
-# 正式签名 + 公证通用 DMG
+# 正式签名 + 公证通用 DMG 与自动更新 ZIP
 pnpm dist:mac:release
+# 发布到 GitHub Releases（附 CHANGELOG.md 更新日志）
+gh release create v1.0.0 \
+  release/HJM-NOTE-1.0.0-mac-universal.dmg \
+  release/HJM-NOTE-1.0.0-mac-universal.dmg.blockmap \
+  release/HJM-NOTE-1.0.0-mac-universal.zip \
+  release/HJM-NOTE-1.0.0-mac-universal.zip.blockmap \
+  release/latest-mac.yml \
+  --title "HJM·NOTE v1.0.0" --notes-file CHANGELOG.md
 ```
 
-检查 `release/` 中的通用 DMG 产物，正式版核实公证成功并挂载 DMG，对其中的应用执行 `codesign --verify --deep --strict`、`xcrun stapler validate` 和 `spctl --assess --type execute`。在新建测试知识库中验证离线搜索、全局速记、重启后偏好、样式与插件启停、维护结果和退出时的快捷键释放。检查包内不含测试库、用户配置或签名凭证。
+检查 `release/` 中的通用产物，挂载 DMG 并对其中的应用执行 `codesign --verify --deep --strict`、`xcrun stapler validate` 和 `spctl --assess --type execute`。在新建测试知识库中验证离线搜索、全局速记、软件检查更新、重启后偏好、样式与插件启停、维护结果和退出时的快捷键释放。检查包内不含测试库、用户配置或签名凭证。

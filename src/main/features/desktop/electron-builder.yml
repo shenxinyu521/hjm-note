@@ -1,4 +1,4 @@
-# electron-builder 26 — Official Signed & Notarized macOS Universal Release
+# electron-builder 26 — Official Signed & Notarized macOS Universal Release + GitHub Auto-Update
 # Run from repository root: pnpm dist:mac:release
 appId: com.hjmnote.studio
 productName: HJM·NOTE
@@ -15,13 +15,22 @@ files:
   - '!**/.hjmnote/**'
   - '!**/*.db{,-shm,-wal}'
   - '!node_modules/**'
+publish:
+  - provider: github
+    owner: shenxinyu521
+    repo: hjm-note
+    releaseType: release
 mac:
   icon: build/icon.icns
   category: public.app-category.productivity
   hardenedRuntime: true
+  gatekeeperAssess: false
   notarize: true
   target:
     - target: dmg
+      arch:
+        - universal
+    - target: zip
       arch:
         - universal
 dmg:

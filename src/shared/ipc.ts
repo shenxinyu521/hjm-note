@@ -1,6 +1,6 @@
 import type { CanvasIpcContract } from './contracts/canvas'
 import type { PortabilityIpcContract, ExportFormat } from './contracts/portability'
-import type { DesktopIpcContract, DesktopWindowApi } from './contracts/desktop'
+import type { DesktopIpcContract, DesktopWindowApi, UpdateState } from './contracts/desktop'
 import type { EditorIpcContract } from './contracts/editor'
 import type { WorkbenchIpcContract } from './contracts/workbench'
 import type { KnowledgeIpcContract } from './contracts/knowledge'
@@ -51,7 +51,9 @@ type ApiGroup<G extends string> = {
 export const appEvents = {
   command: 'window:command',
   requestClose: 'window:requestClose',
-  confirmClose: 'window:confirmClose'
+  confirmClose: 'window:confirmClose',
+  updateState: 'window:updateState',
+  openUpdates: 'window:openUpdates'
 } as const
 
 export interface HjmNoteApi {
@@ -73,5 +75,7 @@ export interface HjmNoteApi {
     onCommand: (callback: (command: MenuCommand) => void) => () => void
     onRequestClose: (callback: () => void) => () => void
     confirmClose: (saved: boolean) => void
+    onUpdateState: (callback: (state: UpdateState) => void) => () => void
+    onOpenUpdates: (callback: () => void) => () => void
   }
 }

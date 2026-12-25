@@ -4,6 +4,10 @@ export {
 } from './quickCaptureWindow'
 export { ExtensionsService, starterSnippet } from './extensionsService'
 export { HealthService, checkVaultHealth, runVaultMaintenance } from './healthService'
+export {
+  UpdateService, createElectronUpdateDriver, friendlyUpdateError, hasPackagedUpdateConfig, normalizeReleaseNotes,
+  DEFAULT_RELEASE_URL, type UpdateDriver, type UpdateInfoLike, type UpdateProgressLike, type UpdateServiceOptions
+} from './updateService'
 
-export { createDesktopHandlers } from './handlers'
+export { createDesktopHandlers, type DesktopHandlerOptions, type DesktopHandlers } from './handlers'
 export { installDesktopRuntime, type DesktopRuntimeOptions } from './runtime'

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Activity, AlertCircle, Code2, Folder, Keyboard, Palette, Puzzle, X } from 'lucide-react'
+import { Activity, AlertCircle, ArrowUpCircle, Code2, Folder, Keyboard, Palette, Puzzle, X } from 'lucide-react'
+import type { UpdateState } from '../../../shared/contracts/desktop'
 import { SPRING_PANEL } from '../../motion'
 import { AppearancePanel } from './AppearancePanel'
 import { DesktopDialog, useSnappy } from './controls'
@@ -8,6 +9,7 @@ import { HealthPanel } from './HealthPanel'
 import { PluginsPanel } from './PluginsPanel'
 import { ShortcutPanel } from './ShortcutPanel'
 import { SnippetsPanel } from './SnippetsPanel'
+import { UpdatePanel } from './UpdatePanel'
 import { useDesktopState, type DesktopOptions, type DesktopState } from './useDesktopState'
 import './settings.css'
 
@@ -16,13 +18,18 @@ export const sections = [
   { id: 'snippets', label: '自定义样式', icon: Code2, keyword: 'css snippets' },
   { id: 'plugins', label: '扩展插件', icon: Puzzle, keyword: 'plugin extensions' },
   { id: 'capture', label: '速记与快捷键', icon: Keyboard, keyword: 'capture shortcut' },
-  { id: 'health', label: '知识库健康', icon: Activity, keyword: '维护 重建索引与压缩优化 health vacuum' }
+  { id: 'health', label: '知识库健康', icon: Activity, keyword: '维护 重建索引与压缩优化 health vacuum' },
+  { id: 'updates', label: '软件更新', icon: ArrowUpCircle, keyword: 'update version 检查更新 升级 版本' }
 ] as const
 export type SettingsSection = typeof sections[number]['id']
 interface ModalProps {
   open: boolean
   onClose: () => void
   initialSection?: SettingsSection
+  updateState?: UpdateState
+  onCheckUpdates?: () => Promise<void>
+  onDownloadUpdate?: () => Promise<void>
+  onInstallUpdate?: () => Promise<void>
 }
 export type SettingsModalProps = ModalProps & DesktopOptions
 
@@ -33,7 +40,9 @@ export function SettingsModal(props: SettingsModalProps) {
 }
 export { SettingsModal as AppearancePluginsModal }
 
-export function SettingsView({ open, onClose, initialSection = 'appearance', state }: ModalProps & { state: DesktopState }) {
+export function SettingsView({
+  open, onClose, initialSection = 'appearance', state, updateState, onCheckUpdates, onDownloadUpdate, onInstallUpdate
+}: ModalProps & { state: DesktopState }) {
   const [current, setCurrent] = useState(initialSection)
   const [dirty, setDirty] = useState(false)
   const [leaving, setLeaving] = useState<SettingsSection | 'close'>()
@@ -80,7 +89,10 @@ export function SettingsView({ open, onClose, initialSection = 'appearance', sta
             tabIndex={current === key ? 0 : -1} data-ds-focus={current === key || undefined}
             onClick={() => navigate(key)}>
             {current === key && <motion.span className="ds-nav-fill" layoutId="desktop-nav" transition={transition} />}
-            <Icon size={16} />{label}
+            <Icon size={16} /><span className="ds-grow ds-clip" style={{ textAlign: 'left' }}>{label}</span>
+            {key === 'updates' && (updateState?.status === 'available' || updateState?.status === 'downloaded') && (
+              <span className="ds-nav-dot" aria-label="有可用更新" />
+            )}
           </button>)}
         </nav>
         <div className="ds-vault"><Folder size={15} /><span title={state.vaultName}>{state.vaultName || '当前知识库'}</span></div>
@@ -100,6 +112,10 @@ export function SettingsView({ open, onClose, initialSection = 'appearance', sta
           {current === 'plugins' && <PluginsPanel state={state} />}
           {current === 'capture' && <ShortcutPanel state={state} />}
           {current === 'health' && <HealthPanel api={state.api} />}
+          {current === 'updates' && <UpdatePanel state={state} updateState={updateState}
+            onCheck={onCheckUpdates ?? (async () => { await state.api?.checkForUpdates() })}
+            onDownload={onDownloadUpdate ?? (async () => { await state.api?.downloadUpdate() })}
+            onInstall={onInstallUpdate ?? (async () => { await state.api?.installUpdate() })} />}
         </motion.div>
       </section>
     </DesktopDialog>

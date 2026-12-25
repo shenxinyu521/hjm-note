@@ -99,13 +99,18 @@ export const desktopPreferencesSchema = z.strictObject({
   quickCaptureShortcut: captureShortcutSchema,
   defaultCaptureTarget: captureTargetSchema,
   enabledSnippets: z.array(z.uuidv7()).max(2048).refine(unique),
-  enabledPlugins: z.array(pluginId).max(2048).refine(unique)
+  enabledPlugins: z.array(pluginId).max(2048).refine(unique),
+  autoCheckUpdates: z.boolean()
 })
 export type DesktopPreferences = z.infer<typeof desktopPreferencesSchema>
 export const desktopPreferencesPatchSchema = desktopPreferencesSchema.partial()
   .refine(patch => Object.values(patch).every(value => value !== undefined))
 export const defaultDesktopPreferences: DesktopPreferences = {
-  quickCaptureShortcut: DEFAULT_CAPTURE_SHORTCUT, defaultCaptureTarget: 'daily', enabledSnippets: [], enabledPlugins: []
+  quickCaptureShortcut: DEFAULT_CAPTURE_SHORTCUT,
+  defaultCaptureTarget: 'daily',
+  enabledSnippets: [],
+  enabledPlugins: [],
+  autoCheckUpdates: true
 }
 
 const count = z.int().nonnegative()
@@ -119,6 +124,32 @@ export const vaultMaintenanceResultSchema = z.strictObject({
 })
 export type VaultMaintenanceResult = z.infer<typeof vaultMaintenanceResultSchema>
 
+export const updateStatusSchema = z.enum([
+  'idle', 'unavailable', 'checking', 'up_to_date', 'available', 'downloading', 'downloaded', 'error'
+])
+export type UpdateStatus = z.infer<typeof updateStatusSchema>
+
+export const updateStateSchema = z.strictObject({
+  status: updateStatusSchema,
+  currentVersion: line.min(1).max(64),
+  availableVersion: line.min(1).max(64).optional(),
+  releaseName: line.max(200).optional(),
+  releaseNotes: text.max(32_000).optional(),
+  releaseDate: line.max(64).optional(),
+  downloadPercent: z.number().min(0).max(100).optional(),
+  transferredBytes: count.optional(),
+  totalBytes: count.optional(),
+  bytesPerSecond: count.optional(),
+  checkedAt: timestamp.optional(),
+  errorMessage: text.max(1000).optional(),
+  autoCheckEnabled: z.boolean(),
+  feedConfigured: z.boolean(),
+  releaseUrl: line.max(500).optional()
+})
+export type UpdateState = z.infer<typeof updateStateSchema>
+
+export const installUpdateResultSchema = z.strictObject({ ok: z.literal(true) })
+
 export interface DesktopIpcContract {
   'desktop:quickCapture': (input: QuickCaptureInput) => QuickCaptureResult
   'desktop:getPreferences': () => DesktopPreferences
@@ -131,6 +162,10 @@ export interface DesktopIpcContract {
   'desktop:togglePlugin': (input: ExtensionToggle) => InstalledPlugin[]
   'desktop:checkVaultHealth': () => VaultHealthReport
   'desktop:runVaultMaintenance': () => VaultMaintenanceResult
+  'desktop:getUpdateState': () => UpdateState
+  'desktop:checkForUpdates': () => UpdateState
+  'desktop:downloadUpdate': () => UpdateState
+  'desktop:installUpdate': () => { ok: true }
 }
 
 export type DesktopChannel = keyof DesktopIpcContract
@@ -150,7 +185,11 @@ export const desktopArgValidators = {
   'desktop:listPlugins': empty,
   'desktop:togglePlugin': z.tuple([togglePluginSchema]),
   'desktop:checkVaultHealth': empty,
-  'desktop:runVaultMaintenance': empty
+  'desktop:runVaultMaintenance': empty,
+  'desktop:getUpdateState': empty,
+  'desktop:checkForUpdates': empty,
+  'desktop:downloadUpdate': empty,
+  'desktop:installUpdate': empty
 } satisfies { [K in DesktopChannel]: z.ZodType<Parameters<DesktopIpcContract[K]>> }
 
 export const starterSnippet: SaveSnippetInput = {
@@ -238,6 +277,10 @@ export function createDesktopApi(invoke: (channel: DesktopChannel, ...args: unkn
     listPlugins: method('desktop:listPlugins', installedPluginSchema.array()),
     togglePlugin: method('desktop:togglePlugin', installedPluginSchema.array()),
     checkVaultHealth: method('desktop:checkVaultHealth', vaultHealthReportSchema),
-    runVaultMaintenance: method('desktop:runVaultMaintenance', vaultMaintenanceResultSchema)
+    runVaultMaintenance: method('desktop:runVaultMaintenance', vaultMaintenanceResultSchema),
+    getUpdateState: method('desktop:getUpdateState', updateStateSchema),
+    checkForUpdates: method('desktop:checkForUpdates', updateStateSchema),
+    downloadUpdate: method('desktop:downloadUpdate', updateStateSchema),
+    installUpdate: method('desktop:installUpdate', installUpdateResultSchema)
   }
 }

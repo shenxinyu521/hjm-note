@@ -18,7 +18,7 @@
     "test": "vitest run",
     "build": "electron-vite build",
     "dist:mac:internal": "pnpm build && electron-builder --config build/electron-builder.internal.yml --mac --publish never",
-    "dist:mac:release": "pnpm build && electron-builder --config src/main/features/desktop/electron-builder.yml --mac --publish never",
+    "dist:mac:release": "pnpm build && APPLE_KEYCHAIN_PROFILE=${APPLE_KEYCHAIN_PROFILE:-hjmnote-notary} electron-builder --config src/main/features/desktop/electron-builder.yml --mac --publish never",
     "test:e2e": "playwright test",
     "e2e": "pnpm build && pnpm test:e2e"
   },
@@ -50,6 +50,7 @@
     "@tiptap/suggestion": "^3.35.3",
     "cmdk": "^1.1.1",
     "d3-force": "^3.0.1",
+    "electron-updater": "^6.8.11",
     "fractional-indexing": "^3.2.0",
     "katex": "^0.19.1",
     "lowlight": "^3.3.0",

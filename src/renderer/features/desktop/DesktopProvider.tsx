@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import type { Editor } from '@tiptap/react'
-import { Feather, Puzzle } from 'lucide-react'
+import { ArrowUpCircle, Feather, Puzzle } from 'lucide-react'
 import { z } from 'zod'
+import type { UpdateState } from '../../../shared/contracts/desktop'
 import { shortcutFromKey, shortcutKeys } from './capture'
 import { errorText } from './client'
 import { pluginCommands, runPluginCommand } from './contributions'
@@ -12,8 +13,10 @@ import { useDesktopState, type DesktopOptions, type DesktopState } from './useDe
 
 interface DesktopContextValue {
   state: DesktopState
+  updateState?: UpdateState
   openCapture: () => void
   openSettings: (section?: SettingsSection) => void
+  checkForUpdates: () => Promise<void>
 }
 const DesktopContext = createContext<DesktopContextValue | null>(null)
 
@@ -37,6 +40,46 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
   const state = useDesktopState(options)
   const [panel, setPanel] = useState<SettingsSection>()
   const [capture, setCapture] = useState(false)
+  const [updateState, setUpdateState] = useState<UpdateState>()
+
+  const checkForUpdates = useCallback(async () => {
+    if (!state.api) return
+    const next = await state.api.checkForUpdates()
+    setUpdateState(next)
+  }, [state.api])
+
+  const downloadUpdate = useCallback(async () => {
+    if (!state.api) return
+    const next = await state.api.downloadUpdate()
+    setUpdateState(next)
+  }, [state.api])
+
+  const installUpdate = useCallback(async () => {
+    if (!state.api) return
+    if (beforeCapture) {
+      const saved = await beforeCapture()
+      if (!saved) throw new Error('当前文档尚未保存成功，请先保存后再重启更新')
+    }
+    await state.api.installUpdate()
+  }, [state.api, beforeCapture])
+
+  useEffect(() => {
+    let active = true
+    if (state.api) {
+      void state.api.getUpdateState().then(next => { if (active) setUpdateState(next) }).catch(() => undefined)
+    }
+    const offState = window.hjmnote?.window?.onUpdateState?.(next => { if (active) setUpdateState(next) })
+    const offOpen = window.hjmnote?.window?.onOpenUpdates?.(() => {
+      setPanel('updates')
+      void state.api?.checkForUpdates().then(next => { if (active && next) setUpdateState(next) }).catch(() => undefined)
+    })
+    return () => {
+      active = false
+      offState?.()
+      offOpen?.()
+    }
+  }, [state.api])
+
   useEffect(() => {
     // Local fallback for disabled global registration and desktop automation.
     function shortcut(event: KeyboardEvent) {
@@ -72,13 +115,18 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
     return () => window.removeEventListener('blur', flush)
   }, [beforeCapture])
   return <DesktopContext.Provider value={{
-    state, openCapture: () => setCapture(true), openSettings: (section = 'appearance') => setPanel(section)
+    state, updateState, checkForUpdates,
+    openCapture: () => setCapture(true),
+    openSettings: (section = 'appearance') => setPanel(section)
   }}>
     {children}
-    <SettingsView open={!!panel || !!settingsOpen} initialSection={panel} state={state} onClose={() => {
-      setPanel(undefined)
-      if (settingsOpen) onSettingsClose?.()
-    }} />
+    <SettingsView open={!!panel || !!settingsOpen} initialSection={panel} state={state}
+      updateState={updateState} onCheckUpdates={checkForUpdates}
+      onDownloadUpdate={downloadUpdate} onInstallUpdate={installUpdate}
+      onClose={() => {
+        setPanel(undefined)
+        if (settingsOpen) onSettingsClose?.()
+      }} />
     <QuickCaptureSurface open={capture} standalone={false} api={state.api} isMac={state.isMac}
       defaultTarget={state.preferences.defaultCaptureTarget} beforeCapture={beforeCapture}
       onClose={() => setCapture(false)} onCaptured={result => onCaptured?.(result.docId)} />
@@ -95,7 +143,7 @@ export interface DesktopCommandsProps {
 
 /** Place in the existing cmdk list. The shell remains the sole owner of ⌘K. */
 export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, onError }: DesktopCommandsProps) {
-  const { state, openCapture, openSettings } = useDesktop()
+  const { state, openCapture, openSettings, checkForUpdates } = useDesktop()
   const commands = pluginCommands(state.plugins)
   function select(run: () => void | Promise<void>) {
     onDismiss()
@@ -108,6 +156,10 @@ export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, 
       <Command.Item value="闪念速记" keywords={['quick', 'capture', '灵感收集箱']} onSelect={() => select(openCapture)}>
         <Feather size={16} /><span className="grow">闪念速记</span>
         <kbd>{shortcutKeys(state.preferences.quickCaptureShortcut, state.isMac).join(state.isMac ? '' : '+')}</kbd>
+      </Command.Item>
+      <Command.Item value="检查软件更新" keywords={['update', 'upgrade', 'version', '检查更新', '版本']}
+        onSelect={() => select(() => { openSettings('updates'); void checkForUpdates() })}>
+        <ArrowUpCircle size={16} /><span className="grow">检查更新…</span>
       </Command.Item>
       {sections.map(({ label, id, icon: Icon, keyword }) => <Command.Item key={id} value={id === 'health' ? '知识库健康检查' : '偏好设置 ' + label}
         keywords={keyword.split(' ')} onSelect={() => select(() => openSettings(id))}>

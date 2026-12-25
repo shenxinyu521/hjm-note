@@ -1,5 +1,7 @@
 import type { BrowserWindow } from 'electron'
-import { DEFAULT_CAPTURE_SHORTCUT, desktopArgValidators, type DesktopPreferences } from '../../../shared/contracts/desktop'
+import {
+  DEFAULT_CAPTURE_SHORTCUT, desktopArgValidators, type DesktopPreferences, type UpdateState
+} from '../../../shared/contracts/desktop'
 import type { VaultManager } from '../../vault/vaultManager'
 import { createDesktopHandlers } from './handlers'
 import { electron } from './electron'
@@ -7,17 +9,39 @@ import {
   createQuickCaptureWindow, hideQuickCaptureWindow, registerQuickCaptureShortcut, showQuickCaptureWindow,
   toggleQuickCaptureWindow, type QuickCaptureWindowOptions
 } from './quickCaptureWindow'
+import { createElectronUpdateDriver, hasPackagedUpdateConfig, UpdateService } from './updateService'
 
 export interface DesktopRuntimeOptions extends Omit<QuickCaptureWindowOptions, 'show' | 'theme'> {
   disableGlobalShortcuts?: boolean
+  disableAutoUpdateCheck?: boolean
   onShortcutChange?: (shortcut: string) => void
+  onUpdateStateChange?: (state: UpdateState) => void
+  onBeforeInstallUpdate?: () => void
 }
 
-/** Own the native panel and accelerator. The shell registers all handlers once,
+/** Own the native panel, auto-updater, and accelerator. The shell registers all handlers once,
  * with a live getter so closed panels and previous vaults immediately lose access. */
 export function installDesktopRuntime(manager: VaultManager, options: DesktopRuntimeOptions = {}) {
   const { app } = electron()
-  const handlers = createDesktopHandlers(manager)
+  let readAutoCheck = () => true
+  const isPackaged = Boolean(app.isPackaged)
+  const feedConfigured = isPackaged && hasPackagedUpdateConfig(process.resourcesPath)
+  const updates = new UpdateService({
+    currentVersion: typeof app.getVersion === 'function' ? app.getVersion() : '1.0.0',
+    isPackaged,
+    feedConfigured,
+    driver: feedConfigured ? createElectronUpdateDriver() : undefined,
+    getAutoCheckEnabled: () => readAutoCheck(),
+    onStateChange: options.onUpdateStateChange,
+    onBeforeInstall: options.onBeforeInstallUpdate
+  })
+  const handlers = createDesktopHandlers(manager, { updates })
+  readAutoCheck = () => {
+    try { return handlers['desktop:getPreferences']().autoCheckUpdates }
+    catch { return true }
+  }
+  updates.syncPreferences()
+
   let disposed = false
   let capture: BrowserWindow | undefined
   let vaultId: string | undefined
@@ -71,6 +95,7 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
       options.onShortcutChange?.(requested)
       options.onError?.(error instanceof Error ? error.message : '速记快捷键注册失败')
     }
+    updates.syncPreferences()
   }
 
   const update = handlers['desktop:updatePreferences']
@@ -78,7 +103,11 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     const parsed = desktopArgValidators['desktop:updatePreferences'].safeParse(values)
     if (!parsed.success) throw new Error('快捷键或默认目标无效')
     const [patch] = parsed.data
-    const persist = () => update(patch)
+    const persist = () => {
+      const next = update(patch)
+      updates.syncPreferences()
+      return next
+    }
     return patch.quickCaptureShortcut ? bind(patch.quickCaptureShortcut, persist)! : persist()
   }
 
@@ -87,9 +116,11 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     disposed = true
     app.removeListener('will-quit', dispose)
     unregister?.()
+    updates.dispose()
     if (capture && !capture.isDestroyed()) capture.destroy()
   }
   syncVault()
+  if (!options.disableAutoUpdateCheck) updates.scheduleStartupCheck()
   app.once('will-quit', dispose)
-  return { handlers, captureContents, open, hide, toggle, syncVault, dispose }
+  return { handlers, updates, captureContents, open, hide, toggle, syncVault, dispose }
 }

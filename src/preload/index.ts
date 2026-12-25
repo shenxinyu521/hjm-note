@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { UpdateState } from '../shared/contracts/desktop'
 import { appEvents, type Args, type Channel, type HjmNoteApi, type MenuCommand, type Reply, type Result } from '../shared/ipc'
 
 async function invoke<C extends Channel>(channel: C, ...args: Args<C>): Promise<Result<C>> {
@@ -44,7 +45,11 @@ const api: HjmNoteApi = {
     listPlugins: method('desktop:listPlugins'),
     togglePlugin: method('desktop:togglePlugin'),
     checkVaultHealth: method('desktop:checkVaultHealth'),
-    runVaultMaintenance: method('desktop:runVaultMaintenance')
+    runVaultMaintenance: method('desktop:runVaultMaintenance'),
+    getUpdateState: method('desktop:getUpdateState'),
+    checkForUpdates: method('desktop:checkForUpdates'),
+    downloadUpdate: method('desktop:downloadUpdate'),
+    installUpdate: method('desktop:installUpdate')
   },
   editor: {
     saveRichContent: method('editor:saveRichContent')
@@ -125,7 +130,17 @@ const api: HjmNoteApi = {
       ipcRenderer.on(appEvents.requestClose, listener)
       return () => { ipcRenderer.removeListener(appEvents.requestClose, listener) }
     },
-    confirmClose: saved => ipcRenderer.send(appEvents.confirmClose, saved)
+    confirmClose: saved => ipcRenderer.send(appEvents.confirmClose, saved),
+    onUpdateState(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, state: UpdateState) => callback(state)
+      ipcRenderer.on(appEvents.updateState, listener)
+      return () => { ipcRenderer.removeListener(appEvents.updateState, listener) }
+    },
+    onOpenUpdates(callback) {
+      const listener = () => callback()
+      ipcRenderer.on(appEvents.openUpdates, listener)
+      return () => { ipcRenderer.removeListener(appEvents.openUpdates, listener) }
+    }
   }
 }
 
