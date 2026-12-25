@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { FloatingTree } from '@floating-ui/react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Command } from 'cmdk'
-import { CircleAlert, Command as CommandIcon, CornerDownLeft, X } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, Command as CommandIcon, CornerDownLeft, X } from 'lucide-react'
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
 import type {
   CellValue, DatabaseApi, DatabaseDetail, DatabaseProperty, DatabaseView
@@ -13,7 +13,7 @@ import { DatabaseContext } from './context'
 import { DatabaseSession } from '../../../shared/formula/databaseSession'
 import { RowPeek } from './RowPeek'
 import { defaultConfig, Toolbar, type Panel } from './Toolbar'
-import { Button, Editable, IconPicker } from './ui'
+import { Button, Editable, Glyph, IconPicker } from './ui'
 import { TableView } from './views/TableView'
 import { BoardView } from './views/BoardView'
 import { CalendarView } from './views/CalendarView'
@@ -36,6 +36,7 @@ export interface DatabaseWorkspaceProps {
   api?: DatabaseApi
   renderRowDocument?: (docId: string) => ReactNode
   onOpenDocument?: (docId: string) => void | Promise<void>
+  onOpenFull?: (databaseId: string, viewId: string) => void
   onOpenUrl?: (url: string) => void
   registerSession?: (session: DatabaseSession) => () => void
   registerCommands?: (commands: DatabaseCommand[]) => void | (() => void)
@@ -127,7 +128,7 @@ function Commands({ commands, close }: { commands: DatabaseCommand[]; close: () 
   </Dialog.Root>
 }
 
-function Surface({ session, source, mode = 'standalone', initialViewId, renderRowDocument, onOpenDocument,
+function Surface({ session, source, mode = 'standalone', initialViewId, renderRowDocument, onOpenDocument, onOpenFull,
   onOpenUrl, onViewChange, registerCommands }: DatabaseWorkspaceProps & { session: DatabaseSession; source: DatabaseDetail }) {
   const [active, setActive] = useState(initialViewId)
   const [peekId, peek] = useState<string | null>(null)
@@ -136,6 +137,7 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
   const [search, setSearch] = useState('')
   const [commandsOpen, setCommandsOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const workspaceRef = useRef<HTMLElement>(null)
   const reduced = useReducedMotion()
   const related = useRelated(session, source.properties)
   const engine = useMemo(() => new DatabaseQueryEngine(source, related), [source, related])
@@ -173,17 +175,23 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
       entry('add-property', '新建属性', () => manage()),
       entry('add-view', '添加视图', () => selectPanel('add-view')),
       entry('settings', '视图设置', () => selectPanel('settings')),
+      entry('row-template', '设置默认行模板', () => selectPanel('template')),
+      ...(view.type === 'table' ? [
+        entry('summary', '设置列汇总', () => workspaceRef.current?.querySelector<HTMLButtonElement>('.db-summary')?.focus()),
+        entry('resize', '调整列宽', () => workspaceRef.current?.querySelector<HTMLElement>('.db-resizer')?.focus())
+      ] : []),
+      ...(onOpenFull ? [entry('full', '完整打开数据库', () => onOpenFull(session.id, view.id))] : []),
       ...detail.views.map(item => ({
         ...entry('view.' + item.id, '切换视图 · ' + item.name, () => activate(item.id)),
         view: { name: item.name, type: item.type, selected: item.id === view.id }
       }))
     ]
-  }, [session, detail.views, view.id, onViewChange])
+  }, [session, detail.views, view.id, view.type, onViewChange, onOpenFull])
   useEffect(() => registerCommands?.(commands), [registerCommands, commands])
 
   return <DatabaseContext.Provider value={{ session, detail, view, result, visible, related, manage, peek, create,
     configure: patch => session.updateView(view.id, patch), openUrl: onOpenUrl }}>
-    <section className="db-workspace" data-mode={mode} aria-label={database.title || '数据库'} tabIndex={-1}
+    <section ref={workspaceRef} className="db-workspace" data-mode={mode} aria-label={database.title || '数据库'} tabIndex={-1}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.defaultPrevented || row || commandsOpen ||
           !(event.metaKey || event.ctrlKey)) return
@@ -196,7 +204,14 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
           searchRef.current?.focus()
         }
       }}>
-      <header className="db-heading">
+      {onOpenFull ? <header className="db-flex db-inline-heading">
+        <Glyph name={database.icon ?? 'table'} size={16} />
+        <strong className="db-clip db-push">{database.title || '未命名数据库'}</strong>
+        <motion.button type="button" className="db-btn" onClick={() => onOpenFull(database.id, view.id)}
+          whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}>
+          完整打开<ArrowUpRight size={14} />
+        </motion.button>
+      </header> : <header className="db-heading">
         <div className="db-flex">
           <IconPicker value={database.icon} onChange={icon => session.update({ icon })} size={mode === 'inline' ? 17 : 26} />
           <Editable value={database.title} label="数据库标题" className="db-name" placeholder="未命名数据库"
@@ -204,7 +219,7 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
         </div>
         <Editable value={database.description ?? ''} label="数据库描述" multiline maxLength={10_000}
           className="db-description" placeholder="添加描述…" onCommit={description => session.update({ description })} />
-      </header>
+      </header>}
       <Toolbar panel={panel} selectPanel={selectPanel} property={property}
         search={search} setSearch={setSearch} searchRef={searchRef} activate={activate} />
       <motion.div role="tabpanel" aria-label={view.name} className="db-viewport" key={view.id}

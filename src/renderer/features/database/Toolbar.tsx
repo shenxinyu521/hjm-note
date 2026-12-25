@@ -1,16 +1,18 @@
-import { useId, type RefObject } from 'react'
-import { ArrowDownUp, ChevronDown, Columns3, Ellipsis, ListFilter, Plus, Search, Trash2, X } from 'lucide-react'
+import { useEffect, useId, useState, type RefObject } from 'react'
+import { ArrowDownUp, BookTemplate, Check, ChevronDown, Columns3, Ellipsis, File, ListFilter, Plus, Search, Trash2, X } from 'lucide-react'
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import {
   viewTypes, type DatabaseProperty, type DatabaseViewType, type ViewConfig
 } from '../../../shared/contracts/database'
 import { SPRING_SNAPPY } from '../../motion'
+import type { DocumentSummary } from '../../../shared/types'
+import { displayTitle } from '../../../shared/text'
 import { useDatabase } from './context'
 import { Properties } from './Properties'
 import { Filters, Sorts } from './QueryPanels'
-import { Button, Choice, Confirm, Editable, Popover, viewInfo } from './ui'
+import { Button, Choice, Confirm, Editable, Glyph, Popover, viewInfo } from './ui'
 
-export type Panel = 'filter' | 'sort' | 'properties' | 'add-view' | 'settings'
+export type Panel = 'filter' | 'sort' | 'properties' | 'add-view' | 'settings' | 'template'
 export interface ToolbarProps {
   panel: Panel | null
   selectPanel: (panel: Panel | null) => void
@@ -19,6 +21,40 @@ export interface ToolbarProps {
   setSearch: (text: string) => void
   searchRef: RefObject<HTMLInputElement | null>
   activate: (id: string) => void
+}
+
+function RowTemplates({ close }: { close: () => void }) {
+  const { session, detail, view } = useDatabase()
+  const [templates, setTemplates] = useState<DocumentSummary[]>()
+  const [failed, setFailed] = useState(false)
+  // createRow has no view parameter. Keep one default shared by all tabs.
+  const owner = detail.views.find(item => item.config.rowTemplateDocId) ?? view
+  const selected = owner.config.rowTemplateDocId
+  useEffect(() => {
+    let active = true
+    const load = window.hjmnote?.workbench?.listTemplates
+    if (!load) { setFailed(true); return }
+    void load().then(items => { if (active) setTemplates(items) }, () => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [])
+  function bind(rowTemplateDocId: string | null) {
+    if (rowTemplateDocId !== (selected ?? null)) session.updateView(owner.id, { rowTemplateDocId })
+    close()
+  }
+  return <div className="db-options db-row-templates">
+    <span className="db-menu-head">默认行模板</span>
+    <Button className="db-menu-item" aria-pressed={!selected} onClick={() => bind(null)}>
+      <File size={15} />空白页面{!selected && <Check size={14} />}
+    </Button>
+    {templates?.map(template => <Button className="db-menu-item" key={template.id}
+      aria-pressed={selected === template.id} onClick={() => bind(template.id)}>
+      <Glyph name={template.icon} size={15} /><span className="db-clip">{displayTitle(template.title)}</span>
+      {selected === template.id && <Check size={14} />}
+    </Button>)}
+    <p className="db-hint">{failed ? '暂时无法读取模板，请重新打开。' : !templates ? '正在读取模板…'
+      : selected && !templates.some(template => template.id === selected) ? '原模板已移除，请重新选择。'
+      : '适用于此数据库各视图中的新记录。'}</p>
+  </div>
 }
 
 function Settings({ close, activate }: { close: () => void; activate: (id: string) => void }) {
@@ -124,6 +160,11 @@ export function Toolbar({ panel, selectPanel, property, search, setSearch, searc
             </Button>
           })}
         </>}
+      </Popover>
+      <Popover label="默认行模板" placement="bottom-end" {...trigger('template')}
+        className="db-btn db-template-trigger" trigger={<><BookTemplate size={15} />
+          <span>默认行模板</span>{detail.views.some(item => item.config.rowTemplateDocId) && <i />}</>}>
+        {close => <RowTemplates close={close} />}
       </Popover>
       <Popover label="视图设置" placement="bottom-end" trigger={<Ellipsis size={17} />} {...trigger('settings')}>
         {close => <Settings close={close} activate={activate} />}

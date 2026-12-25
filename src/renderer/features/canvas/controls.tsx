@@ -1,8 +1,10 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween,
+  AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, AlignVerticalSpaceBetween,
   ArrowLeft, ArrowRight, BringToFront, Check, Circle, Copy, Diamond, Frame, Hand, ImagePlus,
-  LetterText, Map, Maximize, Minus, MousePointer2, MoveUpRight, NotepadText, PenLine, Pencil,
+  LayoutGrid, LetterText, Map, Maximize, Minus, MousePointer2, MoveUpRight, NotepadText, PenLine, Pencil, SlidersHorizontal,
   Plus, RectangleHorizontal, Redo2, SendToBack, Square, StickyNote, Trash2, Type, Undo2, type LucideIcon
 } from 'lucide-react'
 import {
@@ -11,6 +13,7 @@ import {
 } from '../../../shared/contracts/canvas'
 import { SPRING_SNAPPY } from '../../motion'
 import type { Camera } from './camera'
+import type { LayoutAction } from './layoutTools'
 import { overview, type Size, type Tool } from './model'
 import { Button, usePop } from './ui'
 
@@ -58,6 +61,18 @@ export const Dock = memo(function Dock({ active, choose, canUndo, canRedo, undo,
   </motion.div>
 })
 
+export const layoutOptions: { action: LayoutAction; label: string; Icon: LucideIcon; minimum: number }[] = [
+  { action: 'left', label: '左对齐', Icon: AlignHorizontalJustifyStart, minimum: 2 },
+  { action: 'centerX', label: '水平居中', Icon: AlignHorizontalJustifyCenter, minimum: 2 },
+  { action: 'right', label: '右对齐', Icon: AlignHorizontalJustifyEnd, minimum: 2 },
+  { action: 'top', label: '顶对齐', Icon: AlignVerticalJustifyStart, minimum: 2 },
+  { action: 'centerY', label: '垂直居中', Icon: AlignVerticalJustifyCenter, minimum: 2 },
+  { action: 'bottom', label: '底对齐', Icon: AlignVerticalJustifyEnd, minimum: 2 },
+  { action: 'horizontal', label: '水平等距', Icon: AlignHorizontalSpaceBetween, minimum: 3 },
+  { action: 'vertical', label: '垂直等距', Icon: AlignVerticalSpaceBetween, minimum: 3 },
+  { action: 'tidy', label: 'Tidy Up · 网格整理', Icon: LayoutGrid, minimum: 2 }
+]
+
 interface StyleProps {
   camera: Camera
   size: Size
@@ -70,18 +85,23 @@ interface StyleProps {
   order: (front: boolean) => void
   copy: () => void
   remove: () => void
+  arrange: (action: LayoutAction) => void
+  targetCount: number
 }
 
-export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, edit, order, copy, remove }: StyleProps) {
+export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, edit, order, copy, remove,
+  arrange, targetCount }: StyleProps) {
   const view = useSyncExternalStore(camera.subscribe, camera.snapshot)
   const pop = usePop()
   const bar = useRef<HTMLDivElement>(null)
-  const [width, measure] = useState(0)
+  const [styles, setStyles] = useState(false)
+  const [{ width, height }, measure] = useState({ width: 0, height: 38 })
   useLayoutEffect(() => {
     const el = bar.current!
-    const resize = new ResizeObserver(() => measure(el.offsetWidth))
+    const updateSize = () => measure({ width: el.offsetWidth, height: el.offsetHeight })
+    const resize = new ResizeObserver(updateSize)
     resize.observe(el)
-    measure(el.offsetWidth)
+    updateSize()
     return () => resize.disconnect()
   }, [])
   const bounds = computeBoundingBox(nodes)
@@ -90,12 +110,30 @@ export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, ed
   if (!bounds && !target) return null
   const center = canvasToScreen(target ?? { x: bounds!.x + bounds!.width / 2, y: bounds!.y }, view)
   const left = Math.max(12, Math.min(size.width - width - 12, center.x - width / 2))
-  const top = Math.max(12, Math.min(size.height - 132, center.y - 64))
+  // Leave the title and export button reachable even for a frame at the top
+  // edge. The bottom tool dock wraps to two rows in narrow split panes.
+  const minTop = 62
+  const maxTop = size.height - height - (size.width < 470 ? 120 : 92)
+  const above = center.y - height - 20
+  const below = center.y + (bounds?.height ?? 0) * view.zoom + 20
+  const preferred = above < minTop && below <= maxTop ? below : above
+  const top = Math.max(12, Math.min(maxTop, Math.max(minTop, preferred)))
   const only = nodes.length === 1 ? nodes[0] : undefined
   const active = edge ? edge.style.tone ?? 'paper' : nodes[0]?.data.tone ?? 'paper'
   const shape = nodes.find(node => node.kind === 'shape')
+  const multi = nodes.length >= 2
+  if (multi && !styles) return <motion.div ref={bar} className="cv-style cv-glass cv-arrange" role="toolbar"
+    aria-label="选区排版" style={{ left, top }} {...pop}>
+    {layoutOptions.map(({ action, label, Icon, minimum }) => <Button key={action} label={label}
+      disabled={targetCount < minimum} onClick={() => arrange(action)}
+      className={action === 'tidy' ? 'cv-tidy' : action === 'horizontal' ? 'cv-start-group' : ''}>
+      <Icon size={16} />{action === 'tidy' && <span>Tidy Up</span>}
+    </Button>)}
+    <Button label="更多样式与操作" onClick={() => setStyles(true)}><SlidersHorizontal size={15} /></Button>
+  </motion.div>
   return <motion.div ref={bar} className="cv-style cv-glass" role="toolbar" aria-label="所选内容样式"
     style={{ left, top }} {...pop}>
+    {multi && <Button label="返回选区排版" onClick={() => setStyles(false)}><ArrowLeft size={15} /></Button>}
     {(edge || nodes.some(node => node.kind !== 'image')) && <div className="cv-tones">
       {canvasTones.map(tone => <Button key={tone} label={toneNames[tone]} data-tone={tone}
         aria-pressed={tone === active && (edge !== undefined || nodes.every(node => (node.data.tone ?? 'paper') === tone))}

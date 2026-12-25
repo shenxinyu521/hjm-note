@@ -1,4 +1,10 @@
-.db-table-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 16px; }
+.db-table-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 34px 38px;
+  padding-bottom: 16px;
+}
 .db-table {
   table-layout: fixed;
   border-collapse: separate;
@@ -22,14 +28,15 @@
 .db-column-name { width: 196px; padding: 5px 6px 8px; }
 .db-resizer {
   position: absolute;
-  inset: 6px -4px 6px auto;
+  inset: 0 0 0 auto;
   z-index: 1;
   cursor: col-resize;
   touch-action: none;
-  width: 10px;
+  width: 4px;
+  display: grid;
+  place-items: center;
 }
-.db-resizer::after { content: ''; display: block; width: 2px; height: 16px; border-radius: 1px; margin: auto; background: var(--border-strong); }
-.db-resizer:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+.db-resizer::after { content: ''; width: 2px; height: 22px; border-radius: 1px; background: var(--accent); }
 .db-record td { height: 38px; border-bottom: 1px solid var(--border-subtle); transition: background 120ms; }
 .db-record:is(:hover, :focus-within) td {
   background: color-mix(in oklch, var(--bg-hover) 42%, transparent);
@@ -72,25 +79,39 @@
 .db-cell .db-external { padding: 2px; min-width: 22px; min-height: 22px; }
 .db-title-cell { font-weight: 550; gap: 8px; }
 .db-title-cell > svg { color: var(--text-secondary); }
-.db-title-cell .db-peek-chip {
+/* Animate only the inner surface. Keep the button's hit area still, and
+   return the full cell to its text editor while the caret is active. */
+.db-peek-chip {
   position: absolute;
-  right: 6px;
+  right: 4px;
   top: 7px;
+  border-radius: 6px;
+}
+.db-peek-chip > span {
+  display: flex;
+  align-items: center;
+  pointer-events: none;
   min-height: 23px;
   padding: 2px 6px;
   gap: 3px;
   border-radius: 6px;
+  color: var(--text-secondary);
+  font-weight: 500;
   background: var(--bg-elevated);
   box-shadow: 0 1px 3px oklch(0 0 0 / .06), 0 0 0 1px var(--border-subtle), var(--shadow-highlight);
-  translate: 6px 0;
   font-size: 11.5px;
-  pointer-events: none;
 }
-.db-title-cell:is(:hover, :focus-within) .db-peek-chip { translate: 0 0; pointer-events: auto; }
-.db-title-cell .db-edit:focus + .db-peek-chip:not(:hover) { opacity: 0; pointer-events: none; }
-.db-table tfoot td { border-top: 1px solid var(--border-subtle); height: 34px; }
+.db-peek-chip:hover > span { background: var(--bg-hover); color: var(--text-primary); }
+.db-title-cell .db-edit:focus + .db-peek-chip { pointer-events: none; }
+.db-table tfoot { position: sticky; bottom: 0; z-index: 2; background: var(--bg-canvas); }
+.db-table tfoot td { border-top: 1px solid var(--border-subtle); height: 38px; }
 .db-btn.db-summary { width: 100%; font-weight: 450; font-size: 11.5px; justify-content: flex-start; color: var(--text-muted); }
-.db-summary b { color: var(--text-secondary); font-weight: 550; }
+.db-summary b { flex-shrink: 0; max-width: 100%; color: var(--text-secondary); font-weight: 550; }
+.db-summary-menu { z-index: 72; max-width: min(264px, 90vw); }
+.db-summary-menu .db-menu-head { overflow-wrap: anywhere; }
+.db-summary-menu [role='menuitemradio'] { cursor: pointer; justify-content: space-between; }
+.db-summary-menu [data-highlighted] { background: var(--bg-hover); color: var(--text-primary); outline: none; }
+.db-summary-menu [data-state='checked'] { color: var(--accent); }
 .db-btn.db-create { padding: 7px 10px; min-height: 34px; justify-content: flex-start; color: var(--text-muted); }
 .db-table .db-create { position: sticky; left: 0; margin-block: 2px; }
 

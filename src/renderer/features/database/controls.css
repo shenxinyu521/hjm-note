@@ -69,10 +69,10 @@
   outline-offset: 2px;
 }
 :is(.db-workspace, .db-drawer, .db-pop, .db-palette) { scrollbar-width: thin; }
-.db-reveal, .db-peek-chip, .db-resizer, .db-external { opacity: 0; transition: opacity 120ms, translate 120ms; }
-:is(.db-reveal, .db-peek-chip, .db-resizer, .db-external):focus-visible,
-:is(.db-summary, .db-list-row, .db-card, .db-day, .db-cell, .db-table th):is(:hover, :focus-within)
-  :is(.db-reveal, .db-peek-chip, .db-resizer, .db-external) { opacity: 1; }
+.db-reveal, .db-external { opacity: 0; transition: opacity 120ms, translate 120ms; }
+:is(.db-reveal, .db-external):focus-visible,
+:is(.db-summary, .db-list-row, .db-card, .db-day, .db-cell):is(:hover, :focus-within)
+  :is(.db-reveal, .db-external) { opacity: 1; }
 
 /* The hue is the only option-specific input. Ink and surface lightness stay consistent. */
 .db-tint {
@@ -221,5 +221,4 @@
 
 @media (prefers-reduced-motion: reduce) {
   .db-btn:not(:disabled):active, .db-tabs > button:active, .db-list-row:active { scale: 1; }
-  .db-peek-chip { translate: none !important; }
 }

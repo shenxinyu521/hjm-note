@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { canvasShapes, canvasTones, type CanvasShape, type CanvasTone } from '../../../shared/contracts/canvas'
-import { shapes, toneNames, toolList } from './controls'
+import { layoutOptions, shapes, toneNames, toolList } from './controls'
+import type { CanvasExportFormat } from './canvasExport'
+import type { LayoutAction } from './layoutTools'
 import type { Tool } from './model'
 import type { CanvasCommand } from './Picker'
 
@@ -19,6 +21,10 @@ interface Actions {
   shape?: (shape: CanvasShape) => void
   line?: (property: Toggle) => void
   canOpen: boolean
+  arrange: (action: LayoutAction) => void
+  targetCount: number
+  download: (format: CanvasExportFormat, frameOnly: boolean) => void
+  hasFrame: boolean
 }
 
 // Leave callbacks stable while dragging. Re-register only when the available actions change.
@@ -26,6 +32,8 @@ export function useCommands(id: string, handlers: Actions, register?: (commands:
   const current = useRef(handlers)
   useLayoutEffect(() => { current.current = handlers })
   const tone = !!handlers.tone, shape = !!handlers.shape, line = !!handlers.line, open = handlers.canOpen
+  const count = Math.min(3, handlers.targetCount)
+  const hasFrame = handlers.hasFrame
   const commands = useMemo(() => {
     const items: CanvasCommand[] = []
     function add(key: string, label: string, run: () => void, shortcut?: string) {
@@ -34,6 +42,15 @@ export function useCommands(id: string, handlers: Actions, register?: (commands:
     for (const tool of toolList) add(tool.id, tool.label, () => current.current.run(tool.id), tool.key)
     for (const [key, label, shortcut] of actions) add(key, label, () => current.current.run(key), shortcut)
     if (open) add('open', '打开原始页面', () => current.current.run('open'), '⌘↵')
+    add('png', '导出整块白板为 2x PNG', () => current.current.download('png', false))
+    add('svg', '导出整块白板为 SVG', () => current.current.download('svg', false))
+    if (hasFrame) {
+      add('frame.png', '导出选中画框为 2x PNG', () => current.current.download('png', true))
+      add('frame.svg', '导出选中画框为 SVG', () => current.current.download('svg', true))
+    }
+    for (const { action, label, minimum } of layoutOptions) {
+      if (count >= minimum) add('layout.' + action, label, () => current.current.arrange(action))
+    }
     if (tone) for (const name of canvasTones) add('tone.' + name, '颜色 · ' + toneNames[name], () => current.current.tone?.(name))
     if (shape) for (const name of canvasShapes) add('shape.' + name, '形状 · ' + shapes[name][0], () => current.current.shape?.(name))
     if (line) {
@@ -42,7 +59,7 @@ export function useCommands(id: string, handlers: Actions, register?: (commands:
       add('arrowEnd', '切换终点箭头', () => current.current.line?.('arrowEnd'))
     }
     return items
-  }, [id, tone, shape, line, open])
+  }, [id, tone, shape, line, open, count, hasFrame])
   useEffect(() => register?.(commands), [register, commands])
   return commands
 }
