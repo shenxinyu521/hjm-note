@@ -30,6 +30,7 @@ interface ModalProps {
   onCheckUpdates?: () => Promise<void>
   onDownloadUpdate?: () => Promise<void>
   onInstallUpdate?: () => Promise<void>
+  onOpenChangelog?: () => void
 }
 export type SettingsModalProps = ModalProps & DesktopOptions
 
@@ -41,7 +42,7 @@ export function SettingsModal(props: SettingsModalProps) {
 export { SettingsModal as AppearancePluginsModal }
 
 export function SettingsView({
-  open, onClose, initialSection = 'appearance', state, updateState, onCheckUpdates, onDownloadUpdate, onInstallUpdate
+  open, onClose, initialSection = 'appearance', state, updateState, onCheckUpdates, onDownloadUpdate, onInstallUpdate, onOpenChangelog
 }: ModalProps & { state: DesktopState }) {
   const [current, setCurrent] = useState(initialSection)
   const [dirty, setDirty] = useState(false)
@@ -115,7 +116,8 @@ export function SettingsView({
           {current === 'updates' && <UpdatePanel state={state} updateState={updateState}
             onCheck={onCheckUpdates ?? (async () => { await state.api?.checkForUpdates() })}
             onDownload={onDownloadUpdate ?? (async () => { await state.api?.downloadUpdate() })}
-            onInstall={onInstallUpdate ?? (async () => { await state.api?.installUpdate() })} />}
+            onInstall={onInstallUpdate ?? (async () => { await state.api?.installUpdate() })}
+            onOpenChangelog={onOpenChangelog ? () => { navigate('close'); onOpenChangelog() } : undefined} />}
         </motion.div>
       </section>
     </DesktopDialog>

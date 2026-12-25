@@ -47,9 +47,11 @@ export interface UpdateServiceOptions {
   onStateChange?: (state: UpdateState) => void
   onBeforeInstall?: () => void
   startupDelayMs?: number
+  periodicIntervalMs?: number
 }
 
 export const DEFAULT_RELEASE_URL = 'https://github.com/shenxinyu521/hjm-note/releases'
+export const DEFAULT_PERIODIC_CHECK_MS = 4 * 60 * 60 * 1000
 
 export function normalizeReleaseNotes(raw: UpdateInfoLike['releaseNotes']): string | undefined {
   if (!raw) return undefined
@@ -112,6 +114,7 @@ export class UpdateService {
   private silentCheck = false
   private disposed = false
   private startupTimer?: ReturnType<typeof setTimeout>
+  private periodicTimer?: ReturnType<typeof setInterval>
   private lastProgressEmit = 0
 
   constructor(options: UpdateServiceOptions) {
@@ -235,14 +238,25 @@ export class UpdateService {
   }
 
   scheduleStartupCheck() {
-    if (this.disposed || !this.state.feedConfigured || this.startupTimer) return
-    const delay = this.options.startupDelayMs ?? 8000
-    this.startupTimer = setTimeout(() => {
-      this.startupTimer = undefined
-      if (this.disposed || !(this.options.getAutoCheckEnabled?.() ?? true)) return
-      void this.checkForUpdates({ silent: true })
-    }, delay)
-    this.startupTimer.unref?.()
+    if (this.disposed || !this.state.feedConfigured) return
+    if (!this.startupTimer) {
+      const delay = this.options.startupDelayMs ?? 8000
+      this.startupTimer = setTimeout(() => {
+        this.startupTimer = undefined
+        if (this.disposed || !(this.options.getAutoCheckEnabled?.() ?? true)) return
+        void this.checkForUpdates({ silent: true })
+      }, delay)
+      this.startupTimer.unref?.()
+    }
+    const interval = this.options.periodicIntervalMs ?? DEFAULT_PERIODIC_CHECK_MS
+    if (!this.periodicTimer && interval > 0) {
+      this.periodicTimer = setInterval(() => {
+        if (this.disposed || !(this.options.getAutoCheckEnabled?.() ?? true)) return
+        if (this.state.status !== 'idle' && this.state.status !== 'up_to_date') return
+        void this.checkForUpdates({ silent: true })
+      }, interval)
+      this.periodicTimer.unref?.()
+    }
   }
 
   async checkForUpdates(opts: { silent?: boolean } = {}): Promise<UpdateState> {
@@ -310,6 +324,10 @@ export class UpdateService {
     if (this.startupTimer) {
       clearTimeout(this.startupTimer)
       this.startupTimer = undefined
+    }
+    if (this.periodicTimer) {
+      clearInterval(this.periodicTimer)
+      this.periodicTimer = undefined
     }
     this.driver?.removeAllListeners?.()
   }

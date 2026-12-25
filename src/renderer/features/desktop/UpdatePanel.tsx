@@ -51,9 +51,10 @@ export interface UpdatePanelProps {
   onCheck: () => Promise<void>
   onDownload: () => Promise<void>
   onInstall: () => Promise<void>
+  onOpenChangelog?: () => void
 }
 
-export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall }: UpdatePanelProps) {
+export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall, onOpenChangelog }: UpdatePanelProps) {
   const [installing, setInstalling] = useState(false)
   const [actionError, setActionError] = useState('')
   const transition = useSnappy()
@@ -196,8 +197,8 @@ export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall
     <div className="ds-group">
       <div className="ds-row">
         <div className="ds-grow">
-          <strong>启动时自动检查更新</strong>
-          <p>打开应用后在后台静默检查新版本；仅在你手动点击后才下载安装包，不偷跑流量。</p>
+          <strong>自动检查更新</strong>
+          <p>启动后静默检查并每 4 小时定时复查新版本；发现新版时弹窗提醒，仅在你手动点击后才下载安装包，不偷跑流量。</p>
         </div>
         <Toggle label="启动时自动检查更新" checked={state.preferences.autoCheckUpdates} disabled={state.busy || state.loading}
           onChange={autoCheckUpdates => void state.configure({ autoCheckUpdates })} />
@@ -207,7 +208,12 @@ export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall
       遵循本地优先原则：检查更新仅向 GitHub Releases 读取版本元数据，不上传任何文档、双链、附件或设备识别信息。
     </p>
 
-    <h3>更新日志</h3>
+    <div className="ds-card-heading">
+      <h3>更新日志</h3>
+      {onOpenChangelog && <button type="button" className="ds-button ds-bordered" onClick={onOpenChangelog}>
+        弹窗查看
+      </button>}
+    </div>
     <div className="ds-group ds-changelog">
       {changelogEntries.map(entry => (
         <article key={entry.version} className="ds-changelog-entry">

@@ -115,6 +115,69 @@
   border-radius: 50%;
   background: var(--accent);
 }
+.ds-changelog-entry li strong { color: var(--text-primary); font-weight: 560; }
+.ds-changelog-summary {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.ds-changelog-modal, .ds-update-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(548px, 100vw - 48px);
+  height: fit-content;
+  max-height: min(600px, 100dvh - 72px);
+  overflow: hidden;
+}
+.ds-update-modal { width: min(504px, 100vw - 48px); }
+.ds-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 22px 22px 14px 24px;
+}
+.ds-modal-brand { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.ds-modal-brand h2 { font-size: 17px; font-weight: 640; letter-spacing: -.015em; line-height: 1.35; }
+.ds-modal-brand p { margin-top: 2px; font-size: 12px; color: var(--text-secondary); }
+.ds-modal-tabs { padding: 0 24px 12px; }
+.ds-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 24px 18px;
+}
+.ds-modal-body .ds-group {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-highlight);
+  border-radius: var(--radius-card);
+  padding: 0 16px;
+}
+.ds-update-modal-progress { padding: 14px 16px !important; margin-bottom: 12px; }
+.ds-release-notes-modal { margin: 0; max-height: 220px; }
+.ds-update-modal-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-row);
+  background: var(--ds-error-soft);
+  color: var(--ds-error);
+  font-size: 12px;
+}
+.ds-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in oklch, var(--bg-sidebar) 65%, transparent);
+}
 .ds-spin { animation: ds-spin 1s linear infinite; }
 @keyframes ds-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ds-spin { animation: none; } }

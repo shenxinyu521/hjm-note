@@ -127,6 +127,38 @@ describe('UpdateService', () => {
     service.dispose()
   })
 
+  it('runs periodic silent background checks on schedule and respects autoCheckUpdates toggle', async () => {
+    vi.useFakeTimers()
+    const driver = new FakeDriver()
+    let autoCheck = true
+    const service = new UpdateService({
+      currentVersion: '1.0.1',
+      isPackaged: true,
+      feedConfigured: true,
+      driver,
+      startupDelayMs: 500,
+      periodicIntervalMs: 10_000,
+      getAutoCheckEnabled: () => autoCheck
+    })
+
+    driver.checkForUpdates.mockImplementation(async () => {
+      driver.emit('update-not-available', { version: '1.0.1' } satisfies UpdateInfoLike)
+    })
+
+    service.scheduleStartupCheck()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(driver.checkForUpdates).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(driver.checkForUpdates).toHaveBeenCalledTimes(2)
+
+    autoCheck = false
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(driver.checkForUpdates).toHaveBeenCalledTimes(2)
+
+    service.dispose()
+  })
+
   it('sanitizes release notes and maps common update failures to calm Chinese messages', () => {
     expect(normalizeReleaseNotes([
       { version: '1.1.0', note: '<p>修复 <b>若干</b> 问题<br/>支持一键重启</p>' }

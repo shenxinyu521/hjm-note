@@ -88,14 +88,17 @@ function createWindow() {
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }
 
-function openUpdatesPanel() {
+function sendMainEvent(event: typeof appEvents.openUpdates | typeof appEvents.openChangelog) {
   if (!window?.isFocused() || window.isMinimized()) showWindow()
   const contents = window?.webContents
   if (!contents) return
-  const send = () => contents.send(appEvents.openUpdates)
+  const send = () => contents.send(event)
   if (contents.isLoadingMainFrame()) contents.once('did-finish-load', send)
   else send()
 }
+
+function openUpdatesPanel() { sendMainEvent(appEvents.openUpdates) }
+function openChangelogModal() { sendMainEvent(appEvents.openChangelog) }
 
 function installMenu(toggleCapture: () => void, captureShortcut: string) {
   function action(id: MenuCommand): MenuItemConstructorOptions {
@@ -142,7 +145,8 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
     { role: 'windowMenu' }
   ]
   if (isMac) template.unshift({ label: app.name, submenu: [
-    { role: 'about' }, { label: '检查更新…', click: openUpdatesPanel }, separator, action('preferences'), separator, { role: 'services' },
+    { role: 'about' }, { label: '检查更新…', click: openUpdatesPanel }, { label: '更新日志…', click: openChangelogModal },
+    separator, action('preferences'), separator, { role: 'services' },
     separator, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, separator, { role: 'quit' }
   ] })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))

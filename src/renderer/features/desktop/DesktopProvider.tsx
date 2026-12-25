@@ -1,21 +1,37 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import type { Editor } from '@tiptap/react'
-import { ArrowUpCircle, Feather, Puzzle } from 'lucide-react'
+import { ArrowUpCircle, Feather, Puzzle, Sparkles } from 'lucide-react'
 import { z } from 'zod'
+import { changelogEntries } from '../../../shared/changelog'
 import type { UpdateState } from '../../../shared/contracts/desktop'
 import { shortcutFromKey, shortcutKeys } from './capture'
+import { ChangelogModal } from './ChangelogModal'
 import { errorText } from './client'
 import { pluginCommands, runPluginCommand } from './contributions'
 import { QuickCaptureSurface } from './QuickCaptureSurface'
 import { sections, SettingsView, type SettingsSection } from './SettingsModal'
+import { UpdatePromptModal } from './UpdatePromptModal'
 import { useDesktopState, type DesktopOptions, type DesktopState } from './useDesktopState'
+
+const LAST_SEEN_VERSION_KEY = 'hjm:last-seen-version'
+
+function readLastSeenVersion(): string | null {
+  try { return window.localStorage.getItem(LAST_SEEN_VERSION_KEY) }
+  catch { return null }
+}
+
+function writeLastSeenVersion(version: string) {
+  try { window.localStorage.setItem(LAST_SEEN_VERSION_KEY, version) }
+  catch { /* ignore storage restrictions */ }
+}
 
 interface DesktopContextValue {
   state: DesktopState
   updateState?: UpdateState
   openCapture: () => void
   openSettings: (section?: SettingsSection) => void
+  openChangelog: () => void
   checkForUpdates: () => Promise<void>
 }
 const DesktopContext = createContext<DesktopContextValue | null>(null)
@@ -41,6 +57,12 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
   const [panel, setPanel] = useState<SettingsSection>()
   const [capture, setCapture] = useState(false)
   const [updateState, setUpdateState] = useState<UpdateState>()
+  const [changelog, setChangelog] = useState<{ open: boolean; upgraded: boolean }>({ open: false, upgraded: false })
+  const [updatePromptOpen, setUpdatePromptOpen] = useState(false)
+  const checkedAutoChangelog = useRef(false)
+  const promptedAvailable = useRef<string | undefined>(undefined)
+  const promptedDownloaded = useRef<string | undefined>(undefined)
+  const settingsVisible = !!panel || !!settingsOpen
 
   const checkForUpdates = useCallback(async () => {
     if (!state.api) return
@@ -70,15 +92,47 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
     }
     const offState = window.hjmnote?.window?.onUpdateState?.(next => { if (active) setUpdateState(next) })
     const offOpen = window.hjmnote?.window?.onOpenUpdates?.(() => {
+      setUpdatePromptOpen(false)
+      setChangelog(prev => prev.open ? { open: false, upgraded: false } : prev)
       setPanel('updates')
       void state.api?.checkForUpdates().then(next => { if (active && next) setUpdateState(next) }).catch(() => undefined)
+    })
+    const offChangelog = window.hjmnote?.window?.onOpenChangelog?.(() => {
+      setChangelog({ open: true, upgraded: false })
     })
     return () => {
       active = false
       offState?.()
       offOpen?.()
+      offChangelog?.()
     }
   }, [state.api])
+
+  // Show What's New modal once after upgrading to a newly packaged version.
+  useEffect(() => {
+    if (checkedAutoChangelog.current || !updateState?.feedConfigured) return
+    checkedAutoChangelog.current = true
+    const current = updateState.currentVersion
+    const hasEntry = changelogEntries.some(entry => entry.version === current)
+    const lastSeen = readLastSeenVersion()
+    if (hasEntry && lastSeen !== current) {
+      writeLastSeenVersion(current)
+      setChangelog({ open: true, upgraded: true })
+    }
+  }, [updateState?.feedConfigured, updateState?.currentVersion])
+
+  // Proactively present a clean update modal when background auto-check discovers or finishes downloading a release.
+  useEffect(() => {
+    const version = updateState?.availableVersion
+    if (!version || settingsVisible) return
+    if (updateState.status === 'available' && promptedAvailable.current !== version) {
+      promptedAvailable.current = version
+      setUpdatePromptOpen(true)
+    } else if (updateState.status === 'downloaded' && promptedDownloaded.current !== version) {
+      promptedDownloaded.current = version
+      setUpdatePromptOpen(true)
+    }
+  }, [updateState?.status, updateState?.availableVersion, settingsVisible])
 
   useEffect(() => {
     // Local fallback for disabled global registration and desktop automation.
@@ -114,19 +168,44 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
     window.addEventListener('blur', flush)
     return () => window.removeEventListener('blur', flush)
   }, [beforeCapture])
+
+  const currentVersion = updateState?.currentVersion ?? changelogEntries[0]?.version ?? '1.0.1'
+
   return <DesktopContext.Provider value={{
     state, updateState, checkForUpdates,
     openCapture: () => setCapture(true),
-    openSettings: (section = 'appearance') => setPanel(section)
+    openSettings: (section = 'appearance') => {
+      setUpdatePromptOpen(false)
+      setPanel(section)
+    },
+    openChangelog: () => setChangelog({ open: true, upgraded: false })
   }}>
     {children}
-    <SettingsView open={!!panel || !!settingsOpen} initialSection={panel} state={state}
+    <SettingsView open={settingsVisible} initialSection={panel} state={state}
       updateState={updateState} onCheckUpdates={checkForUpdates}
       onDownloadUpdate={downloadUpdate} onInstallUpdate={installUpdate}
+      onOpenChangelog={() => setChangelog({ open: true, upgraded: false })}
       onClose={() => {
         setPanel(undefined)
         if (settingsOpen) onSettingsClose?.()
       }} />
+    <ChangelogModal
+      open={changelog.open}
+      currentVersion={currentVersion}
+      upgraded={changelog.upgraded}
+      onClose={() => {
+        writeLastSeenVersion(currentVersion)
+        setChangelog({ open: false, upgraded: false })
+      }}
+      onOpenUpdates={() => setPanel('updates')}
+    />
+    <UpdatePromptModal
+      open={updatePromptOpen && !settingsVisible}
+      updateState={updateState}
+      onDismiss={() => setUpdatePromptOpen(false)}
+      onDownload={downloadUpdate}
+      onInstall={installUpdate}
+    />
     <QuickCaptureSurface open={capture} standalone={false} api={state.api} isMac={state.isMac}
       defaultTarget={state.preferences.defaultCaptureTarget} beforeCapture={beforeCapture}
       onClose={() => setCapture(false)} onCaptured={result => onCaptured?.(result.docId)} />
@@ -143,7 +222,7 @@ export interface DesktopCommandsProps {
 
 /** Place in the existing cmdk list. The shell remains the sole owner of ⌘K. */
 export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, onError }: DesktopCommandsProps) {
-  const { state, openCapture, openSettings, checkForUpdates } = useDesktop()
+  const { state, openCapture, openSettings, openChangelog, checkForUpdates } = useDesktop()
   const commands = pluginCommands(state.plugins)
   function select(run: () => void | Promise<void>) {
     onDismiss()
@@ -160,6 +239,10 @@ export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, 
       <Command.Item value="检查软件更新" keywords={['update', 'upgrade', 'version', '检查更新', '版本']}
         onSelect={() => select(() => { openSettings('updates'); void checkForUpdates() })}>
         <ArrowUpCircle size={16} /><span className="grow">检查更新…</span>
+      </Command.Item>
+      <Command.Item value="查看更新日志" keywords={['changelog', 'whats new', 'release notes', '更新日志', '版本记录']}
+        onSelect={() => select(openChangelog)}>
+        <Sparkles size={16} /><span className="grow">查看更新日志…</span>
       </Command.Item>
       {sections.map(({ label, id, icon: Icon, keyword }) => <Command.Item key={id} value={id === 'health' ? '知识库健康检查' : '偏好设置 ' + label}
         keywords={keyword.split(' ')} onSelect={() => select(() => openSettings(id))}>

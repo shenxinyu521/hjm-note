@@ -53,7 +53,8 @@ export const appEvents = {
   requestClose: 'window:requestClose',
   confirmClose: 'window:confirmClose',
   updateState: 'window:updateState',
-  openUpdates: 'window:openUpdates'
+  openUpdates: 'window:openUpdates',
+  openChangelog: 'window:openChangelog'
 } as const
 
 export interface HjmNoteApi {
@@ -77,5 +78,6 @@ export interface HjmNoteApi {
     confirmClose: (saved: boolean) => void
     onUpdateState: (callback: (state: UpdateState) => void) => () => void
     onOpenUpdates: (callback: () => void) => () => void
+    onOpenChangelog: (callback: () => void) => () => void
   }
 }

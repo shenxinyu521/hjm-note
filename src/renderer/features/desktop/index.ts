@@ -1,5 +1,7 @@
 export { QuickCaptureSurface, isQuickCaptureRoute, type QuickCaptureSurfaceProps } from './QuickCaptureSurface'
 export { SettingsModal, AppearancePluginsModal, type SettingsModalProps, type SettingsSection } from './SettingsModal'
+export { ChangelogModal, type ChangelogModalProps } from './ChangelogModal'
+export { UpdatePromptModal, type UpdatePromptModalProps } from './UpdatePromptModal'
 export { DesktopProvider, DesktopCommands, useDesktop, type DesktopProviderProps, type DesktopCommandsProps } from './DesktopProvider'
 export { useStyleInjector } from './useStyleInjector'
 export { pluginCommands, runPluginCommand, type PluginActions } from './contributions'

@@ -140,6 +140,11 @@ const api: HjmNoteApi = {
       const listener = () => callback()
       ipcRenderer.on(appEvents.openUpdates, listener)
       return () => { ipcRenderer.removeListener(appEvents.openUpdates, listener) }
+    },
+    onOpenChangelog(callback) {
+      const listener = () => callback()
+      ipcRenderer.on(appEvents.openChangelog, listener)
+      return () => { ipcRenderer.removeListener(appEvents.openChangelog, listener) }
     }
   }
 }
