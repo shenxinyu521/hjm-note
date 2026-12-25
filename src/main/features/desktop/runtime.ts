@@ -1,52 +1,57 @@
-import type { BrowserWindow, IpcMainInvokeEvent, WebContents } from 'electron'
-import {
-  desktopArgValidators, type DesktopChannel, type DesktopPreferences
-} from '../../../shared/contracts/desktop'
+import type { BrowserWindow } from 'electron'
+import { DEFAULT_CAPTURE_SHORTCUT, desktopArgValidators, type DesktopPreferences } from '../../../shared/contracts/desktop'
 import type { VaultManager } from '../../vault/vaultManager'
 import { createDesktopHandlers } from './handlers'
 import { electron } from './electron'
 import {
-  createQuickCaptureWindow, registerQuickCaptureShortcut, toggleQuickCaptureWindow, type QuickCaptureWindowOptions
+  createQuickCaptureWindow, hideQuickCaptureWindow, registerQuickCaptureShortcut, showQuickCaptureWindow,
+  toggleQuickCaptureWindow, type QuickCaptureWindowOptions
 } from './quickCaptureWindow'
 
 export interface DesktopRuntimeOptions extends Omit<QuickCaptureWindowOptions, 'show' | 'theme'> {
-  mainContents: () => WebContents | undefined
+  disableGlobalShortcuts?: boolean
+  onShortcutChange?: (shortcut: string) => void
 }
 
-/** Optional composition root for the shell. Registers only the desktop group,
- * leaving the shell's single-sender policy intact for all other channels. */
-export function installDesktopRuntime(manager: VaultManager, options: DesktopRuntimeOptions) {
-  const { ipcMain, app } = electron()
+/** Own the native panel and accelerator. The shell registers all handlers once,
+ * with a live getter so closed panels and previous vaults immediately lose access. */
+export function installDesktopRuntime(manager: VaultManager, options: DesktopRuntimeOptions = {}) {
+  const { app } = electron()
   const handlers = createDesktopHandlers(manager)
-  const channels = Object.keys(desktopArgValidators) as DesktopChannel[]
   let disposed = false
   let capture: BrowserWindow | undefined
   let vaultId: string | undefined
   let shortcut: string | undefined
   let unregister: (() => void) | undefined
 
-  function toggle() {
+  function captureContents() {
+    if (!disposed && capture && !capture.isDestroyed() && vaultId === manager.vaultId) return capture.webContents
+  }
+
+  function present(show: (win: BrowserWindow) => void) {
     if (disposed) return
-    if (vaultId !== manager.vaultId) syncVault()
-    if (capture && !capture.isDestroyed()) toggleQuickCaptureWindow(capture)
+    syncVault()
+    if (capture && !capture.isDestroyed()) show(capture)
     else capture = createQuickCaptureWindow({ ...options, theme: manager.getSettings().theme })
   }
 
+  function toggle() { present(toggleQuickCaptureWindow) }
+  function open() { present(showQuickCaptureWindow) }
+  function hide() { if (capture && captureContents()) hideQuickCaptureWindow(capture) }
+
   function bind(next: string, persist?: () => DesktopPreferences) {
     if (next === shortcut) return persist?.()
-    // Reserve the replacement first. Failed registration or disk writes must
+    // Reserve the replacement first. A refused key or failed write must
     // leave the user's working accelerator intact.
-    const release = registerQuickCaptureShortcut(next, toggle)
-    try {
-      const value = persist?.()
-      unregister?.()
-      shortcut = next
-      unregister = release
-      return value
-    } catch (error) {
-      release()
-      throw error
-    }
+    const release = options.disableGlobalShortcuts ? undefined : registerQuickCaptureShortcut(next, toggle)
+    let value: DesktopPreferences | undefined
+    try { value = persist?.() }
+    catch (error) { release?.(); throw error }
+    unregister?.()
+    shortcut = next
+    unregister = release
+    options.onShortcutChange?.(next)
+    return value
   }
 
   function syncVault() {
@@ -54,12 +59,16 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     if (capture && !capture.isDestroyed()) capture.destroy()
     capture = undefined
     vaultId = manager.vaultId
+    let requested = DEFAULT_CAPTURE_SHORTCUT
     try {
-      bind(handlers['desktop:getPreferences']().quickCaptureShortcut)
+      requested = handlers['desktop:getPreferences']().quickCaptureShortcut
+      bind(requested)
     } catch (error) {
       unregister?.()
       unregister = undefined
       shortcut = undefined
+      // System-wide registration can fail even when the in-app menu is usable.
+      options.onShortcutChange?.(requested)
       options.onError?.(error instanceof Error ? error.message : '速记快捷键注册失败')
     }
   }
@@ -73,34 +82,14 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     return patch.quickCaptureShortcut ? bind(patch.quickCaptureShortcut, persist)! : persist()
   }
 
-  for (const channel of channels) {
-    ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
-      const main = event.sender === options.mainContents()
-      const quick = capture && !capture.isDestroyed() && event.sender === capture.webContents &&
-        vaultId === manager.vaultId && (channel === 'desktop:getPreferences' || channel === 'desktop:quickCapture')
-      if (!(main || quick) || event.senderFrame !== event.sender.mainFrame) {
-        return { ok: false, message: '无权访问此知识库' }
-      }
-      try {
-        if (main) syncVault()
-        // Each handler validates its full tuple, including excess arguments.
-        const value: unknown = Reflect.apply(handlers[channel], undefined, args)
-        return { ok: true, value }
-      } catch (error) {
-        return { ok: false, message: error instanceof Error && !('code' in error) ? error.message : '操作失败，请检查本地文件' }
-      }
-    })
-  }
-
   function dispose() {
     if (disposed) return
     disposed = true
     app.removeListener('will-quit', dispose)
     unregister?.()
     if (capture && !capture.isDestroyed()) capture.destroy()
-    for (const channel of channels) ipcMain.removeHandler(channel)
   }
   syncVault()
   app.once('will-quit', dispose)
-  return { toggle, syncVault, dispose }
+  return { handlers, captureContents, open, hide, toggle, syncVault, dispose }
 }

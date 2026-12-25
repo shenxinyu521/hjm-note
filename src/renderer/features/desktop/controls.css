@@ -9,6 +9,7 @@
 [data-theme='deep-obsidian'] .ds-backdrop { background: color-mix(in oklch, var(--bg-sidebar) 58%, transparent); }
 .ds-surface {
   --ds-glass: color-mix(in oklch, var(--bg-elevated) 91%, transparent);
+  --ds-caption: color-mix(in oklch, var(--text-secondary) 72%, var(--text-muted));
   --ds-tint-ink: oklch(from var(--accent) .44 .115 h);
   --ds-good: oklch(from var(--success) .425 .1 h);
   --ds-good-soft: oklch(from var(--success) .94 .03 h);
@@ -42,6 +43,7 @@
 .ds-surface button[aria-disabled='true'] { cursor: default; opacity: .55; }
 .ds-surface button:not(:disabled, [aria-disabled='true']):active { scale: .97; }
 .ds-surface :is(button, input, textarea):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ds-surface :is(input, textarea)::placeholder { color: var(--ds-caption); }
 .ds-surface :is(input, textarea) { appearance: none; caret-color: var(--accent); }
 .ds-surface .ds-button, .ds-surface .ds-icon {
   display: inline-flex;

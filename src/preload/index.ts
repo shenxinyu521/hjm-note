@@ -13,6 +13,39 @@ function method<C extends Channel>(channel: C) {
 }
 
 const api: HjmNoteApi = {
+  canvases: {
+    list: method('canvases:list'),
+    get: method('canvases:get'),
+    create: method('canvases:create'),
+    update: method('canvases:update'),
+    delete: method('canvases:delete'),
+    saveGraph: method('canvases:saveGraph')
+  },
+  history: {
+    list: method('history:list'),
+    get: method('history:get'),
+    create: method('history:create'),
+    restore: method('history:restore')
+  },
+  portability: {
+    importFolder: method('portability:importFolder'),
+    exportVaultMarkdown: method('portability:exportVaultMarkdown'),
+    exportDocument: method('portability:exportDocument'),
+    openSaveDialog: method('portability:openSaveDialog')
+  },
+  desktop: {
+    quickCapture: method('desktop:quickCapture'),
+    getPreferences: method('desktop:getPreferences'),
+    updatePreferences: method('desktop:updatePreferences'),
+    listSnippets: method('desktop:listSnippets'),
+    saveSnippet: method('desktop:saveSnippet'),
+    toggleSnippet: method('desktop:toggleSnippet'),
+    deleteSnippet: method('desktop:deleteSnippet'),
+    listPlugins: method('desktop:listPlugins'),
+    togglePlugin: method('desktop:togglePlugin'),
+    checkVaultHealth: method('desktop:checkVaultHealth'),
+    runVaultMaintenance: method('desktop:runVaultMaintenance')
+  },
   editor: {
     saveRichContent: method('editor:saveRichContent')
   },
@@ -79,6 +112,8 @@ const api: HjmNoteApi = {
     update: patch => invoke('settings:update', patch)
   },
   window: {
+    openQuickCapture: method('window:openQuickCapture'),
+    hideQuickCapture: method('window:hideQuickCapture'),
     getPlatform: () => invoke('window:getPlatform'),
     onCommand(callback) {
       const listener = (_event: Electron.IpcRendererEvent, command: MenuCommand) => callback(command)

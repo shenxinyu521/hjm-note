@@ -30,6 +30,7 @@ import './canvas.css'
 export interface CanvasWorkspaceProps {
   canvasId: string
   api?: CanvasApi
+  session?: CanvasSession
   onOpenDocument?: (docId: string, blockId?: string) => void
   renderDocumentCard?: (docId: string) => ReactNode
   onUploadAsset?: (input: SaveAssetInput) => Promise<AssetRecord>
@@ -272,7 +273,7 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
 const toolHint = source ? '选择终点，或按 Esc 取消' : tool === 'connect' ? '从一个元素拖到另一个元素' :
     tool === 'pen' ? '拖动画笔，按 Esc 结束绘制' :
       tool !== 'select' && tool !== 'hand' ? '点按放置，或拖动指定大小' : undefined
-  return <section className="cv-board" aria-label={detail.canvas.title || '未命名画布'} onKeyDown={keyDown}
+  return <section className="cv-board" aria-label={detail.canvas.title || '未命名白板'} onKeyDown={keyDown}
     onPaste={event => {
       if (event.target instanceof Element && event.target.closest('[data-cv-input]')) return
       if (event.clipboardData.files.length) {
@@ -306,7 +307,12 @@ const toolHint = source ? '选择终点，或按 Esc 取消' : tool === 'connect
       </div>}
     </div>
     <div className="cv-title">
-      <PanelsTopLeft size={16} /><h2>{detail.canvas.title || '未命名画布'}</h2>
+      <PanelsTopLeft size={16} />
+      <input aria-label="白板标题" value={detail.canvas.title} placeholder="未命名白板" maxLength={1024}
+        onFocus={event => event.currentTarget.select()} onChange={event => session.rename(event.currentTarget.value)}
+        onBlur={() => void session.flush()} onKeyDown={event => {
+          if (!event.nativeEvent.isComposing && event.key === 'Enter') focus()
+        }} />
       <Check size={13} aria-label="已保存" style={{ visibility: saving || error ? 'hidden' : 'visible' }} />
       <Button label="画布命令" shortcut="⌘K" onClick={() => show('palette')}><Command size={14} /></Button>
     </div>
@@ -347,11 +353,12 @@ function StickyHint() {
 }
 
 function Connected(props: CanvasWorkspaceProps & { api: CanvasApi }) {
-  const session = useMemo(() => new CanvasSession(props.api, props.canvasId), [props.api, props.canvasId])
+  const session = useMemo(() => props.session ?? new CanvasSession(props.api, props.canvasId),
+    [props.session, props.api, props.canvasId])
   const { detail, error } = useSyncExternalStore(session.subscribe, session.snapshot)
   useEffect(() => props.registerSession?.(session), [props.registerSession, session])
   useEffect(() => {
-    void session.load()
+    if (!session.snapshot().detail) void session.load()
     const save = () => { void session.flush() }
     window.addEventListener('pagehide', save)
     window.addEventListener('blur', save)
@@ -369,8 +376,7 @@ function Connected(props: CanvasWorkspaceProps & { api: CanvasApi }) {
 
 export function CanvasWorkspace(props: CanvasWorkspaceProps) {
   const namespace = useId()
-  const bridge: { canvases?: CanvasApi } & typeof window.hjmnote = window.hjmnote
-  const api = props.api ?? bridge?.canvases
+  const api = props.api ?? window.hjmnote?.canvases
   if (!api) return <div className="cv-loading" role="status">画布服务尚未连接</div>
   return <MotionConfig reducedMotion="user" transition={SPRING_SNAPPY}>
     <LayoutGroup id={namespace}>

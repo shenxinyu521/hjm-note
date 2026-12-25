@@ -1,60 +1,20 @@
-# Wave 3 桌面模块接入与发布
+# 桌面模块与主工作台
 
-此工作树只包含桌面功能的独占模块。常规入口没有改动，单独执行 `pnpm build` 仍然使用原工作台。集成时需要接入以下四处。
+## 主进程与预加载
 
-## 1. 主进程
+`src/main/index.ts` 在知识库就绪后安装 `installDesktopRuntime(manager, options)`，由它管理原生速记窗、快捷键注册和偏好变更。主进程将返回的 `desktop` 传给 `createHandlers`，再用 `registerHandlers(ipcMain, () => window?.webContents, handlers, desktop.captureContents)` 一次注册全部通道。每次调用都验证发送窗口及其主框架，检查通过后才执行参数校验和业务操作。
 
-在应用就绪且知识库已打开后，从 `./features/desktop` 导入 `installDesktopRuntime`。主窗口可能关闭重建，使用函数动态获取当前的 WebContents。
+`src/preload/index.ts` 只暴露具名方法。工作台通过 `window.hjmnote.window.openQuickCapture()` 唤起浮窗，浮窗通过 `hideQuickCapture()` 隐藏。浮窗只可读取平台、外观和速记偏好、提交速记及隐藏自身。切库成功后，`desktop.syncVault()` 销毁旧浮窗并重新读取该库的快捷键。应用退出会注销所占用的快捷键。
 
-```ts
-const desktop = installDesktopRuntime(manager, {
-  mainContents: () => window?.webContents,
-  onError: message => dialog.showErrorBox('闪念速记', message)
-})
-```
+## 工作台与速记窗
 
-`installDesktopRuntime` 单独注册全部 11 条桌面请求和全局快捷键。不要再将 `createDesktopHandlers(manager)` 展开到旧的单窗口注册器，否则会重复注册。独立浮窗只可读取速记偏好和提交速记，隐藏事件只由浮窗自己的主框架接收。原工作台的权限检查保持不变。在切换或新建知识库后调用 `desktop.syncVault()`，以关闭旧浮窗并切换快捷键。退出时自动注销，热重载可提前调用 `desktop.dispose()`。
+`src/renderer/main.tsx` 先判断 `#quick-capture` 路由。该路由只挂载独立的 `QuickCaptureSurface`。主窗口动态加载 `workspace.ts`，初始化状态、菜单命令和关闭前保存。按知识库 ID 挂载的 `DesktopProvider` 统一管理自定义样式、插件、偏好设置和内联速记。
 
-默认快捷键 `CmdOrCtrl+Shift+N` 与原工作台的“新建子页面”重叠。集成时将后者改为其他组合或保留在命令面板中。若录制器具有焦点，外壳的按键捕获监听器应跳过 `[data-recording]`。全局注册失败时仍可从命令面板打开内联速记，并在设置中选择其他组合。
+主窗口通过 `hjm-desktop-theme` 广播外观变化。独立浮窗保存成功后通过 `hjm-desktop-captured` 发送文档 ID，主窗口从本地重新读取文档和目录，保留当前选中的标签页。主窗口的工具栏和命令面板可直接打开内联速记。
 
-## 2. 沙箱预加载
+全局速记默认为 `⌘⇧N`，在「偏好设置 → 速记与快捷键」中改绑。新建子页面使用 `⌘⌥N`。自动化测试设置 `HJM_DISABLE_GLOBAL_SHORTCUTS=1` 跳过系统级注册，菜单、窗口内快捷键和 IPC 保持可用。
 
-从 `../shared/contracts/desktop` 导入 `createDesktopApi`、`hideQuickCaptureEvent` 及类型 `DesktopApi`、`DesktopWindowApi`。在 `HjmNoteApi` 上声明 `desktop: DesktopApi`，现有 `window` 组与 `DesktopWindowApi` 取交集。将下列两项分别加入对应对象。不要把通用 `invoke`、`send` 或原始 Electron 对象暴露给渲染进程。
-
-```ts
-// api
-desktop: createDesktopApi((channel, ...args) => ipcRenderer.invoke(channel, ...args)),
-
-// api.window
-hideQuickCapture: () => ipcRenderer.send(hideQuickCaptureEvent),
-```
-
-## 3. 渲染入口与工作台
-
-先加载现有 `styles/globals.css`。在订阅菜单事件和初始化工作台之前判断 `isQuickCaptureRoute()`。独立路由只渲染 `<QuickCaptureSurface />`，避免在浮窗启动第二个工作台。主窗口中，在知识库初始化完成后，用以下结构包住工作区。`key` 保证切库时清除旧的样式和草稿。
-
-```tsx
-<DesktopProvider key={vaultId} vaultName={status.activeVault.name}
-  settings={settings} onUpdateSettings={updateSettings} isMac={isMac}
-  beforeCapture={flush} onCaptured={async id => {
-    const doc = await window.hjmnote.documents.get(id)
-    const workspace = useWorkspace.getState()
-    if (doc && workspace.status?.activeVault.id === vaultId) workspace.acceptPage(doc)
-  }}>
-  {workspace}
-</DesktopProvider>
-```
-
-在已有的 `Command.List` 中加入以下命令组。额外工具栏按钮可以调用 `useDesktop()` 返回的 `openCapture()` 和 `openSettings()`。`SettingsModal` 也可常驻独立挂载，以 `open` 控制可见性。使用 Provider 时无需再挂载第二份设置面板或样式钩子。
-
-```tsx
-<DesktopCommands onDismiss={close} editor={editor}
-  onCreateNote={title => createDoc({ title })}
-  onOpenDaily={() => selectDate(localDateKey())}
-  onError={error => useWorkspace.setState({ error })} />
-```
-
-## 4. 本地扩展
+## 本地扩展
 
 偏好和样式文件标识保存在 `.hjmnote/desktop-prefs.json`。将 UTF-8 样式文件放进 `.hjmnote/snippets/`，在设置里启用。单文件上限为 100 KiB。编辑时即刻预览，重新聚焦工作台或手动扫描可读取外部修改。插件样式先加载，片段按首次登记顺序加载。编辑与重新扫描不会改变覆盖顺序。v1 会去掉外部导入、网络图片和本地文件引用，保留同一文档的片段引用。含反斜线转义或修改窗口拖拽区域的样式会被拒绝。CSS 仍可改变界面布局，只启用可信来源。
 
@@ -83,7 +43,7 @@ hideQuickCapture: () => ipcRenderer.send(hideQuickCaptureEvent),
 
 ## macOS DMG 发布模板
 
-`electron-builder.yml` 按 [electron-builder 26 配置](https://www.electron.build/v26/docs/configuration/) 编写。`com.hjmnote.studio` 是待发行团队确认的标识。发布前确认产品图标、版本号和标识，完成上面的外壳接入，并在目标 Electron 版本验证 `node:sqlite` 与两种 FTS5 分词器。模板使用内置驱动，分别输出 arm64 和 x64 的 [DMG 安装包](https://www.electron.build/v26/docs/dmg/)。
+`electron-builder.yml` 按 [electron-builder 26 配置](https://www.electron.build/v26/docs/configuration/) 编写。`com.hjmnote.studio` 是待发行团队确认的标识。发布前确认产品图标、版本号和标识，并在目标 Electron 版本验证 `node:sqlite` 与两种 FTS5 分词器。模板使用内置驱动，分别输出 arm64 和 x64 的 [DMG 安装包](https://www.electron.build/v26/docs/dmg/)。
 
 在 macOS 发布机上配置 Developer ID Application 证书和公证凭证，例如通过 CI 密钥提供 `APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`。不要在仓库中保存密钥。模板开启 Hardened Runtime、强制签名及公证。具体凭证选项见 [macOS 发布配置](https://www.electron.build/v26/docs/mac/)。
 

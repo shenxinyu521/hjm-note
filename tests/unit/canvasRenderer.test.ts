@@ -17,6 +17,7 @@ interface History {
   redo(): boolean
 }
 interface Session {
+  rename(title: string): void
   draftText(id: string, text: string, immediate?: boolean): void
   finishText(id: string, text?: string): void
   snapshot(): { detail: CanvasDetail; saving: boolean; error?: string; canUndo: boolean; canRedo: boolean }
@@ -30,7 +31,7 @@ interface Session {
 }
 const { CanvasHistory, CanvasSession } = await vi.importActual<{
   CanvasHistory: new (initial: CanvasGraph, limit?: number) => History
-  CanvasSession: new (api: Pick<CanvasApi, 'get' | 'saveGraph'>, id: string) => Session
+  CanvasSession: new (api: Pick<CanvasApi, 'get' | 'saveGraph'> & Partial<Pick<CanvasApi, 'update'>>, id: string) => Session
 }>('../../src/renderer/features/canvas/session')
 
 type Size = Pick<CanvasRect, 'width' | 'height'>
@@ -181,6 +182,54 @@ describe('optimistic canvas persistence', () => {
       nodes: detail.nodes, edges: detail.edges, viewport: { x: -88, y: 4, zoom: 0.5 }, expectedRevision: 2
     })
     expect(session.snapshot().detail.canvas.revision).toBe(3)
+  })
+
+  it('serializes optimistic renames and graph edits against the last acknowledged revision', async () => {
+    const detail = example()
+    const pending = Promise.withResolvers<CanvasDetail>()
+    const renamed = (title: string, revision: number) => ({ ...detail, canvas: { ...detail.canvas, title, revision } })
+    const update = vi.fn<CanvasApi['update']>().mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(renamed('终稿', 3))
+    const saveGraph = vi.fn<CanvasApi['saveGraph']>().mockImplementation(async input => saved(renamed('终稿', 3), input))
+    const session = new CanvasSession({ get: async () => detail, saveGraph, update }, detail.canvas.id)
+    await session.load()
+    session.rename('第一版')
+    const writing = session.flush()
+    session.rename('第二版')
+    session.commit({ nodes: [], edges: [] })
+    session.rename('终稿')
+    session.setViewport({ x: 23, y: 60, zoom: 1.25 })
+    expect(session.snapshot().detail.canvas.title).toBe('终稿')
+    expect(session.flush()).toBe(writing)
+    expect(saveGraph).not.toHaveBeenCalled()
+    pending.resolve(renamed('第一版', 2))
+    expect(await writing).toBe(true)
+    expect(update.mock.calls.map(([, patch]) => patch.title)).toEqual(['第一版', '终稿'])
+    expect(saveGraph).toHaveBeenCalledExactlyOnceWith({
+      canvasId: detail.canvas.id, expectedRevision: 3, nodes: [], edges: [], viewport: { x: 23, y: 60, zoom: 1.25 }
+    })
+    expect(session.snapshot().detail.canvas).toMatchObject({ title: '终稿', revision: 4, nodeCount: 0 })
+    expect(session.snapshot().saving).toBe(false)
+  })
+
+  it('retains the latest title on failed IPC and retries without rewriting the graph or undo stack', async () => {
+    const detail = example()
+    const pending = Promise.withResolvers<CanvasDetail>()
+    const update = vi.fn<CanvasApi['update']>().mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ ...detail, canvas: { ...detail.canvas, title: '', revision: 2 } })
+    const saveGraph = vi.fn<CanvasApi['saveGraph']>()
+    const session = new CanvasSession({ get: async () => detail, saveGraph, update }, detail.canvas.id)
+    await session.load()
+    session.rename('草稿')
+    const writing = session.flush()
+    session.rename('')
+    pending.reject(new Error('磁盘已满'))
+    expect(await writing).toBe(false)
+    expect(session.snapshot()).toMatchObject({ saving: false, error: '磁盘已满', detail: { canvas: { title: '' } } })
+    expect(await session.flush()).toBe(true)
+    expect(update).toHaveBeenLastCalledWith(detail.canvas.id, { title: '' })
+    expect(session.snapshot()).toMatchObject({ saving: false, error: undefined, canUndo: false })
+    expect(saveGraph).not.toHaveBeenCalled()
   })
 
   it('flushes typing before an unmount with no blur, keeping the whole edit in one undo step', async () => {

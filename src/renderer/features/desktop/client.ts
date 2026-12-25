@@ -1,9 +1,7 @@
 import type { DesktopApi } from '../../../shared/contracts/desktop'
 
-/** The parallel shell will add the group to HjmNoteApi during integration. */
 export function desktopApi(): DesktopApi | undefined {
-  const bridge: typeof window.hjmnote & { desktop?: DesktopApi } = window.hjmnote
-  return bridge?.desktop
+  return window.hjmnote?.desktop
 }
 
 export function errorText(error: unknown) {

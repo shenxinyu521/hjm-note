@@ -1,15 +1,13 @@
-import type { HistoryApi, PortabilityApi, PortabilityBridge } from '../../../shared/contracts/portability'
-
-type Bridge = Partial<PortabilityBridge>
+import type { HistoryApi, PortabilityApi } from '../../../shared/contracts/portability'
 
 export function historyApi(injected?: HistoryApi) {
-  const api = injected ?? (window.hjmnote as typeof window.hjmnote & Bridge).history
+  const api = injected ?? window.hjmnote.history
   if (!api) throw new Error('当前窗口尚未连接版本历史')
   return api
 }
 
 export function transferApi(injected?: PortabilityApi) {
-  const api = injected ?? (window.hjmnote as typeof window.hjmnote & Bridge).portability
+  const api = injected ?? window.hjmnote.portability
   if (!api) throw new Error('当前窗口尚未连接导入与导出服务')
   return api
 }

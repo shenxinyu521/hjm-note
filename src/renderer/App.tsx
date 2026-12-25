@@ -13,6 +13,9 @@ import { VaultSwitcherModal } from './components/VaultSwitcherModal'
 import { IconButton } from './components/common'
 
 import type { PaneTab } from '../shared/contracts/workbench'
+import { CanvasWorkspace } from './features/canvas'
+import { DesktopProvider } from './features/desktop'
+import { ImportExportModal, VersionHistoryModal } from './features/portability'
 import { DatabaseWorkspace } from './features/database'
 import { KnowledgeGraphView } from './features/knowledge'
 import { SplitWorkbench, TemplatesModal, TrashManagerView, useSplitStore } from './features/workbench'
@@ -25,13 +28,17 @@ function TrashTab() {
 }
 
 function renderTabContent(tab: PaneTab, active: boolean) {
-  const { navigate, open, registerCommands, registerDatabase, selectDatabaseView } = useWorkspace.getState()
+  const { navigate, open, registerCommands, registerDatabase, selectDatabaseView,
+    canvasSession, registerCanvas, registerCanvasCommands } = useWorkspace.getState()
   switch (tab.kind) {
     case 'document': return <DocumentStage tabId={tab.id} docId={tab.refId} active={active} />
     case 'database': return <DatabaseWorkspace databaseId={tab.refId} initialViewId={tab.viewId} onViewChange={selectDatabaseView}
       renderRowDocument={docId => <RowDocument key={docId} docId={docId} />}
       registerSession={registerDatabase} registerCommands={active ? registerCommands : undefined}
       onOpenDocument={open} />
+    case 'canvas': return <CanvasWorkspace canvasId={tab.refId} session={canvasSession(tab.refId)}
+      registerSession={registerCanvas} registerCommands={active ? registerCanvasCommands : undefined}
+      onOpenDocument={navigate} renderDocumentCard={docId => <RowDocument key={docId} docId={docId} />} />
     case 'graph': return <KnowledgeGraphView activeDocId={tab.refId} onOpenDocument={navigate} />
     case 'trash': return <TrashTab />
     default: return <EmptyStage />
@@ -54,6 +61,33 @@ function Templates() {
     onSaved={page => acceptPage(page)} onCreated={page => acceptPage(page, true)} />
 }
 
+function closeModal() { useWorkspace.getState().showModal(null) }
+
+function onCaptured(id: string) {
+  void useWorkspace.getState().refreshLibrary(id).catch(() => {
+    useWorkspace.setState({ error: '速记已保存，暂时无法刷新文档列表' })
+  })
+}
+
+function LibraryDialogs() {
+  const modal = useWorkspace(state => state.modal)
+  const vaultName = useWorkspace(state => state.status?.activeVault.name)
+  const page = useWorkspace(state => {
+    const id = state.target ?? state.activeId
+    return id ? state.details[id] : undefined
+  })
+  const { flush, acceptPage, refreshLibrary } = useWorkspace.getState()
+  return <>
+    <ImportExportModal open={modal === 'import' || modal === 'document' || modal === 'backup'}
+      initialTab={modal === 'backup' ? 'vault' : modal === 'document' ? 'document' : 'import'}
+      currentDocument={page} vaultName={vaultName} flush={flush} onImported={() => refreshLibrary()}
+      pickSavePath={window.hjmnote.portability.openSaveDialog} onClose={closeModal} />
+    {page && <VersionHistoryModal open={modal === 'history' || modal === 'checkpoint'}
+      startCreating={modal === 'checkpoint'} document={page} flush={flush}
+      onRestored={acceptPage} onClose={closeModal} />}
+  </>
+}
+
 function useWindowWidth() {
   const [width, setWidth] = useState(window.innerWidth)
   useEffect(() => {
@@ -67,11 +101,12 @@ function useWindowWidth() {
 export function App() {
   const settings = useWorkspace(state => state.settings)
   const vaultId = useWorkspace(state => state.status?.activeVault.id)
+  const vaultName = useWorkspace(state => state.status?.activeVault.name)
   const isMac = useWorkspace(state => state.isMac)
   const error = useWorkspace(state => state.error)
   const focus = useWorkspace(state => state.focus)
   const modal = useWorkspace(state => state.modal)
-  const { initialize, updateSettings } = useWorkspace.getState()
+  const { initialize, updateSettings, flush } = useWorkspace.getState()
   const reduced = useReducedMotion()
   const showSidebar = settings.sidebarOpen && !focus
   const showInspector = settings.inspectorOpen && !focus
@@ -90,50 +125,57 @@ export function App() {
     {error && <button className="action" onClick={() => void initialize()}>重试</button>}
   </div>
 
-  return <div className="workspace" data-resizing={resizing !== null}>
-    <motion.div className="side-frame" initial={false} animate={{ width: showSidebar ? sidebarWidth : 0 }}
-      transition={transition} inert={!showSidebar} aria-hidden={!showSidebar}>
-      <div style={{ width: sidebarWidth }} className="h-full">
-        <LeftSidebar key={vaultId} />
-      </div>
-      {showSidebar && <div role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度"
-        aria-valuemin={212} aria-valuemax={maxWidth} aria-valuenow={sidebarWidth} tabIndex={0}
-        className="resize-handle no-drag"
-        onDoubleClick={() => updateSettings({ sidebarWidth: 256 })}
-        onKeyDown={event => {
-          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            event.preventDefault()
-            updateSettings({ sidebarWidth: clamp(sidebarWidth + (event.key === 'ArrowLeft' ? -8 : 8)) })
-          }
-        }}
-        onPointerDown={event => {
-          event.currentTarget.setPointerCapture(event.pointerId)
-          setResizing(sidebarWidth)
-        }}
-        onPointerMove={event => {
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) setResizing(clamp(event.clientX))
-        }}
-        onPointerUp={event => {
-          event.currentTarget.releasePointerCapture(event.pointerId)
-          if (resizing !== null) updateSettings({ sidebarWidth })
-          setResizing(null)
-        }}
-        onPointerCancel={() => setResizing(null)} />}
-    </motion.div>
-    <SplitWorkbench key={vaultId} renderTabContent={renderTabContent} renderEmptyPane={() => <EmptyStage />}
-      trafficLightClearance={isMac && !showSidebar} onNewTab={newTab}
-      leading={!showSidebar && <SidebarToggle />} trailing={!showInspector && <Titlebar showInspector={false} />} />
-    <motion.div className="inspector-frame" initial={false} animate={{ width: showInspector ? 280 : 0 }}
-      transition={transition} inert={!showInspector} aria-hidden={!showInspector}>
-      <div className="inspector-chrome drag">{showInspector && <Titlebar showInspector />}</div>
-      <RightInspector />
-    </motion.div>
-    <Templates key={vaultId} />
-    {modal === 'search' ? <SearchModal /> : modal === 'vault' ? <VaultSwitcherModal /> :
-      modal && modal !== 'templates' && modal !== 'saveTemplate' && <CommandPalette key={modal} mode={modal} />}
-    {error && modal !== 'vault' && <div className="error-toast" role="alert">
-      <AlertCircle size={16} />{error}
-      <IconButton label="关闭提示" onClick={() => useWorkspace.setState({ error: null })}><X size={15} /></IconButton>
-    </div>}
-  </div>
+  return <DesktopProvider key={vaultId} vaultName={vaultName} settings={settings} isMac={isMac}
+    onUpdateSettings={updateSettings} settingsOpen={modal === 'preferences'} onSettingsClose={closeModal}
+    beforeCapture={flush} onCaptured={onCaptured}>
+    <div className="workspace" data-resizing={resizing !== null}>
+      <motion.div className="side-frame" initial={false} animate={{ width: showSidebar ? sidebarWidth : 0 }}
+        transition={transition} inert={!showSidebar} aria-hidden={!showSidebar}>
+        <div style={{ width: sidebarWidth }} className="h-full">
+          <LeftSidebar />
+        </div>
+        {showSidebar && <div role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度"
+          aria-valuemin={212} aria-valuemax={maxWidth} aria-valuenow={sidebarWidth} tabIndex={0}
+          className="resize-handle no-drag"
+          onDoubleClick={() => updateSettings({ sidebarWidth: 256 })}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault()
+              updateSettings({ sidebarWidth: clamp(sidebarWidth + (event.key === 'ArrowLeft' ? -8 : 8)) })
+            }
+          }}
+          onPointerDown={event => {
+            event.currentTarget.setPointerCapture(event.pointerId)
+            setResizing(sidebarWidth)
+          }}
+          onPointerMove={event => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) setResizing(clamp(event.clientX))
+          }}
+          onPointerUp={event => {
+            event.currentTarget.releasePointerCapture(event.pointerId)
+            if (resizing !== null) updateSettings({ sidebarWidth })
+            setResizing(null)
+          }}
+          onPointerCancel={() => setResizing(null)} />}
+      </motion.div>
+      <SplitWorkbench renderTabContent={renderTabContent} renderEmptyPane={() => <EmptyStage />}
+        trafficLightClearance={isMac && !showSidebar} onNewTab={newTab}
+        leading={!showSidebar && <SidebarToggle />} trailing={!showInspector && <Titlebar showInspector={false} />} />
+      <motion.div className="inspector-frame" initial={false} animate={{ width: showInspector ? 280 : 0 }}
+        transition={transition} inert={!showInspector} aria-hidden={!showInspector}>
+        <div className="inspector-chrome drag">{showInspector && <Titlebar showInspector />}</div>
+        <RightInspector />
+      </motion.div>
+      <Templates />
+      <LibraryDialogs />
+      {modal === 'search' && <SearchModal />}
+      {modal === 'vault' && <VaultSwitcherModal />}
+      {(modal === 'palette' || modal === 'switcher' || modal === 'boards' || modal === 'all' ||
+        modal === 'favorites' || modal === 'tag') && <CommandPalette key={modal} mode={modal} />}
+      {error && modal !== 'vault' && <div className="error-toast" role="alert">
+        <AlertCircle size={16} />{error}
+        <IconButton label="关闭提示" onClick={() => useWorkspace.setState({ error: null })}><X size={15} /></IconButton>
+      </div>}
+    </div>
+  </DesktopProvider>
 }

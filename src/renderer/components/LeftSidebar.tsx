@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Files, Hash, LayoutTemplate, Network,
-  PanelLeft, Plus, Search, SquarePen, Star, Table2, Trash2 } from 'lucide-react'
+import { ArrowRightLeft, CalendarDays, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Feather, Files, Hash,
+  LayoutTemplate, Network, PanelLeft, PanelsTopLeft, Plus, Search, Settings, SquarePen, Star, Table2, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { displayTitle } from '../../shared/text'
 import type { DocumentSummary } from '../../shared/types'
+import { useDesktop } from '../features/desktop'
+import { shortcutKeys } from '../features/desktop/capture'
 import { DailyCalendarWidget, DraggableDocTree } from '../features/workbench'
 import { isTreePage } from '../stores/workspaceLayout'
 import { SPRING_PANEL, SPRING_SNAPPY } from '../motion'
@@ -40,15 +42,55 @@ function TreeActions({ page }: { page: DocumentSummary }) {
 function SavedStatus() {
   const saves = useWorkspace(state => state.saves)
   const flush = useWorkspace(state => state.flush)
+  const canvasSaving = useWorkspace(state => state.canvasSaving)
+  const canvasError = useWorkspace(state => state.canvasError)
   const states = Object.values(saves)
-  const failed = states.includes('failed')
-  const pending = states.some(state => state === 'pending' || state === 'saving')
+  const failed = canvasError || states.includes('failed')
+  const pending = canvasSaving || states.some(state => state === 'pending' || state === 'saving')
   if (failed) return <button className="caption flex items-center gap-1 text-danger" onClick={() => void flush()}>
     <CircleAlert size={12} />重试保存</button>
   return <span className="caption flex items-center gap-1.5 text-secondary" role="status">
     <span className={'size-1.5 rounded-full ' + (pending ? 'bg-accent' : 'bg-success')} />
     {pending ? '保存中…' : '本地已保存'}
   </span>
+}
+
+function CollectionSection({ kind }: { kind: 'canvas' | 'database' }) {
+  const [expanded, setExpanded] = useState(true)
+  const reduced = useReducedMotion()
+  const canvas = kind === 'canvas'
+  const title = canvas ? '白板' : '数据库'
+  const command = canvas ? 'newCanvas' : 'newDatabase'
+  const Glyph = canvas ? PanelsTopLeft : Table2
+  const items = useWorkspace(state => canvas ? state.canvases : state.databases)
+  const active = useWorkspace(state => state.activeTab)
+  const { run, openDatabase, openCanvas } = useWorkspace.getState()
+  return <section>
+    <div className="section-head">
+      <button className="label" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {title}<ChevronDown size={12} />
+      </button>
+      <IconButton label={'新建' + title} hotkey={command} onClick={() => {
+        setExpanded(true)
+        run(command)
+      }}><Plus size={15} /></IconButton>
+    </div>
+    <AnimatePresence initial={false}>
+      {expanded && <motion.nav aria-label={title} className={'library-nav ' + kind + '-nav'}
+        initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
+        exit={{ height: 0, opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_PANEL}>
+        {items.map(item => {
+          const name = item.title.trim() || '未命名' + title
+          return <motion.button key={item.id} title={name}
+            aria-current={active?.kind === kind && active.refId === item.id ? 'page' : undefined}
+            whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}
+            onClick={() => (canvas ? openCanvas : openDatabase)(item.id)}>
+            <Glyph size={15} /><span className="truncate">{name}</span>
+          </motion.button>
+        })}
+      </motion.nav>}
+    </AnimatePresence>
+  </section>
 }
 
 export function LeftSidebar() {
@@ -58,12 +100,11 @@ export function LeftSidebar() {
   const tags = useWorkspace(state => state.tags)
   const status = useWorkspace(state => state.status)
   const settings = useWorkspace(state => state.settings)
-  const databases = useWorkspace(state => state.databases)
+  const { openCapture, openSettings, state: desktop } = useDesktop()
   const active = useWorkspace(state => state.activeTab)
   const activeId = useWorkspace(state => state.activeId)
-  const { run, showModal, selectDate, openDatabase, open, move } = useWorkspace.getState()
+  const { run, showModal, selectDate, open, move } = useWorkspace.getState()
   const [calendarOpen, setCalendarOpen] = useState(false)
-  const [databasesOpen, setDatabasesOpen] = useState(true)
   const [documentsOpen, setDocumentsOpen] = useState(true)
   const [tagsOpen, setTagsOpen] = useState(true)
   const tree = useMemo(() => docs.filter(isTreePage), [docs])
@@ -127,24 +168,8 @@ export function LeftSidebar() {
         {documentsOpen && <DraggableDocTree documents={tree} activeId={activeId} onOpen={open}
           onMove={move} renderActions={page => <TreeActions page={page} />} />}
       </section>
-      <section>
-        <div className="section-head">
-          <button className="label" aria-expanded={databasesOpen} onClick={() => setDatabasesOpen(!databasesOpen)}>
-            数据库<ChevronDown size={12} />
-          </button>
-          <IconButton label="新建数据库" hotkey="newDatabase" onClick={() => {
-            setDatabasesOpen(true)
-            run('newDatabase')
-          }}><Plus size={15} /></IconButton>
-        </div>
-        {databasesOpen && <nav aria-label="数据库" className="database-nav">
-          {databases.map(db => <button key={db.id} title={db.title || '未命名数据库'}
-            aria-current={active?.kind === 'database' && active.refId === db.id ? 'page' : undefined}
-            onClick={() => openDatabase(db.id)}>
-            <Table2 size={15} /><span className="truncate">{db.title || '未命名数据库'}</span>
-          </button>)}
-        </nav>}
-      </section>
+      <CollectionSection kind="database" />
+      <CollectionSection kind="canvas" />
       {tags.length > 0 && <section>
         <div className="section-head">
           <button className="label" aria-expanded={tagsOpen} onClick={() => setTagsOpen(!tagsOpen)}>
@@ -158,9 +183,16 @@ export function LeftSidebar() {
       </section>}
     </div>
     <div className="sidebar-foot">
-      <button onClick={() => run('theme')} title="切换主题" aria-label={'切换主题，当前' + theme.label}>
-        <theme.Icon size={15} />{theme.label}
-      </button>
+      <nav className="sidebar-tools" aria-label="桌面工具">
+        <IconButton label="偏好设置" hotkey="preferences" onClick={() => openSettings()}><Settings size={16} /></IconButton>
+        <IconButton label="导入与导出" hotkey="transfer" onClick={() => run('transfer')}><ArrowRightLeft size={15} /></IconButton>
+        <IconButton label="闪念速记" title={'闪念速记  ' +
+          shortcutKeys(desktop.preferences.quickCaptureShortcut, isMac).join(isMac ? '' : '+')}
+          onClick={openCapture}><Feather size={16} /></IconButton>
+        <IconButton label={'切换主题，当前' + theme.label} hotkey="theme" onClick={() => run('theme')}>
+          <theme.Icon size={16} />
+        </IconButton>
+      </nav>
       <SavedStatus />
     </div>
   </aside>

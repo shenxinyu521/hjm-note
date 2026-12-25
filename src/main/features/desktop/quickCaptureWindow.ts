@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
-import { captureShortcutSchema, hideQuickCaptureEvent } from '../../../shared/contracts/desktop'
+import { captureShortcutSchema } from '../../../shared/contracts/desktop'
 import type { Theme } from '../../../shared/types'
 
 import { electron } from './electron'
@@ -24,7 +24,7 @@ function cancelHide(win: BrowserWindow) {
   if (!win.isDestroyed()) win.setOpacity(1)
 }
 
-function hide(win: BrowserWindow) {
+export function hideQuickCaptureWindow(win: BrowserWindow) {
   if (win.isDestroyed() || !win.isVisible() || hiding.has(win)) return
   if (process.platform === 'linux' || electron().systemPreferences.getAnimationSettings().prefersReducedMotion) {
     win.hide()
@@ -42,7 +42,12 @@ function hide(win: BrowserWindow) {
 
 export function toggleQuickCaptureWindow(win: BrowserWindow) {
   if (win.isDestroyed()) return
-  if (win.isVisible() && !hiding.has(win)) return hide(win)
+  if (win.isVisible() && !hiding.has(win)) return hideQuickCaptureWindow(win)
+  showQuickCaptureWindow(win)
+}
+
+export function showQuickCaptureWindow(win: BrowserWindow) {
+  if (win.isDestroyed()) return
   cancelHide(win)
   win.show()
   win.focus()
@@ -69,29 +74,26 @@ export function createQuickCaptureWindow(options: QuickCaptureWindowOptions = {}
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   contents.on('will-navigate', event => event.preventDefault())
   contents.on('will-attach-webview', event => event.preventDefault())
-  contents.ipc.on(hideQuickCaptureEvent, event => {
-    if (event.sender === contents && event.senderFrame === contents.mainFrame) hide(win)
-  })
   contents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape' && !input.isComposing) {
       event.preventDefault()
-      hide(win)
+      hideQuickCaptureWindow(win)
     }
   })
-  win.on('blur', () => hide(win))
+  win.on('blur', () => hideQuickCaptureWindow(win))
   win.on('focus', () => cancelHide(win))
   // Native window close (e.g. the system menu) should preserve the draft too.
   const destroy = () => { if (!win.isDestroyed()) win.destroy() }
   app.once('before-quit', destroy)
   win.on('close', event => {
     event.preventDefault()
-    hide(win)
+    hideQuickCaptureWindow(win)
   })
   win.once('closed', () => {
     app.removeListener('before-quit', destroy)
     cancelHide(win)
   })
-  if (options.show !== false) win.once('ready-to-show', () => win.show())
+  if (options.show !== false) win.once('ready-to-show', () => showQuickCaptureWindow(win))
 
   const query = { theme: options.theme ?? 'warm-paper', platform: process.platform }
   const dev = options.rendererUrl ?? (process.env.NODE_ENV_ELECTRON_VITE === 'development'

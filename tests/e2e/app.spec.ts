@@ -135,7 +135,7 @@ test('nested pages, favorite, tags, icon, style, recycle, restore and purge', as
   const tree = page.getByRole('tree', { name: '文档树' })
   const tabs = page.getByRole('tablist', { name: '打开的标签页' })
   await expect(title).toHaveValue(welcome)
-  await page.keyboard.press(modifier + '+Shift+n')
+  await page.keyboard.press(modifier + '+Alt+n')
   await expect(title).toHaveValue('')
   await expect(title).toBeFocused()
   await title.fill('沿岸观察')

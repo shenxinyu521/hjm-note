@@ -1,6 +1,7 @@
 import { dailyNote } from '../../shared/text'
 import type { Connection } from '../db/connection'
 import { DocumentRepo } from '../db/repositories/documentRepo'
+import { ensureShowcaseCanvas } from '../features/canvas'
 import { ensureShowcaseDatabase } from '../features/database'
 import { pageLookup, syncDocumentLinks } from '../features/knowledge/linkRepo'
 import { ensureBuiltInTemplates } from '../features/workbench/dailyTemplateService'
@@ -56,7 +57,10 @@ export function seedVault(db: Connection, vaultId: string) {
       plainText: `## 写作
 
 - 新建文档 \`⌘N\`
-- 新建子页面 \`⌘⇧N\`
+- 新建子页面 \`⌘⌥N\`
+- 闪念速记 \`⌘⇧N\`
+- 新建白板 \`⌘⇧B\`
+- 版本历史 \`⌘⇧H\`
 - 编辑与阅读 \`⌘E\`
 - 立即保存 \`⌘S\`
 
@@ -108,6 +112,8 @@ Local-first architecture 让数据跟随文件夹。正文存入 SQLite，附件
 export function seedStudio(session: { db: Connection; documents: DocumentRepo }, vaultId: string) {
   const { db } = session
   const version = db.get<{ seeded: number }>('SELECT seeded FROM vault_settings WHERE id=?', vaultId)!.seeded
+  // Upgrade existing Wave 2 vaults too. A tombstone counts as an intentional deletion.
+  if (!db.get('SELECT 1 FROM canvases LIMIT 1')) ensureShowcaseCanvas(session)
   if (version >= 2) return
   if (db.get('SELECT 1 FROM documents LIMIT 1')) {
     ensureBuiltInTemplates(db)

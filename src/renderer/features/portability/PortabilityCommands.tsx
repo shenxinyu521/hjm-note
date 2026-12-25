@@ -19,10 +19,10 @@ export function PortabilityCommands({ onDismiss, onHistory, onTransfer }: Portab
   return <Command.Group heading="版本与迁移">
     {onHistory && <>
       {item('查看版本历史', History, ['对比', '恢复', 'diff', 'history', 'restore'], () => onHistory(false))}
-      {item('创建快照', BookmarkPlus, ['里程碑', 'snapshot', 'checkpoint'], () => onHistory(true))}
+      {item('创建版本快照', BookmarkPlus, ['创建快照', '里程碑', 'snapshot', 'checkpoint'], () => onHistory(true))}
     </>}
-    {item('导入知识库', FolderInput, ['Obsidian', 'Notion', 'CSV', 'import'], () => onTransfer('import'))}
-    {onHistory && item('导出当前文档', FileOutput, ['Markdown', 'HTML', 'PDF', 'export'], () => onTransfer('document'))}
-    {item('导出全库备份', Archive, ['Markdown', 'export', 'backup'], () => onTransfer('vault'))}
+    {item('导入 Obsidian / Notion…', FolderInput, ['导入知识库', 'Obsidian', 'Notion', 'CSV', 'import'], () => onTransfer('import'))}
+    {onHistory && item('导出当前文档…', FileOutput, ['Markdown', 'HTML', 'PDF', 'export'], () => onTransfer('document'))}
+    {item('导出全库 Markdown 备份…', Archive, ['导出全库备份', 'Markdown', 'export', 'backup'], () => onTransfer('vault'))}
   </Command.Group>
 }

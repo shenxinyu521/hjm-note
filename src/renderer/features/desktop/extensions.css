@@ -110,7 +110,7 @@
   tab-size: 2;
 }
 .ds-code pre {
-  color: var(--text-muted);
+  color: var(--ds-caption);
   text-align: right;
   background: var(--bg-sidebar);
   overflow: hidden;

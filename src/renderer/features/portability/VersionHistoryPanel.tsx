@@ -10,6 +10,10 @@ import { exactTime, Timeline } from './Timeline'
 import { Button, Frame } from './ui'
 import './history.css'
 
+// A named checkpoint changes the timeline without changing the document revision.
+// Notify the mounted inspector when a separate history dialog commits one.
+const checkpoints = new EventTarget()
+
 export interface VersionHistoryPanelProps {
   document: HistoryDocument
   api?: HistoryApi
@@ -43,6 +47,16 @@ function HistoryExplorer(props: VersionHistoryPanelProps | VersionHistoryModalPr
   const snapshot = detail?.id === activeId ? detail : undefined
 
   useEffect(() => {
+    if (modal) return
+    function reload() {
+      setFeedback('')
+      setRefresh(value => value + 1)
+    }
+    checkpoints.addEventListener(doc.id, reload)
+    return () => checkpoints.removeEventListener(doc.id, reload)
+  }, [modal, doc.id])
+
+  useEffect(() => {
     if (!visible || busy) return
     let current = true
     void Promise.resolve().then(() => historyApi(api).list(doc.id)).then(list => {
@@ -72,7 +86,10 @@ function HistoryExplorer(props: VersionHistoryPanelProps | VersionHistoryModalPr
     setConfirm(false)
     setDetail(undefined)
     setError('')
-    if (modal) props.onClose()
+    if (modal) {
+      setFeedback('')
+      props.onClose()
+    }
   }
 
   async function create(label: string) {
@@ -89,6 +106,7 @@ function HistoryExplorer(props: VersionHistoryPanelProps | VersionHistoryModalPr
       const result = await historyApi(api).create({ docId: doc.id, reason: 'manual', label: label || undefined })
       if (!result) throw new Error('快照未保存，请重试')
       setEntries(items => [result, ...(items ?? []).filter(item => item.id !== result.id)])
+      if (modal) checkpoints.dispatchEvent(new Event(doc.id))
       if (preview) setSelected(result.id)
       setFeedback('已创建快照')
       return true
@@ -116,7 +134,7 @@ function HistoryExplorer(props: VersionHistoryPanelProps | VersionHistoryModalPr
       setConfirm(false)
       setSelected(undefined)
       setDetail(undefined)
-      setFeedback('已恢复版本，原内容已备份')
+      if (!modal) setFeedback('已恢复版本，原内容已备份')
       await onRestored(restored)
       if (modal) props.onClose()
     } catch (reason) {

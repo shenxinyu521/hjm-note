@@ -183,6 +183,27 @@ it('updates both copies of a title without changing tab IDs and prunes only inva
   expect(workbenchLayoutSchema.safeParse(empty).success).toBe(true)
 })
 
+it('keeps canvas copies, refreshes titles and closes only panes pointing to missing or deleted boards', () => {
+  const board = { id: 'board', title: '手稿', icon: null, parentId: null, viewport: { x: 0, y: 0, zoom: 1 },
+    nodeCount: 2, createdAt: 0, updatedAt: 0, deletedAt: null, revision: 1 }
+  const page = placeholder({ title: '正文' }, [], [])
+  const first = createInitialLayout(documentTab(page))
+  const tab = { kind: 'canvas' as const, id: 'canvas-a', refId: board.id, title: '旧标题' }
+  const root = openTabInPane(first, first.id, tab)
+  const split = splitPane(root, first.id, 'horizontal', { ...tab, id: 'canvas-b' })
+  const snapshot = { layout: split.root, activePaneId: split.newPaneId }
+  const restored = reconcileLayout(snapshot, [page], [], [board])
+  expect(listLeaves(restored.layout).map(leaf => leaf.tabs.at(-1)?.title)).toEqual(['手稿', '手稿'])
+  expect(selectedTab(restored)?.id).toBe('canvas-b')
+  expect(selectedTab(reconcileLayout(restored, [page], [], [{ ...board, title: ' ' }]))?.title).toBe('未命名白板')
+  for (const boards of [[], [{ ...board, deletedAt: 1 }]]) {
+    const pruned = reconcileLayout(restored, [page], [], boards)
+    expect(pruned.layout.type).toBe('leaf')
+    expect(pruned.activePaneId).toBe(first.id)
+    expect(selectedTab(pruned)?.refId).toBe(page.id)
+  }
+})
+
 it('retains graph and trash tools when a database disappears from a persisted layout', () => {
   const db = { ...placeholder({ title: '书目' }, [], []), docId: null, rowCount: 1, description: null }
   const first = createInitialLayout({ kind: 'graph', id: 'g', refId: 'graph' })

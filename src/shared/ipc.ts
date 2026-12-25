@@ -1,3 +1,6 @@
+import type { CanvasIpcContract } from './contracts/canvas'
+import type { PortabilityIpcContract, ExportFormat } from './contracts/portability'
+import type { DesktopIpcContract, DesktopWindowApi } from './contracts/desktop'
 import type { EditorIpcContract } from './contracts/editor'
 import type { WorkbenchIpcContract } from './contracts/workbench'
 import type { KnowledgeIpcContract } from './contracts/knowledge'
@@ -11,8 +14,13 @@ export type MenuCommand =
   | 'new' | 'child' | 'closeTab' | 'nextTab' | 'previousTab' | 'save' | 'palette' | 'switcher'
   | 'search' | 'sidebar' | 'inspector' | 'focus' | 'vault' | 'daily' | 'favorite' | 'theme' | 'edit'
   | 'splitRight' | 'splitDown' | 'graph' | 'templates' | 'saveTemplate' | 'newDatabase' | 'trashView'
+  | 'newCanvas' | 'history' | 'transfer' | 'quickCapture' | 'preferences'
 
-export interface IpcContract extends EditorIpcContract, WorkbenchIpcContract, KnowledgeIpcContract, DatabaseIpcContract {
+export interface IpcContract extends EditorIpcContract, WorkbenchIpcContract, KnowledgeIpcContract,
+  DatabaseIpcContract, CanvasIpcContract, PortabilityIpcContract, DesktopIpcContract {
+  'portability:openSaveDialog': (filename: string, format: ExportFormat) => string | null
+  'window:openQuickCapture': () => void
+  'window:hideQuickCapture': () => void
   'vault:getStatus': () => VaultStatus
   'vault:openDirectoryDialog': () => string | null
   'vault:switchVault': (vaultPath: string) => VaultStatus
@@ -47,6 +55,10 @@ export const appEvents = {
 } as const
 
 export interface HjmNoteApi {
+  canvases: ApiGroup<'canvases'>
+  history: ApiGroup<'history'>
+  portability: ApiGroup<'portability'>
+  desktop: ApiGroup<'desktop'>
   editor: ApiGroup<'editor'>
   assets: ApiGroup<'assets'>
   workbench: ApiGroup<'workbench'>
@@ -57,7 +69,7 @@ export interface HjmNoteApi {
   tags: ApiGroup<'tags'>
   search: ApiGroup<'search'>
   settings: ApiGroup<'settings'>
-  window: ApiGroup<'window'> & {
+  window: ApiGroup<'window'> & DesktopWindowApi & {
     onCommand: (callback: (command: MenuCommand) => void) => () => void
     onRequestClose: (callback: () => void) => () => void
     confirmClose: (saved: boolean) => void

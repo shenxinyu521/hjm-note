@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, type MenuItemConstructorOptions } from 'electron'
 import { accelerator, commands } from '../shared/commands'
 import { appEvents, type MenuCommand } from '../shared/ipc'
+import { installDesktopRuntime } from './features/desktop'
 import { serveAsset } from './features/editor/assetProtocol'
 import { createHandlers, registerHandlers } from './ipc/registerHandlers'
 import { VaultManager } from './vault/vaultManager'
@@ -76,6 +77,8 @@ function createWindow() {
   win.once('closed', () => {
     ipcMain.removeListener(appEvents.confirmClose, confirmClose)
     window = null
+    // A hidden panel must not keep the process running after the last workspace closes.
+    if (!isMac && !quitting && BrowserWindow.getAllWindows().length) app.quit()
   })
 
   const devURL = process.env.ELECTRON_RENDERER_URL
@@ -84,22 +87,37 @@ function createWindow() {
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }
 
-function installMenu() {
+function installMenu(toggleCapture: () => void, captureShortcut: string) {
   function action(id: MenuCommand): MenuItemConstructorOptions {
+    if (id === 'quickCapture') return {
+      label: commands[id][0], accelerator: captureShortcut, click: toggleCapture
+    }
     return {
       label: commands[id][0], accelerator: accelerator(id),
-      click: () => {
-        if (window) window.webContents.send(appEvents.command, id)
-        else showWindow()
+      click: (_item, focused) => {
+        // The frameless capture panel has no tabs. Let its own close handler
+        // preserve the draft instead of closing a tab behind the panel.
+        if (id === 'closeTab' && focused && focused !== window) {
+          focused.close()
+          return
+        }
+        if (!window?.isFocused() || window.isMinimized()) showWindow()
+        const contents = window?.webContents
+        if (!contents) return
+        const send = () => contents.send(appEvents.command, id)
+        if (contents.isLoadingMainFrame()) contents.once('did-finish-load', send)
+        else send()
       }
     }
   }
   const separator: MenuItemConstructorOptions = { type: 'separator' }
   const template: MenuItemConstructorOptions[] = [
     { label: '文件', submenu: [
-      action('new'), action('child'), action('daily'), action('newDatabase'), separator,
+      action('new'), action('child'), action('daily'), action('quickCapture'), separator,
+      action('newDatabase'), action('newCanvas'), separator,
       action('save'), action('favorite'), action('templates'), action('saveTemplate'),
-      separator, action('vault'), action('closeTab'), { role: 'close', accelerator: 'CmdOrCtrl+Shift+W' }
+      action('history'), separator, action('transfer'), action('vault'),
+      ...(!isMac ? [action('preferences')] : []), separator, action('closeTab'), { role: 'close', accelerator: 'CmdOrCtrl+Shift+W' }
     ] },
     { label: '编辑', submenu: [
       { role: 'undo' }, { role: 'redo' }, separator, { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
@@ -113,7 +131,10 @@ function installMenu() {
     ] },
     { role: 'windowMenu' }
   ]
-  if (isMac) template.unshift({ role: 'appMenu' })
+  if (isMac) template.unshift({ label: app.name, submenu: [
+    { role: 'about' }, separator, action('preferences'), separator, { role: 'services' },
+    separator, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, separator, { role: 'quit' }
+  ] })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
@@ -123,16 +144,39 @@ async function start() {
   protocol.handle('hjm-asset', request => serveAsset(manager, request, url => net.fetch(url)))
   app.on('will-quit', () => manager.close())
   app.on('before-quit', () => { quitting = true })
-  app.on('window-all-closed', () => { if (!isMac) app.quit() })
+  app.on('window-all-closed', () => { if (!isMac && !quitting) app.quit() })
   app.on('activate', showWindow)
-  registerHandlers(ipcMain, () => window?.webContents, createHandlers(manager, async () => {
+  let captureShortcut = accelerator('quickCapture')
+  const toggleCapture = () => desktop.toggle()
+  const desktop = installDesktopRuntime(manager, {
+    disableGlobalShortcuts: process.env.HJM_DISABLE_GLOBAL_SHORTCUTS === '1',
+    onShortcutChange: shortcut => {
+      captureShortcut = shortcut
+      if (window) installMenu(toggleCapture, shortcut)
+    },
+    onError: message => dialog.showErrorBox('闪念速记', message)
+  })
+  const handlers = createHandlers(manager, async () => {
     if (!window) return null
     const result = await dialog.showOpenDialog(window, {
-      title: '选择知识库文件夹', properties: ['openDirectory', 'createDirectory']
+      title: '选择文件夹', properties: ['openDirectory', 'createDirectory']
     })
     return result.canceled ? null : result.filePaths[0] ?? null
-  }))
-  installMenu()
+  }, {
+    desktop,
+    saveDialog: async (filename, format) => {
+      if (!window) return null
+      const extension = format === 'markdown' ? 'md' : format
+      const result = await dialog.showSaveDialog(window, {
+        title: '导出文档', defaultPath: filename,
+        filters: [{ name: format === 'markdown' ? 'Markdown' : format.toUpperCase(), extensions: [extension] }]
+      })
+      return result.canceled ? null : result.filePath ?? null
+    }
+  })
+  const unregister = registerHandlers(ipcMain, () => window?.webContents, handlers, desktop.captureContents)
+  app.once('will-quit', unregister)
+  installMenu(toggleCapture, captureShortcut)
   createWindow()
 }
 

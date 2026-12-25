@@ -3,7 +3,7 @@ import { Command } from 'cmdk'
 import type { Editor } from '@tiptap/react'
 import { Feather, Puzzle } from 'lucide-react'
 import { z } from 'zod'
-import { shortcutKeys } from './capture'
+import { shortcutFromKey, shortcutKeys } from './capture'
 import { errorText } from './client'
 import { pluginCommands, runPluginCommand } from './contributions'
 import { QuickCaptureSurface } from './QuickCaptureSurface'
@@ -25,16 +25,32 @@ export function useDesktop() {
 
 export interface DesktopProviderProps extends DesktopOptions {
   children: ReactNode
+  settingsOpen?: boolean
+  onSettingsClose?: () => void
   beforeCapture?: () => Promise<boolean>
   onCaptured?: (docId: string) => void
 }
 
 /** Mount with key={vaultId} so no styles, pending mutations or drafts ever
  * cross a vault switch. The provider owns the single live style element. */
-export function DesktopProvider({ children, beforeCapture, onCaptured, ...options }: DesktopProviderProps) {
+export function DesktopProvider({ children, beforeCapture, onCaptured, settingsOpen, onSettingsClose, ...options }: DesktopProviderProps) {
   const state = useDesktopState(options)
   const [panel, setPanel] = useState<SettingsSection>()
   const [capture, setCapture] = useState(false)
+  useEffect(() => {
+    // Local fallback for disabled global registration and desktop automation.
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+          !(event.ctrlKey || event.altKey || event.metaKey) ||
+          (event.target instanceof Element && event.target.closest('[data-recording]'))) return
+      if (shortcutFromKey(event, state.isMac) !== state.preferences.quickCaptureShortcut) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) void window.hjmnote.window.openQuickCapture().catch(() => setCapture(true))
+    }
+    window.addEventListener('keydown', shortcut, true)
+    return () => window.removeEventListener('keydown', shortcut, true)
+  }, [state.isMac, state.preferences.quickCaptureShortcut])
   useEffect(() => {
     const channel = new BroadcastChannel('hjm-desktop-theme')
     channel.postMessage(state.settings.theme)
@@ -59,7 +75,10 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, ...option
     state, openCapture: () => setCapture(true), openSettings: (section = 'appearance') => setPanel(section)
   }}>
     {children}
-    <SettingsView open={!!panel} initialSection={panel} state={state} onClose={() => setPanel(undefined)} />
+    <SettingsView open={!!panel || !!settingsOpen} initialSection={panel} state={state} onClose={() => {
+      setPanel(undefined)
+      if (settingsOpen) onSettingsClose?.()
+    }} />
     <QuickCaptureSurface open={capture} standalone={false} api={state.api} isMac={state.isMac}
       defaultTarget={state.preferences.defaultCaptureTarget} beforeCapture={beforeCapture}
       onClose={() => setCapture(false)} onCaptured={result => onCaptured?.(result.docId)} />
@@ -90,9 +109,11 @@ export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, 
         <Feather size={16} /><span className="grow">闪念速记</span>
         <kbd>{shortcutKeys(state.preferences.quickCaptureShortcut, state.isMac).join(state.isMac ? '' : '+')}</kbd>
       </Command.Item>
-      {sections.map(({ label, id, icon: Icon, keyword }) => <Command.Item key={id} value={'偏好设置 ' + label}
+      {sections.map(({ label, id, icon: Icon, keyword }) => <Command.Item key={id} value={id === 'health' ? '知识库健康检查' : '偏好设置 ' + label}
         keywords={keyword.split(' ')} onSelect={() => select(() => openSettings(id))}>
-        <Icon size={16} /><span>{label}</span>
+        <Icon size={16} /><span className="grow">{id === 'appearance' ? '偏好设置 · ' + label :
+          id === 'health' ? '知识库健康检查' : label}</span>
+        {id === 'appearance' && <kbd>{state.isMac ? '⌘,' : 'Ctrl+,'}</kbd>}
       </Command.Item>)}
     </Command.Group>
     {!!commands.length && <Command.Group heading="插件命令">
