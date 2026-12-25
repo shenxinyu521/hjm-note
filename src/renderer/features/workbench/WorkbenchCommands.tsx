@@ -45,7 +45,7 @@ export function WorkbenchCommands({ store = useSplitStore, onDismiss, onTemplate
     ['ArrowLeft', '文档提升一级', ArrowLeft], ['ArrowRight', '移为上一页的子页面', ArrowRight]
   ] as const
   return <Command.Group heading="工作台">
-    {onCreateFolder && command(FolderPlus, '新建根文件夹', () => onCreateFolder(null))}
+    {onCreateFolder && command(FolderPlus, commands.newFolder[0], () => onCreateFolder(null), 'newFolder')}
     {onCreateFolder && doc && isTreeKind(doc.kind) &&
       command(FolderPlus, '新建子文件夹', () => onCreateFolder(doc.id))}
     {command(Columns2, commands.splitRight[0], () => state.split('horizontal'), 'splitRight')}

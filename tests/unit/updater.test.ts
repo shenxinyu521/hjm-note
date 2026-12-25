@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { changelogEntries } from '../../src/shared/changelog'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   friendlyUpdateError, normalizeReleaseNotes, UpdateService,
@@ -16,6 +18,14 @@ class FakeDriver extends EventEmitter implements UpdateDriver {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+it('ships the same current release in package metadata, the in-app dialog and the Markdown changelog', () => {
+  const { version, date } = changelogEntries[0]!
+  const metadata = readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
+  expect(JSON.parse(metadata)).toMatchObject({ version })
+  const markdown = readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8')
+  expect(markdown.match(/^## .+$/m)?.[0]).toBe('## [v' + version + '] - ' + date)
 })
 
 describe('UpdateService', () => {

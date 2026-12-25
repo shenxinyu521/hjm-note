@@ -35,6 +35,8 @@ export interface BlockEditorProps {
   onFlush?: (docId: string) => void
   navigationKey?: object
   editable?: boolean
+  /** Only the owning document can explicitly leave reading mode for replacement. */
+  onRequestEdit?: () => void
   extraExtensions?: AnyExtension[]
   onSaveRichContent: (input: SaveRichDocumentInput) => void | Promise<void>
   onUploadAsset?: (input: SaveAssetInput) => Promise<AssetRecord>
@@ -138,8 +140,8 @@ function EditorSession(props: BlockEditorProps) {
     return () => session.callbacks.current.onEditorReady?.(null)
   }, [editor])
   useImperativeHandle(props.ref, () => ({
-    openFind: replace => !invalid.current && openFind(editor, replace)
-  }), [editor])
+    openFind: replace => !invalid.current && openFind(editor, replace, props.onRequestEdit)
+  }), [editor, props.onRequestEdit])
   useLayoutEffect(() => {
     const enabled = props.typewriterMode ?? false
     if (!invalid.current && enabled !== typewriterEnabled(editor.state)) {
@@ -172,7 +174,7 @@ function EditorSession(props: BlockEditorProps) {
 
   return <div className="hjm-editor" data-editable={editable}>
     <EditorContent editor={editor} />
-    <FindReplaceBar editor={editor} />
+    <FindReplaceBar editor={editor} onRequestEdit={props.onRequestEdit} />
     {editable && <>
       <input ref={file} type="file" accept={imageTypes} multiple hidden aria-label="选择本地图片"
         onChange={event => { images(event.target.files ?? undefined); event.target.value = '' }} />

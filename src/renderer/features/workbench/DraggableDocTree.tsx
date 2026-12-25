@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors,
@@ -18,6 +18,8 @@ export interface DraggableDocTreeProps {
   documents: DocumentSummary[]
   activeId?: string | null
   onOpen: (id: string) => void
+  onExportDrag?: (doc: DocumentSummary, data: DataTransfer) => void
+  onContextMenu?: (doc: DocumentSummary, event: MouseEvent<HTMLDivElement>) => void
   onCreatePage?: (parentId: string) => void
   onCreateFolder?: (parentId: string) => void
   onMove?: (input: MoveDocumentInput) => Promise<DocumentSummary[]>
@@ -60,6 +62,9 @@ interface RowProps {
   disabled: boolean
   zone?: DropZone
   instructions: string
+  nativeDrag?: (event: DragEvent<HTMLButtonElement>) => void
+  onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void
+  nativeActive: boolean
   actions?: ReactNode
   onFocus: () => void
   onOpen: () => void
@@ -78,7 +83,7 @@ function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, inst
   const title = treeTitle(doc)
 
   return <div role="none" ref={drop.setNodeRef} className="wb-tree-row" data-zone={zone}
-    data-dragging={isDragging} data-active={selected} style={{ paddingLeft: 4 + 16 * Math.min(depth, 6) }}>
+    onContextMenu={events.onContextMenu} data-dragging={isDragging || events.nativeActive} data-active={selected} style={{ paddingLeft: 4 + 16 * Math.min(depth, 6) }}>
     {hasChildren ? <button type="button" tabIndex={-1} className="wb-icon wb-tree-toggle"
       aria-label={(expanded ? '收起 ' : '展开 ') + title} onClick={onToggle}>
       <motion.span initial={false} animate={{ rotate: expanded ? 90 : 0 }}
@@ -88,7 +93,13 @@ function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, inst
       data-tree-index={index} aria-level={depth + 1} aria-selected={selected} aria-posinset={position}
       aria-setsize={count} aria-expanded={hasChildren ? expanded : undefined} aria-describedby={instructions}
       className="wb-tree-open" title={title} onClick={events.onOpen}
-      onFocus={events.onFocus} onKeyDown={events.onKeyDown} {...listeners}>
+      onFocus={events.onFocus} onKeyDown={events.onKeyDown}
+      draggable={!disabled && !!events.nativeDrag} onDragStart={events.nativeDrag}
+      onPointerDown={event => {
+        // A pointer sensor cancels the native dragstart. Keep it for touch and
+        // pen, while desktop drags can cross into a separate canvas surface.
+        if (!events.nativeDrag || event.pointerType !== 'mouse') listeners?.onPointerDown?.(event)
+      }}>
       {folder ? <FolderIcon size={15} aria-hidden /> : <PageIcon icon={doc.icon} size={15} />}
       <span className="wb-clip">{title}</span>
       {folder && <span className="wb-tree-count" aria-label={childCount + ' 个子项'}>{childCount}</span>}
@@ -103,10 +114,11 @@ function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, inst
 interface Placement { target: string; zone: DropZone; input: MoveDocumentInput }
 
 export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocumentsChange, renderActions,
-  defaultCollapsed, onCreatePage, onCreateFolder }: DraggableDocTreeProps) {
+  defaultCollapsed, onCreatePage, onCreateFolder, onContextMenu, onExportDrag }: DraggableDocTreeProps) {
   const [collapsed, setCollapsed] = useState(() => new Set(defaultCollapsed))
   const [focused, setFocused] = useState<string | null>(null)
   const [dragging, setDragging] = useState<DocumentSummary>()
+  const [native, setNative] = useState<string>()
   const [placement, setPlacement] = useState<Placement>()
   const [pending, setPending] = useState<MoveDocumentInput>()
   const [saved, setSaved] = useState<{ base: DocumentSummary[]; docs: DocumentSummary[] }>()
@@ -225,7 +237,20 @@ export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocume
     const next = destination(event)
     setPlacement(old => old?.target === next?.target && old?.zone === next?.zone ? old : next)
   }
-  function clear() { setDragging(undefined); setPlacement(undefined) }
+  function clear() { setDragging(undefined); setPlacement(undefined); setNative(undefined) }
+
+  function nativeTarget(event: DragEvent): Placement | undefined {
+    if (!native || !(event.target instanceof Element)) return
+    const row = event.target.closest('.wb-tree-row')
+    const index = row?.querySelector<HTMLElement>('[data-tree-index]')?.dataset.treeIndex
+    const target = rows[Number(index)]?.doc.id
+    if (!row || !target) return
+    const rect = row.getBoundingClientRect()
+    const offset = (event.clientY - rect.top) / rect.height
+    const zone = offset < .25 ? 'before' : offset > .75 ? 'after' : 'inside'
+    const input = dropInput(tree, native, target, zone)
+    if (input) return { target, zone, input }
+  }
 
   function render(row: TreeRow, index: number) {
     const { doc } = row
@@ -242,6 +267,18 @@ export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocume
         onClick={() => create(onCreateFolder)}><FolderPlus size={14} /></button>}
     </> : custom
     return <DocRow key={doc.id} row={row} index={index} selected={activeId === doc.id} tabbable={cursor === doc.id}
+      nativeActive={native === doc.id} onContextMenu={event => onContextMenu?.(doc, event)}
+      nativeDrag={onExportDrag && (event => {
+        event.dataTransfer.effectAllowed = 'copyMove'
+        onExportDrag(doc, event.dataTransfer)
+        setNative(doc.id)
+        const pill = document.createElement('div')
+        pill.className = 'wb-drag-pill wb-native-pill'
+        pill.textContent = treeTitle(doc)
+        document.body.append(pill)
+        event.dataTransfer.setDragImage(pill, 4, 12)
+        requestAnimationFrame(() => pill.remove())
+      })}
       disabled={!!pending} expanded={!collapsed.has(doc.id)} zone={placement?.target === doc.id ? placement.zone : undefined}
       motionSettings={motionSettings} instructions={instructions} actions={actions} onFocus={() => setFocused(doc.id)}
       onOpen={() => onOpen(doc.id)} onKeyDown={event => keyDown(event, row, index)} onToggle={() => toggle(doc.id)} />
@@ -260,7 +297,27 @@ export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocume
       if (result) void commit(result.input)
     }}>
     <span className="sr-only" id={instructions}>方向键浏览、展开或收起。按住 Option 或 Alt，按上下键排序，左右键调整层级。</span>
-    <div className="wb-tree" role="tree" aria-label="文档树" ref={ref} data-virtual={virtual} aria-busy={!!pending}>
+    <div className="wb-tree" role="tree" aria-label="文档树" ref={ref} data-virtual={virtual} aria-busy={!!pending}
+      onDragOver={event => {
+        if (!native) return
+        const next = nativeTarget(event)
+        setPlacement(old => old?.target === next?.target && old?.zone === next?.zone ? old : next)
+        if (!next) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+      }}
+      onDragLeave={event => {
+        if (native && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+          setPlacement(undefined)
+        }
+      }}
+      onDrop={event => {
+        if (!native) return
+        event.preventDefault()
+        const result = nativeTarget(event)
+        clear()
+        if (result) void commit(result.input)
+      }} onDragEnd={clear}>
       {virtual ? <div role="none" style={{ height: viewport.getTotalSize(), position: 'relative' }}>
         {viewport.getVirtualItems().map(item => <div role="none" key={item.key}
           style={{ position: 'absolute', top: item.start, width: '100%' }}>{render(rows[item.index]!, item.index)}</div>)}

@@ -2,6 +2,10 @@ import type { MenuCommand } from './ipc'
 
 export const commands = {
   new: ['新建文档', 'N'],
+  newFolder: ['新建文件夹', '⌥⇧N'],
+  tasks: ['打开今日与待办', '⌥D'],
+  find: ['页内查找', 'F'],
+  typewriter: ['切换打字机聚焦模式', '⌥T'],
   child: ['新建子页面', '⌥N'],
   newCanvas: ['新建白板', '⇧B'],
   history: ['版本历史', '⇧H'],

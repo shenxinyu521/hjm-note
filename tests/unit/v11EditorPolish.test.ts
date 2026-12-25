@@ -48,6 +48,39 @@ function search(state: EditorState, query: string, caseSensitive = false) {
   return state.apply(findTransaction(state, { type: 'search', query, caseSensitive }))
 }
 
+describe('Markdown task markers inside an auto-created bullet list', () => {
+  const convert = async (state: EditorState, marker: string) => {
+    const { convertBulletTask } = await vi.importActual<{
+      convertBulletTask(tr: Transaction, range: Match, checked: boolean): boolean
+    }>('../../src/renderer/features/editor/extensions/MarkdownTaskItem')
+    const tr = state.tr
+    const range = findMatches(state.doc, marker)[0]!
+    expect(convertBulletTask(tr, range, marker !== '[ ]')).toBe(true)
+    const next = state.apply(tr)
+    next.doc.check()
+    return next
+  }
+
+  it('retains the block id and puts the caret in the task, ready to type', async () => {
+    const state = load('- [ ]')
+    const next = await convert(state, '[ ]')
+    expect(next.doc.firstChild!.type.name).toBe('taskList')
+    expect(next.doc.firstChild!.attrs.blockId).toBe(state.doc.firstChild!.attrs.blockId)
+    expect(next.selection.$from.node(-1).attrs.checked).toBe(false)
+    expect(next.selection.$from.parent.textContent).toBe('')
+  })
+
+  it('splits only the current bullet off the list, preserving leading and trailing notes', async () => {
+    const state = load('- 海边\n- [X]\n- 港口')
+    const next = await convert(state, '[X]')
+    expect(next.doc.childCount).toBe(3)
+    expect(next.doc.firstChild!.textContent).toBe('海边')
+    expect(next.doc.child(1).firstChild!.attrs.checked).toBe(true)
+    expect(next.doc.lastChild!.textContent).toBe('港口')
+    expect(new Set(next.doc.content.content.map(node => node.attrs.blockId)).size).toBe(3)
+  })
+})
+
 describe('document search and replacement', () => {
   it('uses UTF-16 positions for CJK, emoji, Unicode case folding and literal punctuation', () => {
     const { doc } = load('🍵İ中文 A.b a.B axb\n> 中文\n- 中文\n中文中文')

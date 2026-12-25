@@ -5,6 +5,9 @@ import {
 import { Node, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from '@tiptap/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { TextQuote } from 'lucide-react'
+import { useWorkspace } from '../../stores/workspaceStore'
+import { LinkHoverPreview } from '../workbench/LinkHoverPreview'
+import { createPreviewLoader, previewTarget } from '../workbench/linkPreview'
 import { getClient, previewText, resolveTarget, sourceLabel, useKnowledgeQuery, type KnowledgeOptions } from './client'
 import { TransclusionCard } from './TransclusionCard'
 import { PageLabel, usePop } from './ui'
@@ -81,11 +84,27 @@ function InlineLink({ attrs, options }: { attrs: Attributes; options: KnowledgeO
   </>
 }
 
+const loadPreview = createPreviewLoader(id => window.hjmnote.documents.get(id))
+
+function WikiLink({ attrs, options }: { attrs: Attributes; options: KnowledgeOptions }) {
+  const page = useWorkspace(state => previewTarget(state.docs, attrs.targetDocId, attrs.targetTitle))
+  if (!page) return <InlineLink attrs={attrs} options={options} />
+  return <LinkHoverPreview className="kn-link" docId={page.id} loadPreview={() => loadPreview(page)}
+    onOpen={(id, split) => {
+      if (split) void useWorkspace.getState().openInRightSplit(id)
+      else options.onOpenDocument(id)
+    }}>
+    <span>{attrs.alias || page.title || attrs.targetTitle || '未命名文档'}</span><sup aria-hidden>↗</sup>
+  </LinkHoverPreview>
+}
+
 function InlineView({ node, extension }: ReactNodeViewProps) {
   const attrs = attributes(node.attrs)
   if (node.type.name === 'blockRef') attrs.targetBlockId ??= attrs.blockId
+  const options = extension.options as KnowledgeOptions
+  const Link = node.type.name === 'wikiLink' && !attrs.targetBlockId && !options.client ? WikiLink : InlineLink
   return <NodeViewWrapper as="span" contentEditable={false} className="kn-inline">
-    <InlineLink attrs={attrs} options={extension.options as KnowledgeOptions} />
+    <Link attrs={attrs} options={options} />
   </NodeViewWrapper>
 }
 

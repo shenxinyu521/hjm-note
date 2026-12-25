@@ -1,10 +1,11 @@
 import type { Editor, Range } from '@tiptap/react'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { uuidv7 } from '../../../shared/ids'
 import { preserveBlockId } from './extensions/BlockIdExtension'
 import { openFind } from './extensions/FindReplaceExtension'
 import { createTocBlock } from './extensions/TocBlockExtension'
 import { toggleTypewriter } from './extensions/TypewriterExtension'
-import { CodeXml, Columns2, Columns3, Columns4, Focus, Heading1, Heading2, Heading3, ImagePlus, Lightbulb,
+import { CodeXml, Columns2, Columns3, Columns4, Database, Focus, Heading1, Heading2, Heading3, ImagePlus, Lightbulb,
   List, ListChecks, ListOrdered, ListTree, Minus, Pilcrow, Quote, Radical, Replace, Search, Sigma,
   SquareChevronRight, Table, Waypoints, type LucideIcon } from 'lucide-react'
 
@@ -28,6 +29,7 @@ export const editorCommands = [
   ['inline', '行内公式', Radical, 'inline math latex katex', '/inline', '插入'],
   ['mermaid', '流程图表', Waypoints, '图表 流程图 diagram chart', '/mermaid', '插入'],
   ['table', '表格', Table, 'grid bg', '/table', '插入'],
+  ['database', '嵌入数据库', Database, 'database 数据库 嵌入视图', '/database', '插入'],
   ['image', '图片', ImagePlus, '上传 image photo tp', '/image', '插入'],
   ['toc', '文章目录', ListTree, 'toc outline mulu 目录', '/toc', '插入'],
   ['find', '文档内查找', Search, 'find search chazhao', '⌘F', '写作'],
@@ -120,15 +122,20 @@ export function runEditorCommand(editor: Editor, key: EditorCommand, range?: Ran
     case 'inline': return chain.insertContent({ type: 'mathInline' }).run()
     case 'math': return chain.insertContent({ type: 'mathBlock' }).run()
     case 'mermaid': return chain.insertContent({ type: 'mermaidBlock' }).run()
-    case 'toc': return chain.insertContent(createTocBlock()).command(({ tr, state }) => {
-      // Keep the next keystroke from overwriting the newly inserted atom.
-      if (tr.selection instanceof NodeSelection && tr.selection.node.type.name === 'tocBlock') {
-        const after = tr.selection.to
-        if (!tr.doc.resolve(after).nodeAfter?.isTextblock) tr.insert(after, state.schema.nodes.paragraph!.create())
-        tr.setSelection(TextSelection.create(tr.doc, after + 1))
-      }
-      return true
-    }).run()
+    case 'database':
+    case 'toc': {
+      const atom = key === 'toc' ? createTocBlock() : { type: 'embeddedDatabase', attrs: { blockId: uuidv7() } }
+      if (!editor.schema.nodes[atom.type]) return false
+      return chain.insertContent(atom).command(({ tr, state }) => {
+        // Keep the next keystroke from overwriting the newly inserted atom.
+        if (tr.selection instanceof NodeSelection && tr.selection.node.type.name === atom.type) {
+          const after = tr.selection.to
+          if (!tr.doc.resolve(after).nodeAfter?.isTextblock) tr.insert(after, state.schema.nodes.paragraph!.create())
+          tr.setSelection(TextSelection.create(tr.doc, after + 1))
+        }
+        return true
+      }).run()
+    }
     case 'image':
       if (!pickImage) return false
       chain.run()

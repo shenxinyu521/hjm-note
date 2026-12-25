@@ -127,7 +127,7 @@ describe('rich document service', () => {
         expect(text).toContain('[[知识库架构]]')
         expect(extractOutlineFromDoc(doc).map(item => item.text)).toEqual(['快速开始', '组织你的笔记', '本地优先'])
       }
-      if (page.kind === 'daily') expect(text).toBe('今日记录\n\n\n想法与灵感\n')
+      if (page.kind === 'daily') expect(text).toBe('今日记录\n\n\n想法与灵感\n\n\n明日计划\n')
     }
   })
 

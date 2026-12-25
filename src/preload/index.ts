@@ -14,6 +14,12 @@ function method<C extends Channel>(channel: C) {
 }
 
 const api: HjmNoteApi = {
+  tasks: {
+    list: method('tasks:list'),
+    toggle: method('tasks:toggle'),
+    quickAdd: method('tasks:quickAdd'),
+    rolloverYesterday: method('tasks:rolloverYesterday')
+  },
   canvases: {
     list: method('canvases:list'),
     get: method('canvases:get'),
@@ -149,4 +155,12 @@ const api: HjmNoteApi = {
   }
 }
 
-contextBridge.exposeInMainWorld('hjmnote', api)
+// Defense in depth. The main process independently verifies the sender and frame.
+const captureApi = {
+  tasks: { list: api.tasks.list, toggle: api.tasks.toggle },
+  desktop: { getPreferences: api.desktop.getPreferences, quickCapture: api.desktop.quickCapture },
+  settings: { get: api.settings.get },
+  window: { getPlatform: api.window.getPlatform, hideQuickCapture: api.window.hideQuickCapture }
+}
+contextBridge.exposeInMainWorld('hjmnote',
+  process.argv.includes('--hjm-quick-capture') ? captureApi : api)

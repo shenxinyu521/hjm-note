@@ -3,6 +3,7 @@ import { Command } from 'cmdk'
 import type { Editor } from '@tiptap/react'
 import { ArrowUpCircle, Feather, Images, Puzzle, Sparkles } from 'lucide-react'
 import { z } from 'zod'
+import type { DocumentDetail } from '../../../shared/types'
 import { changelogEntries } from '../../../shared/changelog'
 import type { UpdateState } from '../../../shared/contracts/desktop'
 import { richDocToMarkdown } from '../../../shared/contracts/portability'
@@ -35,6 +36,7 @@ interface DesktopContextValue {
   updateState?: UpdateState
   openCapture: () => void
   openShareCard: (content: ShareContent) => void
+  shareDocument: (page: DocumentDetail) => void
   openSettings: (section?: SettingsSection) => void
   openChangelog: () => void
   checkForUpdates: () => Promise<void>
@@ -179,12 +181,16 @@ export function DesktopProvider({
     return () => window.removeEventListener('blur', flush)
   }, [beforeCapture])
 
-  const currentVersion = updateState?.currentVersion ?? changelogEntries[0]?.version ?? '1.0.1'
+  const currentVersion = updateState?.currentVersion ?? changelogEntries[0]!.version
 
   return <DesktopContext.Provider value={{
     state, updateState, checkForUpdates,
     openCapture: () => setCapture(true),
     openShareCard: setShare,
+    shareDocument: page => setShare({
+      title: page.title, markdown: richDocToMarkdown(page.content, page.plainText),
+      tags: page.tags.map(tag => tag.name), updatedAt: page.updatedAt, wordCount: page.wordCount
+    }),
     openSettings: (section = 'appearance') => {
       setUpdatePromptOpen(false)
       setPanel(section)
@@ -234,7 +240,7 @@ export interface DesktopCommandsProps {
 
 /** Place in the existing cmdk list. The shell remains the sole owner of ⌘K. */
 export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, onError }: DesktopCommandsProps) {
-  const { state, openCapture, openShareCard, openSettings, openChangelog, checkForUpdates } = useDesktop()
+  const { state, openCapture, shareDocument, openSettings, openChangelog, checkForUpdates } = useDesktop()
   const page = usePage()
   const commands = pluginCommands(state.plugins)
   function select(run: () => void | Promise<void>) {
@@ -249,12 +255,10 @@ export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, 
         <Feather size={16} /><span className="grow">闪念速记</span>
         <kbd>{shortcutKeys(state.preferences.quickCaptureShortcut, state.isMac).join(state.isMac ? '' : '+')}</kbd>
       </Command.Item>
-      {page && <Command.Item value="分享为长图" keywords={['分享卡片', '复制图片', '保存 PNG', 'share', 'card', 'image']}
-        onSelect={() => select(() => openShareCard({
-          title: page.title, markdown: richDocToMarkdown(page.content, page.plainText),
-          tags: page.tags.map(tag => tag.name), updatedAt: page.updatedAt, wordCount: page.wordCount
-        }))}>
-        <Images size={16} /><span className="grow">分享为长图</span>
+      {page && page.kind !== 'folder' && <Command.Item value="生成精美分享卡片…"
+        keywords={['分享为长图', '分享卡片', '复制图片', '保存 PNG', 'share', 'card', 'image']}
+        onSelect={() => select(() => shareDocument(page))}>
+        <Images size={16} /><span className="grow">生成精美分享卡片…</span>
       </Command.Item>}
       <Command.Item value="检查软件更新" keywords={['update', 'upgrade', 'version', '检查更新', '版本']}
         onSelect={() => select(() => { openSettings('updates'); void checkForUpdates() })}>

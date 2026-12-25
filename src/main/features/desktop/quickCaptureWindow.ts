@@ -76,6 +76,7 @@ export function createQuickCaptureWindow(options: QuickCaptureWindowOptions = {}
     minimizable: false, maximizable: false, autoHideMenuBar: true, hasShadow: true,
     ...(mac && { type: 'panel', vibrancy: 'popover' as const, visualEffectState: 'active' as const }),
     webPreferences: {
+      additionalArguments: ['--hjm-quick-capture'],
       preload: options.preloadPath ?? join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true
     }

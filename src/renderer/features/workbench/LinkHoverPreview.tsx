@@ -91,11 +91,12 @@ export function useLinkHoverPreview({ docId, loadPreview, onOpen }: LinkHoverOpt
     onMouseEnter: session.keepAlive, onMouseLeave: session.leave, onFocus: session.keepAlive, onBlur: session.leave,
     onClick: activate, onKeyDown: keyDown
   }
-  return { referenceProps, floatingProps, preview, dismiss, dismissed }
+  const portal = refs.domReference.current?.closest<HTMLElement>('[role="dialog"]') ?? undefined
+  return { referenceProps, floatingProps, preview, dismiss, dismissed, portal }
 }
 
 export function LinkHoverPreview({ children, className, ...options }: LinkHoverPreviewProps) {
-  const { referenceProps, floatingProps, preview, dismissed } = useLinkHoverPreview(options)
+  const { referenceProps, floatingProps, preview, dismissed, portal } = useLinkHoverPreview(options)
   const { reduced, spring } = useWorkbenchMotion()
   const data = preview?.status === 'ready' ? preview.data : null
   return <>
@@ -103,7 +104,7 @@ export function LinkHoverPreview({ children, className, ...options }: LinkHoverP
       {children}{!className && <ArrowUpRight size={11} aria-hidden />}
     </span>
     {!dismissed && <AnimatePresence key={options.docId}>
-      {preview && <FloatingPortal key={preview.docId}>
+      {preview && <FloatingPortal key={preview.docId} root={portal}>
         <motion.div {...floatingProps} className="wb-link-card wb-reading-glass"
           aria-label={data ? '打开 ' + displayTitle(data.title) : '文档预览'}
           initial={reduced ? false : { opacity: 0, scale: .97, y: 4 }} animate={{ opacity: 1, scale: 1, y: 0 }}

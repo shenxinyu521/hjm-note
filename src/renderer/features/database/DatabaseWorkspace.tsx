@@ -131,6 +131,7 @@ function Commands({ commands, close }: { commands: DatabaseCommand[]; close: () 
 function Surface({ session, source, mode = 'standalone', initialViewId, renderRowDocument, onOpenDocument, onOpenFull,
   onOpenUrl, onViewChange, registerCommands }: DatabaseWorkspaceProps & { session: DatabaseSession; source: DatabaseDetail }) {
   const [active, setActive] = useState(initialViewId)
+  useEffect(() => setActive(initialViewId), [initialViewId])
   const [peekId, peek] = useState<string | null>(null)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [property, setProperty] = useState<DatabaseProperty | 'new'>()

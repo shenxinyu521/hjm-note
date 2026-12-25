@@ -82,16 +82,15 @@ export function useDocumentNavigation(editor: Editor, blockId: string | null | u
   const active = useRef(session.active)
   active.current = session.active
   useLayoutEffect(() => {
-    const scroller = editor.view.dom.closest('.stage-scroll') ?? window
+    // DocumentStage shares its measured scrollspy with the rail and inspector.
+    if (editor.view.dom.closest('.stage-scroll')) return
+    const scroller = window
     let frame = 0
     function scroll() {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         if (editor.isDestroyed) return
-        const atEnd = scroller instanceof Element && scroller.scrollTop > 0 &&
-          scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1
-        const edge = atEnd ? scroller.getBoundingClientRect().bottom :
-          (scroller instanceof Element ? scroller.getBoundingClientRect().top : 0) + 72
+        const edge = 72
         const heading = session.headings.current.findLast(item => {
           const dom = editor.view.nodeDOM(item.position)
           return dom instanceof Element && !dom.closest('[inert]') && dom.getBoundingClientRect().top <= edge

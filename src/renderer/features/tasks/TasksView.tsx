@@ -102,7 +102,9 @@ function preview(data: TasksOverview, change: Change): TasksOverview {
 }
 
 function Inbox({ api, onOpenDocument, onDocumentChanged, registerCommands }: TasksViewProps & { api: TasksApi }) {
-  const [snapshot, setSnapshot] = useState<TasksOverview>()
+  const [local, setSnapshot] = useState<TasksOverview>()
+  const shared = useWorkspace(state => api === window.hjmnote.tasks ? state.tasksOverview : undefined)
+  const snapshot = shared ?? local
   const [data, project] = useOptimistic(snapshot ?? empty, preview)
   const [pending, start] = useTransition()
   const [filter, setFilter] = useState<Filter>('今日')
@@ -120,6 +122,8 @@ function Inbox({ api, onOpenDocument, onDocumentChanged, registerCommands }: Tas
   const refresh = useCallback(async () => {
     const version = ++request.current
     try {
+      const workspace = useWorkspace.getState()
+      if (workspace.status && api === window.hjmnote.tasks) return await workspace.refreshTasks()
       const next = await api.list()
       if (version === request.current) startTransition(() => setSnapshot(next))
     } catch (reason) { if (version === request.current) report(reason) }
@@ -156,13 +160,15 @@ function Inbox({ api, onOpenDocument, onDocumentChanged, registerCommands }: Tas
       if (owner !== useWorkspace.getState().status?.activeVault.id) return
       try {
         const sync = onDocumentChanged ?? (workspace.status ? workspace.refreshLibrary : undefined)
-        await Promise.all([refresh(), sync?.(docId)])
+        // The workspace refresh already rebuilds the shared task snapshot.
+        if (api === window.hjmnote.tasks && sync === workspace.refreshLibrary) await sync(docId)
+        else await Promise.all([refresh(), sync?.(docId)])
       } catch {
         // The transaction is committed. Restoring a draft could cause a duplicate on retry.
         setError('待办已保存，原文刷新失败。请重新打开文档。')
       }
     })
-  }, [project, refresh, onDocumentChanged])
+  }, [api, project, refresh, onDocumentChanged])
   const roll = useCallback(() => save({ kind: 'roll' }, async () =>
     (await api.rolloverYesterday()).dailyDocId), [api, save])
   const canRoll = data.yesterdayRolloverCount > 0
@@ -261,8 +267,7 @@ function Inbox({ api, onOpenDocument, onDocumentChanged, registerCommands }: Tas
 }
 
 export function TasksView(props: TasksViewProps) {
-  const host: { tasks?: TasksApi } & typeof window.hjmnote = window.hjmnote
-  const api = props.api ?? host?.tasks
+  const api = props.api ?? window.hjmnote.tasks
   const vaultId = useWorkspace(state => state.status?.activeVault.id)
   const reduced = useReducedMotion()
   if (!api) return <p role="status" className="tasks-empty">待办服务尚未连接</p>

@@ -89,12 +89,21 @@ describe('QuickCaptureService', () => {
     expect(first).toMatchObject({ title: localDateKey(), target: 'daily', appendedAt: Date.now() })
     const day = manager.documents.get(first.docId)!
     expect(day.plainText).toContain('## 今日记录')
-    expect(day.plainText.endsWith('- **08:05** 开始 [[知行计划]] #学习 #思考')).toBe(true)
+    expect(day.plainText).toContain('- **08:05** 开始 [[知行计划]] #学习 #思考\n## 想法与灵感')
+    const list = day.content.content.find(node => node.type === 'bulletList')!
+    expect(list.content).toHaveLength(1)
     expect(manager.documents.get(dest.id)!.backlinks.map(doc => doc.id)).toContain(first.docId)
     const second = handlers['desktop:quickCapture']({ target: 'daily', content: 'SecondCapture\r\n下一行', tagNames: ['学习'] })
     expect(second.docId).toBe(first.docId)
     const updated = manager.documents.get(first.docId)!
-    expect(updated.plainText).toBe(day.plainText + '\n- **08:05** SecondCapture\n下一行 #学习')
+    expect(updated.plainText).toBe(day.plainText.replace('## 想法与灵感',
+      '- **08:05** SecondCapture\n下一行 #学习\n## 想法与灵感'))
+    const lists = updated.content.content.filter(node => node.type === 'bulletList')
+    expect(lists).toHaveLength(1)
+    expect(lists[0]!.attrs?.blockId).toBe(list.attrs?.blockId)
+    expect(lists[0]!.content).toHaveLength(2)
+    expect(lists[0]!.content![0]).toEqual(list.content![0])
+    expect(updated.plainText.split('## 明日计划')[1]!.trim()).toBe('')
     expect(updated.tags.map(tag => tag.name).sort()).toEqual(['日记', '学习', '思考'].sort())
     expect(manager.search.query('SecondCapture')[0]?.id).toBe(first.docId)
     for (const table of indexes) {
@@ -102,6 +111,31 @@ describe('QuickCaptureService', () => {
     }
     vi.setSystemTime(new Date(2036, 4, 4, 0, 1))
     expect(capture.submitQuickCapture({ target: 'daily', content: '新的一天' }).docId).not.toBe(first.docId)
+  })
+
+  it('merges into the last list after subordinate headings, stopping at a higher heading', () => {
+    const day = manager.documents.listTree().find(doc => doc.dailyKey === localDateKey())!
+    const content = markdownToRichDoc('## **今日记录**\n### 晨间\n- **保留**\n# 想法与灵感\n## 明日计划\n- 明天')
+    const old = saveRichContent(manager, { docId: day.id, content, plainText: extractPlainTextFromDoc(content) })
+    for (const text of ['速记甲', '速记乙']) submitQuickCapture(manager, { target: 'daily', content: text })
+    const saved = manager.documents.get(day.id)!
+    expect(saved.plainText).toMatch(/### 晨间\n- \*\*保留\*\*\n- .*速记甲\n- .*速记乙\n# 想法与灵感\n## 明日计划\n- 明天$/)
+    expect(saved.blocks.map(block => block.id)).toEqual(old.blocks.map(block => block.id))
+    expect(saved.blocks.slice(3)).toEqual(old.blocks.slice(3))
+    expect(saved.content.content[2]!.content).toHaveLength(3)
+    expect(saved.content.content[2]!.content![0]).toEqual(content.content![2]!.content![0])
+  })
+
+  it('falls back to the document end if the daily heading is missing or only appears in a nested block', () => {
+    const day = manager.documents.listTree().find(doc => doc.dailyKey === localDateKey())!
+    const content = markdownToRichDoc('> 今日记录\n## 自定义\n- 原条目')
+    content.content![0]!.content![0]!.type = 'heading'
+    saveRichContent(manager, { docId: day.id, content, plainText: extractPlainTextFromDoc(content) })
+    submitQuickCapture(manager, { target: 'daily', content: '末尾速记' })
+    const result = manager.documents.get(day.id)!
+    expect(result.plainText).toMatch(/## 自定义\n- 原条目\n- .*末尾速记$/)
+    expect(result.content.content).toHaveLength(3)
+    expect(result.content.content.at(-1)?.content).toHaveLength(2)
   })
 
   it('reuses the active inbox and creates a replacement without reviving a trashed one', () => {

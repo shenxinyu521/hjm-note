@@ -5,13 +5,16 @@ import { uuidv7 } from '../../shared/ids'
 import { defaultSettings, themes, type AppSettings, type CreateDocumentInput, type DocumentDetail,
   type DocumentSummary, type TagWithCount, type UpdateDocumentInput, type VaultStatus } from '../../shared/types'
 import { findLeaf, listLeaves, type MoveDocumentInput, type PaneTab } from '../../shared/contracts/workbench'
-import type { OutlineHeading, SaveRichDocumentInput } from '../../shared/contracts/editor'
+import type { TasksOverview } from '../../shared/contracts/tasks'
+import type { OutlineHeading, ProseMirrorNode, SaveRichDocumentInput } from '../../shared/contracts/editor'
 import { defaultViewport, type CanvasSummary } from '../../shared/contracts/canvas'
 import type { DatabaseSummary } from '../../shared/contracts/database'
 import type { DatabaseSession } from '../../shared/formula/databaseSession'
 import type { MenuCommand } from '../../shared/ipc'
 import { CanvasSession } from '../features/canvas/session'
 import type { CanvasCommand } from '../features/canvas'
+import type { TaskCommand } from '../features/tasks'
+import { openFind } from '../features/editor/extensions/FindReplaceExtension'
 import type { DatabaseCommand } from '../features/database'
 import { notifyKnowledgeChanged } from '../features/knowledge/client'
 import { persistSplitLayout, useSplitStore } from '../features/workbench/splitStore'
@@ -20,7 +23,7 @@ import { documentTab, isTreePage, reconcileLayout, selectedTab } from './workspa
 import { SaveQueue, type SaveState } from './saveQueue'
 
 export type PaletteMode = 'palette' | 'switcher' | 'all' | 'favorites' | 'tag' | 'boards'
-export type Modal = PaletteMode | 'search' | 'vault' | 'templates' | 'saveTemplate' | 'preferences'
+export type Modal = PaletteMode | 'cover' | 'search' | 'vault' | 'templates' | 'saveTemplate' | 'preferences'
   | 'history' | 'checkpoint' | 'import' | 'document' | 'backup'
 export type Panel = 'outline' | 'links' | 'info' | 'history'
 
@@ -43,6 +46,11 @@ interface Workspace {
   activeId: string | null
   editing: boolean
   focus: boolean
+  typewriterMode: boolean
+  tasksOverview?: TasksOverview
+  taskCommands: TaskCommand[]
+  refreshTasks: () => Promise<void>
+  registerTaskCommands: (commands: TaskCommand[]) => () => void
   panel: Panel
   headings: OutlineHeading[]
   activeHeading: string | null
@@ -56,6 +64,7 @@ interface Workspace {
   initialize: () => Promise<void>
   open: (id: string, replace?: boolean, blockId?: string) => Promise<void>
   navigate: (id: string, blockId?: string) => void
+  openInRightSplit: (id: string) => Promise<void>
   load: (id: string) => Promise<DocumentDetail | undefined>
   closeTab: (id: string) => void
   scrollPosition: (tabId: string) => number
@@ -94,6 +103,7 @@ const initial = {
   status: null, isMac: true, settings: defaultSettings, docs: [], databases: [], tags: [], details: {}, saves: {},
   canvases: [], canvasCommands: [], canvasSaving: false, canvasError: null,
   tabs: [], activeTab: undefined, activeId: null, editing: false, focus: false, panel: 'outline' as Panel,
+  typewriterMode: false, tasksOverview: undefined, taskCommands: [],
   headings: [], activeHeading: null, jump: null, editor: null, databaseCommands: [],
   modal: null, target: null, busy: false, error: null
 }
@@ -110,6 +120,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
   let persistence: ReturnType<typeof persistSplitLayout> | undefined
   let metadataRequest = 0
   let libraryRequest = 0
+  let tasksRequest = 0
   let navigation = 0
   let generation = 0
   const report = (reason: unknown) => set({ error: message(reason) })
@@ -119,6 +130,32 @@ export const useWorkspace = create<Workspace>((set, get) => {
     const done = () => { operations.delete(task) }
     void task.then(done, done)
     return task
+  }
+
+  async function refreshTasks() {
+    if (!get().status) return
+    const owner = generation
+    const request = ++tasksRequest
+    try {
+      const tasksOverview = await api.tasks.list()
+      if (owner === generation && request === tasksRequest) set({ tasksOverview })
+    } catch (error) {
+      if (owner === generation && request === tasksRequest) report(error)
+    }
+  }
+
+  function registerTaskCommands(taskCommands: TaskCommand[]) {
+    set({ taskCommands })
+    return () => { if (get().taskCommands === taskCommands) set({ taskCommands: [] }) }
+  }
+
+  function refreshTaskSource(doc: DocumentDetail) {
+    // Plain typing on a non-task page must not rescan the whole vault.
+    function hasTasks(node: ProseMirrorNode): boolean {
+      return node.type === 'taskItem' || !!node.content?.some(hasTasks)
+    }
+    if (doc.content.content.some(hasTasks) || /\[[ xX]\]/.test(doc.plainText) ||
+        get().tasksOverview?.items.some(item => item.docId === doc.id)) void refreshTasks()
   }
 
   async function refreshMetadata() {
@@ -156,6 +193,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
     if (document) {
       void refreshMetadata()
       notifyKnowledgeChanged()
+      refreshTaskSource(document)
       if (document.kind === 'database_row') refreshRows()
     }
   })
@@ -179,7 +217,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
       if (!tabs.includes(id) && !queue.hasChanges(id)) delete details[id]
     }
     set({ activeTab, activeId, tabs, details, ...(changed && {
-      editing: false, jump: null, activeHeading: null, headings: [], editor: null, databaseCommands: [], canvasCommands: [],
+      editing: false, jump: null, activeHeading: null, headings: [], editor: null, databaseCommands: [], canvasCommands: [], taskCommands: [],
       ...(activeTab?.kind === 'graph' && { panel: 'links' as const })
     }) })
   })
@@ -204,6 +242,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
       useSplitStore.setState(layout)
       persistence = persistSplitLayout(useSplitStore, vaultId, api.workbench, report, undefined, true)
       set({ status, docs, databases, canvases, tags, settings, isMac: platform.isMac, busy: false })
+      void refreshTasks()
     } catch (error) {
       set({ busy: false })
       report(error)
@@ -254,6 +293,15 @@ export const useWorkspace = create<Workspace>((set, get) => {
     if (blockId) set({ jump: { blockId } })
   }
 
+  async function openInRightSplit(id: string) {
+    if (get().busy) return
+    const request = ++navigation
+    const page = get().details[id] ?? await load(id)
+    if (!page || request !== navigation || get().busy || page.deletedAt !== null) return
+    const state = split()
+    state.split('horizontal', state.activePaneId, documentTab(page))
+  }
+
   function closeTab(id: string) {
     if (get().busy) return
     const state = split()
@@ -270,7 +318,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
     newPages.set(id, input)
     set(state => ({ docs: [...docs, toSummary(page)], details: { ...state.details, [id]: page } }))
     select(documentTab(page))
-    set({ editing: true })
+    set({ editing: page.kind !== 'folder' })
     queue.enqueue(id, {})
     await queue.flush(id)
   }
@@ -283,10 +331,11 @@ export const useWorkspace = create<Workspace>((set, get) => {
 
   function acceptPage(doc: DocumentDetail, openPage = false) {
     remember(doc)
+    refreshTaskSource(doc)
     if (doc.kind === 'database_row') refreshRows()
     if (openPage) {
       select(documentTab(doc))
-      set({ editing: true })
+      set({ editing: doc.kind !== 'folder' })
     }
     void refreshMetadata()
     notifyKnowledgeChanged()
@@ -330,6 +379,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
     })
     void refreshMetadata()
     notifyKnowledgeChanged()
+    return refreshTasks()
   }
 
   // Refresh summaries without resetting tabs or scroll positions. For an already
@@ -341,11 +391,16 @@ export const useWorkspace = create<Workspace>((set, get) => {
       api.documents.listTree(true), api.databases.list(), capturedId ? api.documents.get(capturedId) : undefined
     ])
     if (owner !== generation) return
+    let tasks: Promise<void> | undefined
     if (request === libraryRequest) {
       set({ databases })
-      replaceTree(rows)
+      tasks = replaceTree(rows)
     }
-    if (captured && captured.deletedAt === null) remember(captured)
+    if (captured && captured.deletedAt === null) {
+      remember(captured)
+      if (captured.kind === 'database_row') refreshRows()
+    }
+    await tasks
   }
 
   async function move(input: MoveDocumentInput) {
@@ -586,11 +641,28 @@ export const useWorkspace = create<Workspace>((set, get) => {
     showModal(null)
     switch (command) {
       case 'palette': case 'search': case 'switcher': case 'vault': case 'templates': return showModal(command)
-      case 'saveTemplate': if (activeId) showModal('saveTemplate', activeId); break
+      case 'saveTemplate': if (activeId && active?.kind !== 'folder') showModal('saveTemplate', activeId); break
       case 'new': void createDoc(); break
+      case 'newFolder': void createDoc({ kind: 'folder' }); break
+      case 'tasks': select({ kind: 'tasks', id: 'tasks', refId: 'tasks', title: '今日与待办' }); break
+      case 'find': {
+        const { editor } = get()
+        if (editor) openFind(editor)
+        break
+      }
+      case 'typewriter': {
+        if (!active || active.kind === 'folder') break
+        const enabled = !get().typewriterMode || !get().editing
+        set({ editing: true, typewriterMode: enabled })
+        requestAnimationFrame(() => {
+          const { editor, activeId: current } = get()
+          if (current === activeId && editor && !editor.isDestroyed && editor.isEditable) editor.view.focus()
+        })
+        break
+      }
       case 'child': if (active && isTreePage(active)) void createDoc({ parentId: active.id }); break
       case 'edit': {
-        if (!activeId) break
+        if (!activeId || active?.kind === 'folder') break
         const editing = !get().editing
         set({ editing })
         if (editing) queueMicrotask(() => {
@@ -643,11 +715,11 @@ export const useWorkspace = create<Workspace>((set, get) => {
   }
 
   return {
-    ...initial, initialize, open, load, navigate: (id, blockId) => { void open(id, false, blockId) },
+    ...initial, initialize, open, openInRightSplit, load, navigate: (id, blockId) => { void open(id, false, blockId) },
     scrollPosition: id => positions.get(id) ?? 0,
     rememberScroll: (id, top) => { positions.set(id, top) },
     closeTab, createDoc, acceptPage, createLinkedPage, selectDate, move, replaceTree, openDatabase, selectDatabaseView,
-    refreshLibrary, openCanvas, canvasSession, registerCanvas, registerCanvasCommands,
+    refreshLibrary, refreshTasks, registerTaskCommands, openCanvas, canvasSession, registerCanvas, registerCanvasCommands,
     registerCommands, registerDatabase, patch, saveRich, savePage: id => { void queue.flush(id) },
     trash, updateSettings, flush, switchVault, showModal, run
   }

@@ -122,7 +122,10 @@ describe('quick captures in a local vault', () => {
     const updated = manager.documents.get(photo.docId)!
     expect(updated.blocks[0]!.id).toBe(firstBlock)
     expect(updated.tags.map(tag => tag.name)).toContain('纪实')
-    expect(updated.content.content.slice(-2).map(node => node.attrs?.alt)).toEqual(['截图.png', '高清.png'])
+    const end = target === 'daily' ? updated.content.content.findIndex(node =>
+      node.type === 'heading' && node.content?.[0]?.text === '想法与灵感') : updated.content.content.length
+    expect(end).toBeGreaterThan(1)
+    expect(updated.content.content.slice(end - 2, end).map(node => node.attrs?.alt)).toEqual(['截图.png', '高清.png'])
     expect(updated.plainText).toContain('PhotoCapture [[本地图册]] #纪实\n![截图.png](hjm-asset://')
     expect(manager.documents.get(dest.id)!.backlinks.map(doc => doc.id)).toContain(photo.docId)
     for (const table of ['documents_fts_unicode', 'documents_fts_trigram']) {
@@ -131,8 +134,12 @@ describe('quick captures in a local vault', () => {
     }
     submitQuickCapture(manager, { target, content: '下一条' })
     const later = manager.documents.get(initial.docId)!
-    expect(later.plainText.startsWith(updated.plainText + '\n')).toBe(true)
-    expect(later.content.content.slice(0, -1)).toEqual(updated.content.content)
+    expect(later.content.content[end]!.type).toBe('bulletList')
+    expect(later.content.content.filter((_, index) => index !== end)).toEqual(updated.content.content)
+    if (target === 'daily') {
+      expect(later.plainText).toMatch(/!\[高清.png\].*\n- .*下一条\n## 想法与灵感/)
+      expect(later.plainText.split('## 明日计划')[1]!.trim()).toBe('')
+    } else expect(later.plainText.startsWith(updated.plainText + '\n')).toBe(true)
   })
 
   it('preserves a rich inbox and its formatted blocks in the Markdown mirror', () => {

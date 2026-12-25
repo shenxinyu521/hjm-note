@@ -98,7 +98,7 @@
   box-shadow: var(--shadow-highlight), 0 8px 20px -8px color-mix(in oklch, var(--text-primary) 16%, transparent);
 }
 .wb-mini-cover { display: block; overflow: hidden; flex: none; height: 52px; }
-.wb-mini-cover :is(.mountains, img) {
+.wb-mini-cover :is(svg, img) {
   display: block;
   width: 100%;
   height: 100%;
@@ -305,7 +305,15 @@
 .wb-link-body .wb-mini-cover { margin: -16px -16px 14px; height: 68px; }
 .wb-link-heading { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
 .wb-link-heading strong { font: 600 16px/1.45 var(--font-sans); }
-.wb-link-body p { margin-block: 12px; white-space: pre-wrap; }
+.wb-link-body p {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-block: 12px;
+  white-space: pre-wrap;
+}
+.wb-link-body:has(.wb-mini-cover) p { -webkit-line-clamp: 4; }
 .wb-link-body .wb-tag-strip { margin-bottom: 10px; }
 .wb-link-hint {
   position: sticky;

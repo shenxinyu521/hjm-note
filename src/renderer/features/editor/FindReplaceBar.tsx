@@ -10,7 +10,7 @@ import {
 } from './extensions/FindReplaceExtension'
 import { editorScroller, revealBlock, scrollBehavior } from './navigation'
 
-export function FindReplaceBar({ editor }: { editor: Editor }) {
+export function FindReplaceBar({ editor, onRequestEdit }: { editor: Editor; onRequestEdit?: () => void }) {
   const { mode, query, caseSensitive, index, count, focusRequest, scrollRequest, editable } = useEditorState({
     editor, selector: ({ editor }) => {
       const { mode, query, caseSensitive, index, matches, focusRequest, scrollRequest } = findState(editor.state)
@@ -53,6 +53,7 @@ export function FindReplaceBar({ editor }: { editor: Editor }) {
       if (!find && event.key !== 'Escape') return
       if (event.defaultPrevented || editor.isDestroyed || isComposing(event) || composing.current || editor.view.composing) return
       const target = event.target
+      if (target instanceof Element && target.closest('.db-workspace')) return
       const inside = target instanceof Element && (host?.contains(target) || refs.floating.current?.contains(target))
       // A newly opened page may have no focused control. Only the active
       // document (never a second split or a background card) owns that key.
@@ -61,7 +62,7 @@ export function FindReplaceBar({ editor }: { editor: Editor }) {
       if (find) {
         event.preventDefault()
         event.stopPropagation()
-        openFind(editor, event.altKey)
+        openFind(editor, event.altKey, onRequestEdit)
       } else if (findState(editor.state).mode && target instanceof Node && root.contains(target)) {
         event.preventDefault()
         event.stopPropagation()
@@ -70,7 +71,7 @@ export function FindReplaceBar({ editor }: { editor: Editor }) {
     }
     document.addEventListener('keydown', shortcut, true)
     return () => document.removeEventListener('keydown', shortcut, true)
-  }, [editor, refs])
+  }, [editor, refs, onRequestEdit])
 
   useLayoutEffect(() => {
     if (!mode) return
@@ -86,11 +87,10 @@ export function FindReplaceBar({ editor }: { editor: Editor }) {
   }, [editor, mode, refs])
   useLayoutEffect(() => {
     if (!mode || !isPositioned) return
-    const frame = requestAnimationFrame(() => {
-      input.current?.focus({ preventScroll: true })
-      input.current?.select()
-    })
-    return () => cancelAnimationFrame(frame)
+    // The positioned portal is already mounted. A deferred focus here can
+    // steal the user's first keystroke from the newly expanded replace field.
+    input.current?.focus({ preventScroll: true })
+    input.current?.select()
   }, [focusRequest, isPositioned, mode])
   useLayoutEffect(() => {
     if (!mode || !scrollRequest) return
@@ -157,9 +157,11 @@ export function FindReplaceBar({ editor }: { editor: Editor }) {
             }
           }}>
           <div className="ed-find-row">
-            {editable && <ToolButton icon={ChevronRight} label={replacing ? '收起替换' : '展开替换'}
+            {(editable || onRequestEdit) && <ToolButton icon={ChevronRight} label={replacing ? '收起替换' : '展开替换'}
               aria-expanded={replacing} className="ed-find-expand" onClick={() => {
-                if (!composing.current) editor.view.dispatch(findTransaction(editor.state, { type: 'open', replace: !replacing }))
+                if (composing.current) return
+                if (!editable) onRequestEdit?.()
+                editor.view.dispatch(findTransaction(editor.state, { type: 'open', replace: !replacing }))
               }} />}
             <label className="ed-find-input">
               <input ref={input} aria-label="查找" placeholder="查找" spellCheck={false} value={preedit ?? query}

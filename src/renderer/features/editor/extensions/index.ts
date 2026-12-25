@@ -3,7 +3,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Typography from '@tiptap/extension-typography'
 import Placeholder from '@tiptap/extension-placeholder'
 import Highlight from '@tiptap/extension-highlight'
-import TaskItem from '@tiptap/extension-task-item'
+import { MarkdownTaskItem } from './MarkdownTaskItem'
 import TaskList from '@tiptap/extension-task-list'
 import { Table } from '@tiptap/extension-table'
 import { columnResizing } from '@tiptap/pm/tables'
@@ -58,7 +58,13 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
       placeholder: ({ editor, node, pos }) => {
         if (node.type.name === 'heading') return '标题'
         if (node.type.name !== 'paragraph') return ''
-        switch (editor.state.doc.resolve(pos).parent.type.name) {
+        // TipTap computes placeholder decorations for the incoming transaction
+        // while editor.state may still describe the shorter previous document.
+        const { doc } = editor.state
+        if (pos >= doc.content.size || doc.nodeAt(pos) !== node) {
+          return node.attrs.blockId ? '写下你的想法，或输入 / 插入块' : ''
+        }
+        switch (doc.resolve(pos).parent.type.name) {
           case 'doc': return '写下你的想法，或输入 / 插入块'
           case 'callout': return '添加提示…'
           case 'toggleBlock': return '添加折叠内容…'
@@ -70,7 +76,7 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
       includeChildren: true, showOnlyCurrent: true
     }),
     Highlight.configure({ multicolor: true }),
-    TaskList, TaskItem.configure({ nested: true, a11y: { checkboxLabel: node => '待办事项 ' + node.textContent } }),
+    TaskList, MarkdownTaskItem.configure({ nested: true, a11y: { checkboxLabel: node => '待办事项 ' + node.textContent } }),
     CalloutNode, ToggleNode, ColumnsNode, ColumnNode, CodeBlockNode,
     MathInlineNode, MathBlockNode, MermaidBlockNode,
     ResizableTable.configure({ resizable: true, allowTableNodeSelection: true, cellMinWidth: 68, handleWidth: 6 }),

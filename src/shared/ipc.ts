@@ -1,3 +1,4 @@
+import type { TasksIpcContract } from './contracts/tasks'
 import type { CanvasIpcContract } from './contracts/canvas'
 import type { PortabilityIpcContract, ExportFormat } from './contracts/portability'
 import type { DesktopIpcContract, DesktopWindowApi, UpdateState } from './contracts/desktop'
@@ -14,10 +15,11 @@ export type MenuCommand =
   | 'new' | 'child' | 'closeTab' | 'nextTab' | 'previousTab' | 'save' | 'palette' | 'switcher'
   | 'search' | 'sidebar' | 'inspector' | 'focus' | 'vault' | 'daily' | 'favorite' | 'theme' | 'edit'
   | 'splitRight' | 'splitDown' | 'graph' | 'templates' | 'saveTemplate' | 'newDatabase' | 'trashView'
+  | 'newFolder' | 'tasks' | 'find' | 'typewriter'
   | 'newCanvas' | 'history' | 'transfer' | 'quickCapture' | 'preferences'
 
 export interface IpcContract extends EditorIpcContract, WorkbenchIpcContract, KnowledgeIpcContract,
-  DatabaseIpcContract, CanvasIpcContract, PortabilityIpcContract, DesktopIpcContract {
+  TasksIpcContract, DatabaseIpcContract, CanvasIpcContract, PortabilityIpcContract, DesktopIpcContract {
   'portability:openSaveDialog': (filename: string, format: ExportFormat) => string | null
   'window:openQuickCapture': () => void
   'window:hideQuickCapture': () => void
@@ -58,6 +60,7 @@ export const appEvents = {
 } as const
 
 export interface HjmNoteApi {
+  tasks: ApiGroup<'tasks'>
   canvases: ApiGroup<'canvases'>
   history: ApiGroup<'history'>
   portability: ApiGroup<'portability'>

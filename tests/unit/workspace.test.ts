@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { activate, branchIds, closeTabs, draft, placeholder, toSummary } from '../../src/renderer/stores/documentState'
+import { createPreviewLoader, previewTarget } from '../../src/renderer/features/workbench/linkPreview'
 import { documentTab, isTreePage, reconcileLayout, selectedTab } from '../../src/renderer/stores/workspaceLayout'
 import { createInitialLayout, listLeaves, openTabInPane, splitPane, workbenchLayoutSchema } from '../../src/shared/contracts/workbench'
 import { markdownToRichDoc } from '../../src/shared/contracts/editor'
@@ -163,6 +164,21 @@ it('opens the first visible tree page while still allowing full row documents in
   expect(selectedTab(restored)?.refId).toBe(row.id)
 })
 
+it('includes folder tabs, prefers an ordinary page on first open and restores the tasks tab', () => {
+  const folder = placeholder({ title: '笔记夹', kind: 'folder' }, [], [])
+  const page = placeholder({ title: '笔记', parentId: folder.id }, [], [])
+  const daily = placeholder({ kind: 'daily' }, [], [])
+  const docs = [folder, daily, page]
+  expect(docs.filter(isTreePage)).toEqual(docs)
+  expect(selectedTab(reconcileLayout(null, docs, []))?.refId).toBe(page.id)
+  expect(selectedTab(reconcileLayout(null, [folder], []))).toBeUndefined()
+  const root = createInitialLayout(documentTab(folder))
+  const layout = openTabInPane(root, root.id, { kind: 'tasks', id: 'tasks', refId: 'tasks' })
+  const restored = reconcileLayout(workbenchLayoutSchema.parse({ layout, activePaneId: root.id }), docs, [])
+  expect(selectedTab(restored)).toMatchObject({ kind: 'tasks', title: '今日与待办' })
+  expect(listLeaves(restored.layout)[0]?.tabs[0]).toEqual(documentTab(folder))
+})
+
 it('updates both copies of a title without changing tab IDs and prunes only invalid branches', () => {
   const a = placeholder({ title: 'A' }, [], [])
   const b = placeholder({ title: 'B' }, [], [])
@@ -229,4 +245,55 @@ it('keeps the newest rich draft and metadata together through a failed close and
   expect(await queue.flushAll()).toBe(true)
   expect(persist).toHaveBeenLastCalledWith(page.id, { title: '先写标题', rich })
   expect(queue.hasChanges(page.id)).toBe(false)
+})
+
+it('resolves wiki titles locally and caches only live previews for the current document snapshot', async () => {
+  const first = placeholder({ title: 'Café', plainText: '初稿' }, [], [])
+  const other = placeholder({ title: 'Café' }, [], [])
+  const deleted = { ...first, deletedAt: 123 }
+  expect(previewTarget([other, first], undefined, ' CAFE\u0301 ')).toBe(first.id < other.id ? first : other)
+  expect(previewTarget([first, other], other.id, '旧标题')).toBe(other)
+  expect(previewTarget([deleted], first.id)).toBeUndefined()
+  const get = vi.fn(async () => first).mockRejectedValueOnce(new Error('读取失败'))
+  const load = createPreviewLoader(get)
+  await expect(load(first)).rejects.toThrow('读取失败')
+  const preview = await load(first)
+  expect(preview).toMatchObject({ title: 'Café', excerpt: '初稿' })
+  expect(preview).not.toHaveProperty('blocks')
+  expect(await load(first)).toBe(preview)
+  expect(get).toHaveBeenCalledTimes(2)
+  const edited = { ...first, revision: 2, plainText: '修订稿' }
+  get.mockResolvedValueOnce(edited)
+  expect(await load(edited)).toMatchObject({ excerpt: '修订稿' })
+  expect(get).toHaveBeenCalledTimes(3)
+  const legacy = { ...edited, revision: 3, plainText: '## 标题\n\n**阅读** [[索引|目录]] 或 [跳转](action:new)' }
+  get.mockResolvedValueOnce(legacy)
+  expect((await load(legacy))?.excerpt).toBe('标题\n阅读 目录 或 跳转')
+})
+
+it('registers /database and preserves view targets while repairing copied block IDs', async () => {
+  vi.stubGlobal('window', { hjmnote: {} })
+  try {
+    const { getSchema } = await import('@tiptap/react')
+    const { EditorState } = await import('@tiptap/pm/state')
+    const { createBaseExtensions, BlockIdExtension } = await import('../../src/renderer/features/editor/extensions')
+    const { EmbeddedDatabaseExtension } = await import('../../src/renderer/features/editor/EmbeddedDatabaseExtension')
+    const { filterCommands } = await import('../../src/renderer/features/editor/commands')
+    const { uuidv7 } = await import('../../src/shared/ids')
+    const { richBlockDocSchema } = await import('../../src/shared/contracts/editor')
+    expect(filterCommands('database').map(item => item.slice(0, 2))).toEqual([['database', '嵌入数据库']])
+    const schema = getSchema(createBaseExtensions([EmbeddedDatabaseExtension]))
+    const attrs = { blockId: uuidv7(), databaseId: uuidv7(), viewId: uuidv7(), title: '文献' }
+    const block = schema.nodes.embeddedDatabase!.create(attrs)
+    const extension = BlockIdExtension.config as { addProseMirrorPlugins(): import('@tiptap/pm/state').Plugin[] }
+    const state = EditorState.create({ doc: schema.node('doc', {}, [block]), plugins: extension.addProseMirrorPlugins() })
+    const next = state.apply(state.tr.insert(0, block))
+    const [copy, original] = richBlockDocSchema.parse(next.doc.toJSON()).content!
+    expect(original?.attrs).toMatchObject(attrs)
+    expect(copy?.attrs?.blockId).not.toBe(attrs.blockId)
+    expect(copy?.attrs).toMatchObject({ databaseId: attrs.databaseId, viewId: attrs.viewId })
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  }
 })

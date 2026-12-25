@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Editor } from '@tiptap/react'
 import type { OutlineHeading } from '../../shared/contracts/editor'
 import type { DocumentDetail } from '../../shared/types'
+import { EmbeddedDatabaseExtension } from '../features/editor/EmbeddedDatabaseExtension'
 import { BlockEditor } from '../features/editor'
 import { createKnowledgeExtensions } from '../features/knowledge'
 import { useWorkspace } from '../stores/workspaceStore'
@@ -24,9 +25,14 @@ interface Props {
   page: DocumentDetail
   active?: boolean
   embedded?: boolean
+  typewriterMode?: boolean
 }
 
-export function StudioEditor({ page, active = false, embedded = false }: Props) {
+function requestEdit() {
+  useWorkspace.setState({ editing: true })
+}
+
+export function StudioEditor({ page, active = false, embedded = false, typewriterMode = false }: Props) {
   const id = page.id
   const { run, saveRich, savePage, navigate, createLinkedPage } = useWorkspace.getState()
   const editable = useWorkspace(state => embedded || (active && state.editing))
@@ -34,10 +40,10 @@ export function StudioEditor({ page, active = false, embedded = false }: Props) 
   const editor = useRef<Editor | null>(null)
   const headings = useRef<OutlineHeading[]>([])
   const current = useRef<string | null>(null)
-  const extensions = useMemo(() => createKnowledgeExtensions({
+  const extensions = useMemo(() => [EmbeddedDatabaseExtension, ...createKnowledgeExtensions({
     docId: id, onOpenDocument: navigate, onCreateDocument: createLinkedPage,
     onError: error => useWorkspace.setState({ error })
-  }), [id, navigate, createLinkedPage])
+  })], [id, navigate, createLinkedPage])
   const lineIds = useMemo(() => page.blocks.map(block => block.id), [page.blocks])
 
   useLayoutEffect(() => {
@@ -60,7 +66,7 @@ export function StudioEditor({ page, active = false, embedded = false }: Props) 
     }}
     onClick={event => {
       if (embedded || editable || !editor.current || !window.getSelection()?.isCollapsed ||
-        !(event.target instanceof Element) || event.target.closest('a,button,input,[role=link]')) return
+        !(event.target instanceof Element) || event.target.closest('a,button,input,[role=link],.ed-database')) return
       const view = editor.current
       const position = view.view.posAtCoords({ left: event.clientX, top: event.clientY })
       useWorkspace.setState({ editing: true })
@@ -68,7 +74,8 @@ export function StudioEditor({ page, active = false, embedded = false }: Props) 
         if (!view.isDestroyed) view.commands.focus(position?.pos ?? 'end', { scrollIntoView: false })
       })
     }}>
-    <BlockEditor docId={id} editable={editable} initialContent={page.content} lineIds={lineIds}
+    <BlockEditor docId={id} typewriterMode={typewriterMode} editable={editable} initialContent={page.content} lineIds={lineIds}
+      onRequestEdit={active && !embedded ? requestEdit : undefined}
       fallbackMarkdown={page.plainText} extraExtensions={extensions}
       onSaveRichContent={saveRich} onFlush={savePage} onUploadAsset={window.hjmnote.assets.save}
       onGuideAction={run} scrollToBlockId={jump?.blockId} navigationKey={jump ?? undefined}
@@ -81,11 +88,11 @@ export function StudioEditor({ page, active = false, embedded = false }: Props) 
       }}
       onOutlineChange={next => {
         headings.current = next
-        if (active) useWorkspace.setState({ headings: next })
+        if (active && useWorkspace.getState().activeId === id) useWorkspace.setState({ headings: next })
       }}
       onActiveHeadingChange={blockId => {
         current.current = blockId
-        if (active) useWorkspace.setState({ activeHeading: blockId })
+        if (active && useWorkspace.getState().activeId === id) useWorkspace.setState({ activeHeading: blockId })
       }} />
   </article>
 }

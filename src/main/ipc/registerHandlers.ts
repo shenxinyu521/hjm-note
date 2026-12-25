@@ -1,5 +1,6 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { Args, Channel, Reply, Result } from '../../shared/ipc'
+import { localDateKey } from '../../shared/text'
 import { parseArgs } from '../../shared/validation'
 import type { ExportFormat } from '../../shared/contracts/portability'
 import type { DatabaseRowRecord } from '../../shared/contracts/database'
@@ -10,6 +11,7 @@ import { createPortabilityHandlers, renderHtmlToPdf, withAutomaticSnapshots } fr
 import { createDatabaseHandlers } from '../features/database'
 import { createEditorHandlers } from '../features/editor'
 import { createKnowledgeHandlers, syncDocumentLinks } from '../features/knowledge'
+import { createTaskHandlers } from '../features/tasks'
 import { createWorkbenchHandlers } from '../features/workbench'
 import type { VaultManager } from '../vault/vaultManager'
 
@@ -46,6 +48,7 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
   return {
     ...editor,
     ...workbench,
+    ...createTaskHandlers(manager),
     ...createKnowledgeHandlers(manager),
     ...databases,
     ...saves,
@@ -79,20 +82,40 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
 
 // The capture renderer shares the preload but only needs this subset of the vault API.
 const captureChannels = new Set<Channel>([
+  'tasks:list', 'tasks:toggle',
   'desktop:getPreferences', 'desktop:quickCapture', 'window:hideQuickCapture', 'window:getPlatform', 'settings:get'
 ])
 
 export function registerHandlers(ipc: IpcMain, mainContents: () => WebContents | undefined, handlers: Handlers,
   captureContents: () => WebContents | undefined = () => undefined) {
+  // Never hand the floating panel other pages' task text or let a forged
+  // location toggle a task outside today's journal.
+  const pulse: Partial<Handlers> = {
+    'tasks:list': async () => {
+      const { items } = await handlers['tasks:list']()
+      const today = localDateKey()
+      const tasks = items.filter(item => item.docKind === 'daily' && item.dailyKey === today)
+      const done = tasks.filter(item => item.checked).length
+      return { items: tasks, todayCount: tasks.length, todayCompleted: done,
+        totalOpen: tasks.length - done, totalCompleted: done, yesterdayRolloverCount: 0 }
+    },
+    'tasks:toggle': async input => {
+      const doc = await handlers['documents:get'](input.docId)
+      if (doc?.kind !== 'daily' || doc.dailyKey !== localDateKey() || doc.deletedAt !== null) {
+        throw new Error('仅可勾选今日日记中的待办')
+      }
+      return handlers['tasks:toggle'](input)
+    }
+  }
   function register<C extends Channel>(channel: C) {
-    const handler: Handlers[C] = handlers[channel]
     ipc.handle(channel, async (event: IpcMainInvokeEvent, ...payload: unknown[]): Promise<Reply<C>> => {
-      const trusted = event.sender === mainContents() ||
-        (event.sender === captureContents() && captureChannels.has(channel))
+      const capture = event.sender === captureContents()
+      const trusted = event.sender === mainContents() || (capture && captureChannels.has(channel))
       if (!trusted || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
         return { ok: false, message: '无权访问此知识库' }
       }
       try {
+        const handler: Handlers[C] = (capture && pulse[channel]) || handlers[channel]
         const value = await handler(...parseArgs(channel, payload))
         return { ok: true, value }
       } catch (error) {

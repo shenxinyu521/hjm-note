@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { createHandlers, registerHandlers } from '../../src/main/ipc/registerHandlers'
 import { VaultManager } from '../../src/main/vault/vaultManager'
 import { accelerator, commandIds, shortcut } from '../../src/shared/commands'
+import { taskArgValidators } from '../../src/shared/contracts/tasks'
 import { canvasArgValidators } from '../../src/shared/contracts/canvas'
 import { desktopArgValidators } from '../../src/shared/contracts/desktop'
 import { portabilityArgValidators } from '../../src/shared/contracts/portability'
@@ -20,6 +21,7 @@ it('gives each native command a unique accelerator and a platform-appropriate hi
   expect(accelerator('child')).toBe('CmdOrCtrl+Alt+N')
   expect(accelerator('quickCapture')).toBe('CmdOrCtrl+Shift+N')
   expect(shortcut('preferences', true)).toBe('⌘,')
+  expect(shortcut('find', true)).toBe('⌘F')
   expect(accelerator('search')).toBe('CmdOrCtrl+Shift+F')
   expect(shortcut('sidebar', true)).toBe('⌘\\')
   expect(shortcut('focus', false)).toBe('Ctrl+Shift+\\')
@@ -45,8 +47,8 @@ it('accepts only the active main frame, validates arguments, and routes operatio
     expect([...calls.keys()]).toEqual(Object.keys(handlers))
     const invoke = (channel: Channel, ...args: unknown[]) => calls.get(channel)!(event, ...args)
     const features = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
-    ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators }
-    expect(Object.keys(features)).toHaveLength(62)
+      ...taskArgValidators, ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators }
+    expect(Object.keys(features)).toHaveLength(66)
     for (const route of Object.keys(features) as Channel[]) {
       expect(calls.has(route)).toBe(true)
       expect(await invoke(route, null, null, 'extra')).toEqual({ ok: false, message: '请求参数无效' })
@@ -66,7 +68,39 @@ it('accepts only the active main frame, validates arguments, and routes operatio
     expect(await prefs({ ...quick, senderFrame: mainFrame } as IpcMainInvokeEvent)).toMatchObject({ ok: false })
     expect(await calls.get('desktop:runVaultMaintenance')!(quick)).toMatchObject({ ok: false })
     expect(await calls.get('window:hideQuickCapture')!(quick)).toMatchObject({ ok: true })
+    const add = calls.get('tasks:quickAdd')!
+    const list = calls.get('tasks:list')!
+    const toggle = calls.get('tasks:toggle')!
+    expect(await add(quick, { text: '越权新增' })).toEqual({ ok: false, message: '无权访问此知识库' })
+    expect(await calls.get('tasks:rolloverYesterday')!(quick)).toMatchObject({ ok: false })
+    expect(await add(event, { text: '  ' })).toMatchObject({ ok: false, message: '请求参数无效' })
+    expect(await list(quick, 'extra')).toMatchObject({ ok: false, message: '请求参数无效' })
+    expect(await list({ ...quick, senderFrame: mainFrame } as IpcMainInvokeEvent)).toMatchObject({ ok: false })
+    const other = await handlers['documents:create']({ title: '其他来源' })
+    const hidden = await handlers['tasks:quickAdd']({ docId: other.id, text: '其他文档任务' })
+    const { docId, blockId, taskIndex } = await handlers['tasks:quickAdd']({ text: '今日脉搏' })
+    const location = { docId, blockId, taskIndex, checked: true }
+    expect(await list(quick)).toMatchObject({ ok: true, value: { items: [{ text: '今日脉搏' }], totalOpen: 1 } })
+    expect(await toggle(quick, { ...location, taskIndex: -1 })).toEqual({ ok: false, message: '请求参数无效' })
+    expect(await toggle(quick, { ...location, checked: 'yes' })).toMatchObject({ ok: false })
+    expect(await toggle(quick, { ...location, docId: hidden.docId, blockId: hidden.blockId })).toMatchObject({ ok: false })
+    expect(await toggle(quick, location)).toMatchObject({ ok: true, value: { checked: true } })
+    expect(await list(quick)).toMatchObject({ ok: true, value: { todayCompleted: 1, totalOpen: 0 } })
+    expect(await invoke('tasks:list')).toMatchObject({ ok: true, value: {
+      items: expect.arrayContaining([expect.objectContaining({ key: hidden.key, checked: false })])
+    } })
+    expect(await invoke('tasks:rolloverYesterday')).toMatchObject({ ok: true, value: { dailyDocId: docId } })
+    const older = await handlers['workbench:openOrCreateDaily']('2001-01-01')
+    const prior = await handlers['tasks:quickAdd']({ docId: older.id, text: '早期日记' })
+    expect(await toggle(quick, { ...location, docId: prior.docId, blockId: prior.blockId })).toEqual({
+      ok: false, message: '仅可勾选今日日记中的待办'
+    })
+    expect(await list(quick)).toEqual({ ok: true, value: {
+      items: [expect.objectContaining({ docId, checked: true })],
+      todayCount: 1, todayCompleted: 1, totalOpen: 0, totalCompleted: 1, yesterdayRolloverCount: 0
+    } })
     currentCapture = undefined
+    expect(await list(quick)).toEqual({ ok: false, message: '无权访问此知识库' })
     expect(await prefs(quick)).toEqual({ ok: false, message: '无权访问此知识库' })
     const status = calls.get('vault:getStatus')!
     expect(await status({ sender: {}, senderFrame: mainFrame } as IpcMainInvokeEvent)).toMatchObject({ ok: false })

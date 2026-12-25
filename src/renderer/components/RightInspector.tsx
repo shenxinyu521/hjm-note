@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import { Check, Command, Maximize, PanelsTopLeft, Plus, Table2, Trash2 } from 'lucide-react'
+import { Check, CheckSquare, Command, Folder, Maximize, PanelsTopLeft, Plus, Table2, Trash2 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { displayTitle } from '../../shared/text'
 import type { DocumentDetail, DocumentSummary } from '../../shared/types'
@@ -7,14 +7,16 @@ import { SPRING_SNAPPY } from '../motion'
 import { viewInfo } from '../features/database/ui'
 import { VersionHistoryPanel } from '../features/portability'
 import { BacklinksPanel } from '../features/knowledge'
+import { treeTitle } from '../features/workbench/treeModel'
 import { isTreePage } from '../stores/workspaceLayout'
 import { useWorkspace } from '../stores/workspaceStore'
 import { formatBytes, formatDate, IconButton, inspectorPanels as panels, Kbd, PageIcon } from './common'
 
-function PageList({ pages }: { pages: Pick<DocumentSummary, 'id' | 'icon' | 'title'>[] }) {
+function PageList({ pages }: { pages: (Pick<DocumentSummary, 'id' | 'icon' | 'title'> & Partial<Pick<DocumentSummary, 'kind'>>)[] }) {
   const open = useWorkspace(state => state.open)
   return pages.map(item => <button key={item.id} className="linked-page" onClick={() => void open(item.id)}>
-    <PageIcon icon={item.icon} size={15} /><span className="truncate">{displayTitle(item.title)}</span>
+    {item.kind === 'folder' ? <Folder size={15} /> : <PageIcon icon={item.icon} size={15} />}
+    <span className="truncate">{treeTitle({ kind: item.kind ?? 'page', title: item.title })}</span>
   </button>)
 }
 
@@ -27,7 +29,7 @@ function OutlinePanel({ page }: { page: DocumentDetail }) {
   const children = docs.filter(doc => doc.parentId === page.id && isTreePage(doc))
   const jump = (blockId: string | null) => useWorkspace.setState({ jump: { blockId }, activeHeading: blockId })
   return <>
-    <div className="page-outline">
+    {page.kind !== 'folder' && <div className="page-outline">
       <button className="outline-title" title={displayTitle(page.title)} onClick={() => jump(null)}>
         {displayTitle(page.title)}
       </button>
@@ -38,7 +40,7 @@ function OutlinePanel({ page }: { page: DocumentDetail }) {
           <span className="truncate">{text || '无标题'}</span>
         </button>)}
       </div> : <p className="empty-hint mt-2">在行首输入 # 和空格添加标题，即可在此导航。</p>}
-    </div>
+    </div>}
     {isTreePage(page) && <section className="inspector-section">
       <div className="mb-2 flex items-center justify-between">
         <h3 className="label">子页面<span className="count">{children.length}</span></h3>
@@ -115,12 +117,35 @@ function CollectionInspector({ databaseId }: { databaseId?: string }) {
         <h3 className="label mb-4">已移入回收站</h3>
         <dl className="facts">
           <dt>文档</dt><dd>{trash.filter(page => page.kind === 'page').length}</dd>
+          <dt>文件夹</dt><dd>{trash.filter(page => page.kind === 'folder').length}</dd>
           <dt>日记</dt><dd>{trash.filter(page => page.kind === 'daily').length}</dd>
           <dt>数据库记录</dt><dd>{trash.filter(page => page.kind === 'database_row').length}</dd>
           <dt>模板</dt><dd>{trash.filter(page => page.kind === 'template').length}</dd>
         </dl>
       </>}
       <VaultFacts />
+    </div>
+  </>
+}
+
+function TasksInspector() {
+  const overview = useWorkspace(state => state.tasksOverview)
+  const commands = useWorkspace(state => state.taskCommands)
+  const run = useWorkspace(state => state.run)
+  return <>
+    <h2 className="inspector-tabs collection-title"><CheckSquare size={15} />待办概览</h2>
+    <div className="inspector-body">
+      {overview && <dl className="facts">
+        <dt>今日剩余</dt><dd>{overview.todayCount - overview.todayCompleted}</dd>
+        <dt>今日完成</dt><dd>{overview.todayCompleted}</dd>
+        <dt>全部未完成</dt><dd>{overview.totalOpen}</dd>
+        <dt>全部已完成</dt><dd>{overview.totalCompleted}</dd>
+      </dl>}
+      <section className="inspector-section">
+        <button className="linked-page" onClick={() => run('daily')}>打开今日日记<span className="grow" /><Kbd id="daily" /></button>
+        {commands.filter(item => item.id === 'tasks.refresh' || item.id === 'tasks.rollover').map(item =>
+          <button key={item.id} className="linked-page" onClick={item.run}>{item.label}</button>)}
+      </section>
     </div>
   </>
 }
@@ -200,7 +225,7 @@ export function RightInspector() {
   const tab = useWorkspace(state => state.activeTab)
   const run = useWorkspace(state => state.run)
   return <aside className="inspector" aria-label="检查器">
-    {tab?.kind === 'canvas' ? <CanvasInspector id={tab.refId} /> : tab?.kind === 'database' || tab?.kind === 'trash'
+    {tab?.kind === 'tasks' ? <TasksInspector /> : tab?.kind === 'canvas' ? <CanvasInspector id={tab.refId} /> : tab?.kind === 'database' || tab?.kind === 'trash'
       ? <CollectionInspector databaseId={tab.kind === 'database' ? tab.refId : undefined} />
       : <DocumentInspector />}
     <button className="inspector-command" onClick={() => run('palette')}><Command size={14} />命令面板

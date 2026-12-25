@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useOptimistic, useRef, useState, useTransition, type KeyboardEvent } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, Circle, CircleCheck, Feather, Hash, Image as ImageIcon, X } from 'lucide-react'
 import {
   quickCaptureInputSchema, type CaptureTarget, type DesktopApi, type QuickCaptureResult
 } from '../../../shared/contracts/desktop'
+import type { TasksOverview } from '../../../shared/contracts/tasks'
 import { themes } from '../../../shared/types'
 import { localDateKey } from '../../../shared/text'
 import { addTags, captureTargets, trailingTags } from './capture'
@@ -15,10 +16,73 @@ import './capture.css'
 export interface TodayPulse {
   todayCount: number
   todayCompleted: number
+  onToggle?: (key: string) => void
+  pending?: boolean
   items: readonly { key: string; text: string; checked: boolean; dailyKey?: string | null }[]
 }
 
-const modes = [{ id: 'write', label: '快速记录' }, { id: 'today', label: '今日概览' }] as const
+const modes = [{ id: 'write', label: '快速记录' }, { id: 'today', label: '今日脉搏' }] as const
+
+function broadcastChange(docId: string) {
+  const channel = new BroadcastChannel('hjm-desktop-captured')
+  channel.postMessage(docId)
+  channel.close()
+}
+
+// The standalone renderer must never import the workspace, editor, or a
+// second copy of the vault. Fetch only when the pulse tab is actually open.
+function LivePulse() {
+  const [overview, setOverview] = useState<TasksOverview>()
+  const [error, setError] = useState('')
+  const [pending, start] = useTransition()
+  const [pulse, toggle] = useOptimistic(overview, (snapshot, key: string) => {
+    const task = snapshot?.items.find(item => item.key === key)
+    if (!snapshot || !task) return snapshot
+    return { ...snapshot, todayCompleted: snapshot.todayCompleted + (task.checked ? -1 : 1),
+      items: snapshot.items.map(item => item === task ? { ...item, checked: !item.checked } : item) }
+  })
+  const request = useRef(0)
+  const today = localDateKey()
+  const refresh = useCallback(async () => {
+    const version = ++request.current
+    try {
+      const next = await window.hjmnote.tasks.list()
+      if (version === request.current) { setOverview(next); setError('') }
+    } catch (reason) {
+      if (version === request.current) setError(errorText(reason))
+    }
+  }, [])
+  useEffect(() => {
+    void refresh()
+    window.addEventListener('focus', refresh)
+    const tomorrow = new Date()
+    tomorrow.setHours(24, 0, 0, 0)
+    const timer = window.setTimeout(refresh, tomorrow.getTime() - Date.now() + 50)
+    return () => {
+      request.current++
+      window.removeEventListener('focus', refresh)
+      window.clearTimeout(timer)
+    }
+  }, [refresh, today])
+  const onToggle = (key: string) => {
+    const item = pulse?.items.find(task => task.key === key)
+    if (!item || pending) return
+    const { docId, blockId, taskIndex, checked } = item
+    start(async () => {
+      toggle(key)
+      try {
+        await window.hjmnote.tasks.toggle({ docId, blockId, taskIndex, checked: !checked })
+        broadcastChange(docId)
+        await refresh()
+      } catch (reason) { setError(errorText(reason)) }
+    })
+  }
+  if (error) return <div className="ds-pulse" role="alert">{error}
+    <button type="button" className="ds-button" onClick={() => void refresh()}>重新读取待办</button>
+  </div>
+  if (!pulse) return <div className="ds-pulse" role="status">正在整理今日待办…</div>
+  return <PulseView pulse={{ ...pulse, pending, onToggle }} />
+}
 
 function PulseView({ pulse }: { pulse: TodayPulse }) {
   const transition = useSnappy()
@@ -36,10 +100,17 @@ function PulseView({ pulse }: { pulse: TodayPulse }) {
         animate={{ scaleX: pulse.todayCount ? Math.min(1, pulse.todayCompleted / pulse.todayCount) : 0 }} />
     </div>
     <ul tabIndex={tasks.length ? 0 : undefined} aria-label="今日任务">
-      {tasks.map(task => <li key={task.key} data-done={task.checked || undefined} title={task.text}>
-        {task.checked ? <CircleCheck size={15} aria-label="已完成" /> : <Circle size={15} aria-label="待完成" />}
-        <span>{task.text}</span>
-      </li>)}
+      {tasks.map(task => {
+        const content = <>
+          {task.checked ? <CircleCheck size={15} aria-hidden /> : <Circle size={15} aria-hidden />}
+          <span>{task.text || '空白待办'}</span>
+        </>
+        return <li key={task.key} data-done={task.checked || undefined} title={task.text}>
+          {pulse.onToggle ? <motion.button type="button" role="checkbox" aria-checked={task.checked}
+            aria-disabled={pulse.pending} whileTap={{ scale: .98 }} transition={transition}
+            onClick={() => pulse.onToggle?.(task.key)}>{content}</motion.button> : content}
+        </li>
+      })}
     </ul>
   </motion.section>
 }
@@ -83,7 +154,8 @@ export function QuickCaptureSurface({
   const transition = useSnappy()
   const reduced = useReducedMotion()
   const locked = saving || !!saved
-  const showingPulse = mode === 'today' && !!todayPulse
+  const hasPulse = standalone || !!todayPulse
+  const showingPulse = mode === 'today' && hasPulse
   const canSubmit = !locked && !showingPulse && !photos.reading && (!!content.trim() || !!photos.attachments.length)
 
   useLayoutEffect(() => {
@@ -215,11 +287,7 @@ export function QuickCaptureSurface({
     chosen.current = false
     setTarget(defaultTarget ?? 'daily')
     if (confirm) timer.current = window.setTimeout(close, 780)
-    if (standalone) {
-      const channel = new BroadcastChannel('hjm-desktop-captured')
-      channel.postMessage(result.docId)
-      channel.close()
-    }
+    if (standalone) broadcastChange(result.docId)
     onCaptured?.(result)
   }
 
@@ -238,7 +306,7 @@ export function QuickCaptureSurface({
 
   return <DesktopDialog open={open} standalone={standalone} onClose={close} title="闪念速记" className="ds-capture">
     <div className="ds-composer" onKeyDown={keyDown} aria-busy={saving || photos.reading}
-      data-photos={!!photos.images.length || undefined} data-modes={!!todayPulse || undefined}
+      data-photos={!!photos.images.length || undefined} data-modes={hasPulse || undefined}
       onPaste={event => { if (!showingPulse) photos.paste(event, locked) }}>
       <header onMouseDown={event => {
         // Keep typing uninterrupted when changing destinations with the mouse.
@@ -247,7 +315,7 @@ export function QuickCaptureSurface({
           textarea.current?.focus()
         }
       }}>
-        {todayPulse ? <Segments label="速记模式" options={modes} value={mode} disabled={locked} onChange={next => {
+        {hasPulse ? <Segments label="速记模式" options={modes} value={mode} disabled={locked} onChange={next => {
           setMode(next)
           if (next === 'write') requestAnimationFrame(() => textarea.current?.focus())
         }} />
@@ -257,7 +325,7 @@ export function QuickCaptureSurface({
         </div>}
         <button type="button" className="ds-escape" aria-label="关闭速记" disabled={saving} onClick={close}><kbd>esc</kbd></button>
       </header>
-      {showingPulse ? <PulseView pulse={todayPulse} /> : <motion.div className="ds-capture-body"
+      {showingPulse ? todayPulse ? <PulseView pulse={todayPulse} /> : <LivePulse /> : <motion.div className="ds-capture-body"
         initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={transition}>
         <div className="ds-writing">
           <AnimatePresence initial={false}>
