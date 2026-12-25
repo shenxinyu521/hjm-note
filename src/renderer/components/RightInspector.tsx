@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import { Check, CheckSquare, Command, Folder, Maximize, PanelsTopLeft, Plus, Table2, Trash2 } from 'lucide-react'
+import { Check, CheckSquare, Command, FilePlus2, Folder, FolderOpen, FolderPlus, Maximize, PanelsTopLeft, Plus, Table2, Trash2 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { displayTitle } from '../../shared/text'
 import type { DocumentDetail, DocumentSummary } from '../../shared/types'
@@ -80,6 +80,47 @@ function InfoPanel({ page }: { page: DocumentDetail }) {
     <div className="mt-4 text-xs text-secondary">文档 ID · UUIDv7</div>
     <code className="mt-1 block select-text font-mono text-xs leading-5">{page.id}</code>
     <VaultFacts />
+  </>
+}
+
+function FolderInspector({ page }: { page: DocumentSummary }) {
+  const docs = useWorkspace(state => state.docs)
+  const databases = useWorkspace(state => state.databases)
+  const canvases = useWorkspace(state => state.canvases)
+  const { createDoc, createDatabase, createCanvas } = useWorkspace.getState()
+  const reduced = useReducedMotion()
+  const children = docs.filter(doc => doc.parentId === page.id && isTreePage(doc))
+  const pages = children.filter(doc => doc.kind !== 'folder')
+  const actions = [
+    ['新建子文档', FilePlus2, () => createDoc({ parentId: page.id })],
+    ['新建子文件夹', FolderPlus, () => createDoc({ kind: 'folder', parentId: page.id })],
+    ['新建数据库', Table2, () => createDatabase(page.id)],
+    ['新建白板', PanelsTopLeft, () => createCanvas(page.id)]
+  ] as const
+  return <>
+    <h2 className="inspector-tabs collection-title"><FolderOpen size={15} />
+      <span className="truncate">{treeTitle(page)}</span>
+    </h2>
+    <div className="inspector-body">
+      <h3 className="label mb-4">文件夹概览</h3>
+      <dl className="facts" aria-label="目录统计">
+        <dt>子文件夹</dt><dd>{children.length - pages.length}</dd>
+        <dt>文档</dt><dd>{pages.length}</dd>
+        <dt>数据库</dt><dd>{databases.filter(db => db.docId === page.id && db.deletedAt === null).length}</dd>
+        <dt>白板</dt><dd>{canvases.filter(board => board.parentId === page.id && board.deletedAt === null).length}</dd>
+        <dt>总字数</dt><dd>{pages.reduce((sum, doc) => sum + doc.wordCount, 0).toLocaleString()}</dd>
+        <dt>创建时间</dt><dd>{formatDate(page.createdAt)}</dd>
+        <dt>修改时间</dt><dd>{formatDate(page.updatedAt)}</dd>
+      </dl>
+      <section className="inspector-section">
+        <h3 className="label mb-2">快速新建</h3>
+        {actions.map(([label, Icon, create]) => <motion.button key={label} type="button" className="linked-page"
+          whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY} onClick={() => void create()}>
+          <Icon size={15} />{label}
+        </motion.button>)}
+      </section>
+      <VaultFacts />
+    </div>
   </>
 }
 
@@ -224,10 +265,12 @@ function DocumentInspector() {
 export function RightInspector() {
   const tab = useWorkspace(state => state.activeTab)
   const run = useWorkspace(state => state.run)
+  const folder = useWorkspace(state => tab?.kind === 'document'
+    ? state.docs.find(doc => doc.id === tab.refId && doc.kind === 'folder' && doc.deletedAt === null) : undefined)
   return <aside className="inspector" aria-label="检查器">
     {tab?.kind === 'tasks' ? <TasksInspector /> : tab?.kind === 'canvas' ? <CanvasInspector id={tab.refId} /> : tab?.kind === 'database' || tab?.kind === 'trash'
       ? <CollectionInspector databaseId={tab.kind === 'database' ? tab.refId : undefined} />
-      : <DocumentInspector />}
+      : folder ? <FolderInspector page={folder} /> : <DocumentInspector />}
     <button className="inspector-command" onClick={() => run('palette')}><Command size={14} />命令面板
       <span className="grow" /><Kbd id="palette" />
     </button>

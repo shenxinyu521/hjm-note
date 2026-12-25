@@ -35,8 +35,9 @@ function requireCanvas(db: Connection, id: string) {
 }
 
 function checkParent(db: Connection, id?: string | null) {
-  if (id && !db.get('SELECT 1 FROM documents WHERE id=? AND deleted_at IS NULL', id)) {
-    throw new Error('上级文档不存在或已移入回收站')
+  if (id != null && !db.get(`SELECT 1 FROM documents WHERE id=? AND deleted_at IS NULL
+    AND kind IN ('page','daily','folder')`, id)) {
+    throw new Error('上级目录不存在或已移入回收站')
   }
 }
 

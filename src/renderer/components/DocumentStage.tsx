@@ -236,8 +236,11 @@ function PageCanvas({ page, active, tabId }: { page: DocumentDetail; active: boo
 
 function FolderStage({ folder }: { folder: DocumentDetail }) {
   const docs = useWorkspace(state => state.docs)
-  const { patch, open, createDoc } = useWorkspace.getState()
-  return <FolderOverviewView folder={folder} allDocs={docs} childrenDocs={docs}
+  const databases = useWorkspace(state => state.databases)
+  const canvases = useWorkspace(state => state.canvases)
+  const { patch, open, createDoc, openDatabase, openCanvas, createDatabase, createCanvas } = useWorkspace.getState()
+  return <FolderOverviewView folder={folder} allDocs={docs} childrenDocs={docs} databases={databases} canvases={canvases}
+    onOpenDatabase={openDatabase} onOpenCanvas={openCanvas} onCreateDatabase={createDatabase} onCreateCanvas={createCanvas}
     onRename={(id, title) => patch(id, { title }, true)} onOpen={open}
     onCreatePage={parentId => void createDoc({ parentId })}
     onCreateFolder={parentId => void createDoc({ kind: 'folder', parentId })} />

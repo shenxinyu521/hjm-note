@@ -76,10 +76,16 @@ interface Workspace {
   move: (input: MoveDocumentInput) => Promise<DocumentSummary[]>
   replaceTree: (docs: DocumentSummary[]) => void
   refreshLibrary: (capturedId?: string) => Promise<void>
+  createCanvas: (parentId?: string | null) => Promise<void>
+  moveCanvas: (id: string, parentId: string | null) => Promise<void>
+  deleteCanvas: (id: string) => Promise<void>
   openCanvas: (id: string) => void
   canvasSession: (id: string) => CanvasSession
   registerCanvas: (session: CanvasSession) => () => void
   registerCanvasCommands: (commands: CanvasCommand[]) => () => void
+  createDatabase: (docId?: string | null) => Promise<void>
+  moveDatabase: (id: string, docId: string | null) => Promise<void>
+  deleteDatabase: (id: string) => Promise<void>
   openDatabase: (id: string) => void
   selectDatabaseView: (databaseId: string, viewId: string) => void
   registerDatabase: (session: DatabaseSession) => () => void
@@ -99,6 +105,23 @@ function message(reason: unknown): string {
   return reason instanceof Error ? reason.message : '操作失败，请稍后重试'
 }
 
+// A list request can race with a write in this window. Preserve pending changes
+// and newer local summaries, but still honour removals from other windows.
+function mergeCollections<T extends CanvasSummary | DatabaseSummary>(
+  incoming: T[], previous: T[], current: T[], pending: ReadonlySet<string>
+) {
+  const before = new Map(previous.map(item => [item.id, item]))
+  const rows = new Map(incoming.filter(item => !pending.has(item.id)).map(item => [item.id, item]))
+  for (const item of current) {
+    const remote = rows.get(item.id)
+    if (pending.has(item.id) || (remote && item.revision > remote.revision) ||
+        (item !== before.get(item.id) && (!remote || item.revision === remote.revision))) {
+      rows.set(item.id, item)
+    }
+  }
+  return [...rows.values()]
+}
+
 const initial = {
   status: null, isMac: true, settings: defaultSettings, docs: [], databases: [], tags: [], details: {}, saves: {},
   canvases: [], canvasCommands: [], canvasSaving: false, canvasError: null,
@@ -113,7 +136,9 @@ export const useWorkspace = create<Workspace>((set, get) => {
   const newPages = new Map<string, CreateDocumentInput>()
   const operations = new Set<Promise<unknown>>()
   const sessions = new Set<DatabaseSession>()
-  const boards = new Map<string, { session: CanvasSession; users: number }>()
+  const boards = new Map<string, ReturnType<typeof boardEntry>>()
+  const pendingEntries = new Set<string>()
+  const moving = new Map<string, { target: string | null; confirmed: string | null; done: Promise<void> }>()
   // Reading positions follow their tabs, without writing to SQLite on every scroll event.
   const positions = new Map<string, number>()
   const split = useSplitStore.getState
@@ -387,13 +412,21 @@ export const useWorkspace = create<Workspace>((set, get) => {
   async function refreshLibrary(capturedId?: string) {
     const owner = generation
     const request = ++libraryRequest
-    const [rows, databases, captured] = await Promise.all([
-      api.documents.listTree(true), api.databases.list(), capturedId ? api.documents.get(capturedId) : undefined
+    const previous = get()
+    const [rows, databases, canvases, captured] = await Promise.all([
+      api.documents.listTree(true), api.databases.list(), api.canvases.list(),
+      capturedId ? api.documents.get(capturedId) : undefined
     ])
     if (owner !== generation) return
     let tasks: Promise<void> | undefined
     if (request === libraryRequest) {
-      set({ databases })
+      const pending = new Set([...pendingEntries, ...moving.keys()])
+      for (const session of sessions) if (session.snapshot().saving) pending.add(session.id)
+      for (const { session } of boards.values()) if (session.snapshot().saving) pending.add(session.id)
+      set(current => ({
+        databases: mergeCollections(databases, previous.databases, current.databases, pending),
+        canvases: mergeCollections(canvases, previous.canvases, current.canvases, pending)
+      }))
       tasks = replaceTree(rows)
     }
     if (captured && captured.deletedAt === null) {
@@ -415,22 +448,136 @@ export const useWorkspace = create<Workspace>((set, get) => {
     if (board) select({ kind: 'canvas', refId: id, id, title: board.title.trim() || '未命名白板' })
   }
 
-  async function createCanvas() {
+  async function createCanvas(parentId?: string | null) {
+    if (get().busy) return
     const id = uuidv7()
     const now = Date.now()
     const board: CanvasSummary = {
-      id, title: '', parentId: null, icon: 'layers', nodeCount: 0, viewport: defaultViewport,
+      id, title: '', parentId: parentId ?? null, icon: 'layers', nodeCount: 0, viewport: defaultViewport,
       createdAt: now, updatedAt: now, deletedAt: null, revision: 1
     }
+    pendingEntries.add(id)
     set(state => ({ canvases: [board, ...state.canvases] }))
     try {
-      const result = await track(api.canvases.create({ id, title: '', icon: board.icon }))
+      const result = await track(api.canvases.create({ id, title: '', icon: board.icon, parentId: board.parentId }))
       set(state => ({ canvases: state.canvases.map(item => item.id === id ? result.canvas : item) }))
       if (!get().busy) openCanvas(id)
     } catch (error) {
       set(state => ({ canvases: state.canvases.filter(item => item.id !== id) }))
       report(error)
+    } finally { pendingEntries.delete(id) }
+  }
+
+  // Serialize moves of one item, while keeping the latest destination visible. If a
+  // write fails, restore just its parent, never a stale copy of the whole library.
+  function moveCollection(id: string, from: string | null, to: string | null,
+    project: (parentId: string | null) => void, save: () => Promise<void>) {
+    const move = moving.get(id) ?? { target: from, confirmed: from, done: Promise.resolve() }
+    if (get().busy || move.target === to) return move.done
+    move.target = to
+    moving.set(id, move)
+    project(to)
+    const task = move.done.then(async () => {
+      try {
+        await save()
+        move.confirmed = to
+      } catch (error) {
+        report(error)
+      } finally {
+        if (move.done === task) {
+          moving.delete(id)
+          project(move.confirmed)
+        }
+      }
+    })
+    move.done = track(task)
+    return task
+  }
+
+  async function moveDatabase(id: string, docId: string | null) {
+    const current = get().databases.find(item => item.id === id)
+    if (!current) return
+    return moveCollection(id, current.docId, docId, parent =>
+      set(state => ({ databases: state.databases.map(item => item.id === id ? { ...item, docId: parent } : item) })),
+      async () => {
+        const editors = [...sessions].filter(session => session.id === id)
+        await Promise.all(editors.map(session => session.flush()))
+        const { database } = await api.databases.update(id, { docId })
+        set(state => ({ databases: state.databases.map(item => item.id === id
+          ? { ...database, docId: item.docId } : item) }))
+        await Promise.all(editors.filter(session => sessions.has(session)).map(session => session.load()))
+      })
+  }
+
+  async function moveCanvas(id: string, parentId: string | null) {
+    const current = get().canvases.find(item => item.id === id)
+    if (!current) return
+    return moveCollection(id, current.parentId, parentId, parent =>
+      set(state => ({ canvases: state.canvases.map(item => item.id === id ? { ...item, parentId: parent } : item) })),
+      async () => {
+        const session = boards.get(id)?.session
+        if (session && !await session.flush()) throw new Error('请先保存白板再移动')
+        const { canvas } = await api.canvases.update(id, { parentId })
+        set(state => ({ canvases: state.canvases.map(item => item.id === id
+          ? { ...canvas, parentId: item.parentId } : item) }))
+        await boards.get(id)?.acceptMove(canvas)
+      })
+  }
+
+  async function deleteCollection(kind: 'database' | 'canvas', id: string) {
+    if (get().busy) return
+    set({ busy: true, error: null })
+    if (!await flush()) { set({ busy: false }); return }
+    const { databases, canvases } = get()
+    const { layout, activePaneId } = split()
+    const database = kind === 'database'
+    pendingEntries.add(id)
+    set(database ? { databases: databases.filter(item => item.id !== id) }
+      : { canvases: canvases.filter(item => item.id !== id) })
+    try {
+      if (database) await api.databases.delete(id)
+      else await api.canvases.delete(id)
+    } catch (error) {
+      set(database ? { databases } : { canvases })
+      useSplitStore.setState({ layout, activePaneId })
+      set({ busy: false })
+      report(error)
+      return
+    } finally { pendingEntries.delete(id) }
+    // A failed read after a committed deletion must not revive the item.
+    try { await refreshLibrary() }
+    catch (error) { report(error) }
+    finally { set({ busy: false }) }
+  }
+
+  const deleteDatabase = (id: string) => deleteCollection('database', id)
+  const deleteCanvas = (id: string) => deleteCollection('canvas', id)
+
+  // A parent-only write advances the SQLite revision without changing the graph.
+  // Carry only consecutive local moves into the next save so that reparenting
+  // keeps undo/redo intact. Any other writer still triggers the revision check.
+  function boardEntry(id: string) {
+    let moved: { from: number; to: number } | undefined
+    const revisionAfterMove = (revision: number) => moved?.from === revision ? moved.to : revision
+    const session = new CanvasSession({
+      ...api.canvases,
+      saveGraph: input => api.canvases.saveGraph(input.expectedRevision === undefined ? input :
+        { ...input, expectedRevision: revisionAfterMove(input.expectedRevision) })
+    }, id)
+    async function acceptMove(canvas: CanvasSummary) {
+      const revision = session.snapshot().detail?.canvas.revision
+      if (revision !== undefined) {
+        const current = revisionAfterMove(revision)
+        if (current >= canvas.revision) return
+        if (current + 1 === canvas.revision) {
+          moved = { from: revision, to: canvas.revision }
+          return
+        }
+      }
+      // A different graph revision intervened, or the board was still loading.
+      await session.load()
     }
+    return { session, users: 0, acceptMove, revisionAfterMove }
   }
 
   // Split copies share one revision, graph and undo stack. Only the camera's
@@ -438,7 +585,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
   function canvasSession(id: string) {
     let entry = boards.get(id)
     if (!entry) {
-      entry = { session: new CanvasSession(api.canvases, id), users: 0 }
+      entry = boardEntry(id)
       boards.set(id, entry)
     }
     return entry.session
@@ -458,8 +605,11 @@ export const useWorkspace = create<Workspace>((set, get) => {
     function update() {
       if (boards.get(session.id) !== entry) return
       const board = session.snapshot().detail?.canvas
-      if (board && get().canvases.find(item => item.id === board.id) !== board) {
-        set(state => ({ canvases: state.canvases.map(item => item.id === board.id ? board : item) }))
+      const current = get().canvases.find(item => item.id === session.id)
+      if (board && current && current !== board && entry.revisionAfterMove(board.revision) >= current.revision) {
+        const next = board.revision < current.revision ? { ...current, title: board.title }
+          : moving.has(board.id) ? { ...board, parentId: current.parentId } : board
+        set(state => ({ canvases: state.canvases.map(item => item.id === board.id ? next : item) }))
       }
       boardStatus()
     }
@@ -478,10 +628,41 @@ export const useWorkspace = create<Workspace>((set, get) => {
     }
   }
 
-  function registerCanvasCommands(canvasCommands: CanvasCommand[]) {
-    set({ canvasCommands })
-    return () => { if (get().canvasCommands === canvasCommands) set({ canvasCommands: [] }) }
+  // Keep the active workspace's own view/tool commands and add the same
+  // collection actions available from the tree, even with the sidebar hidden.
+  function registerCollectionCommands(kind: 'database' | 'canvas', commands: (DatabaseCommand | CanvasCommand)[]) {
+    const tab = get().activeTab
+    const database = kind === 'database'
+    const key = database ? 'databaseCommands' : 'canvasCommands'
+    const name = database ? '数据库' : '白板'
+    const id = tab?.kind === kind ? tab.refId : undefined
+    const nested = (state: Workspace) => {
+      const parent = database ? state.databases.find(item => item.id === id)?.docId
+        : state.canvases.find(item => item.id === id)?.parentId
+      return !!parent && state.docs.some(doc => doc.id === parent && isTreePage(doc))
+    }
+    let entries = commands
+    function publish(inFolder: boolean) {
+      entries = [...commands]
+      if (id && inFolder) entries.push({ id: kind + '.root', label: '将' + name + '移出到根目录',
+        run: () => void (database ? moveDatabase : moveCanvas)(id, null) })
+      if (id) entries.push({ id: kind + '.delete', label: '删除' + name,
+        run: () => void (database ? deleteDatabase : deleteCanvas)(id) })
+      set({ [key]: entries })
+    }
+    publish(nested(get()))
+    const stop = useWorkspace.subscribe((state, before) => {
+      if (state[key] !== entries || (state.docs === before.docs && state.databases === before.databases &&
+          state.canvases === before.canvases)) return
+      if (nested(state) !== nested(before)) publish(nested(state))
+    })
+    return () => {
+      stop()
+      if (get()[key] === entries) set({ [key]: [] })
+    }
   }
+
+  const registerCanvasCommands = (commands: CanvasCommand[]) => registerCollectionCommands('canvas', commands)
 
   function openDatabase(id: string) {
     const db = get().databases.find(item => item.id === id)
@@ -494,22 +675,24 @@ export const useWorkspace = create<Workspace>((set, get) => {
     split().openTab({ ...activeTab, viewId })
   }
 
-  async function createDatabase() {
+  async function createDatabase(docId?: string | null) {
+    if (get().busy) return
     const now = Date.now()
     const id = uuidv7()
     const database: DatabaseSummary = {
-      id, title: '', icon: 'table', description: null, docId: null, rowCount: 0,
+      id, title: '', icon: 'table', description: null, docId: docId ?? null, rowCount: 0,
       createdAt: now, updatedAt: now, deletedAt: null, revision: 1
     }
+    pendingEntries.add(id)
     set(state => ({ databases: [database, ...state.databases] }))
     try {
-      const result = await track(api.databases.create({ id, title: '', icon: 'table' }))
+      const result = await track(api.databases.create({ id, title: '', icon: database.icon, docId: database.docId }))
       set(state => ({ databases: state.databases.map(db => db.id === id ? result.database : db) }))
       if (!get().busy) openDatabase(id)
     } catch (error) {
       set(state => ({ databases: state.databases.filter(db => db.id !== id) }))
       report(error)
-    }
+    } finally { pendingEntries.delete(id) }
   }
 
   function registerDatabase(session: DatabaseSession) {
@@ -519,9 +702,11 @@ export const useWorkspace = create<Workspace>((set, get) => {
       const db = session.snapshot().detail?.database
       if (!db || generation !== owner) return
       const current = get().databases.find(item => item.id === db.id)
-      if (current?.title === db.title && current.icon === db.icon && current.rowCount === db.rowCount &&
-        current.revision === db.revision) return
-      set(state => ({ databases: state.databases.map(item => item.id === db.id ? db : item) }))
+      if (!current || db.revision < current.revision) return
+      const next = moving.has(db.id) ? { ...db, docId: current.docId } : db
+      if (current.title === next.title && current.icon === next.icon && current.rowCount === next.rowCount &&
+        current.revision === next.revision && current.docId === next.docId) return
+      set(state => ({ databases: state.databases.map(item => item.id === db.id ? next : item) }))
     }
     const stop = session.subscribe(update)
     const committed = session.observeWrites(writer => {
@@ -539,10 +724,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
     }
   }
 
-  function registerCommands(databaseCommands: DatabaseCommand[]) {
-    set({ databaseCommands })
-    return () => { if (get().databaseCommands === databaseCommands) set({ databaseCommands: [] }) }
-  }
+  const registerCommands = (commands: DatabaseCommand[]) => registerCollectionCommands('database', commands)
 
   function patch(id: string, patch: UpdateDocumentInput, immediate = false) {
     if (get().busy) return
@@ -719,6 +901,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
     scrollPosition: id => positions.get(id) ?? 0,
     rememberScroll: (id, top) => { positions.set(id, top) },
     closeTab, createDoc, acceptPage, createLinkedPage, selectDate, move, replaceTree, openDatabase, selectDatabaseView,
+    createDatabase, moveDatabase, deleteDatabase, createCanvas, moveCanvas, deleteCanvas,
     refreshLibrary, refreshTasks, registerTaskCommands, openCanvas, canvasSession, registerCanvas, registerCanvasCommands,
     registerCommands, registerDatabase, patch, saveRich, savePage: id => { void queue.flush(id) },
     trash, updateSettings, flush, switchVault, showModal, run

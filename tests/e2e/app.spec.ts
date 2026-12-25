@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { launch, modifier, test, welcome, writeSections, type Desktop } from './desktop'
+import { command, launch, modifier, test, welcome, writeSections, type Desktop } from './desktop'
 
 const output = resolve('artifacts/m0')
 
@@ -26,7 +26,7 @@ test('desktop shell, command palette, FTS search, themes and editing', async ({ 
   await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())).toBe(true)
   expect(await page.evaluate(() => 'require' in window || 'process' in window || 'ipcRenderer' in window)).toBe(false)
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm-paper')
-  await expect(page.getByRole('tree', { name: '文档树' })).toContainText('知识库架构')
+  await expect(page.getByRole('tree', { name: '知识目录' })).toContainText('知识库架构')
   await screenshot(page, '01-warm-paper')
 
   await page.keyboard.press(modifier + '+k')
@@ -55,14 +55,13 @@ test('desktop shell, command palette, FTS search, themes and editing', async ({ 
   await page.keyboard.press('Enter')
   await expect(title).toHaveValue(welcome)
 
-  const theme = page.getByRole('button', { name: /切换主题，当前/ })
-  await theme.click()
+  await command(page, '极简白')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'crisp-light')
   await screenshot(page, '04-crisp-light')
-  await theme.click()
+  await command(page, '深邃暗黑')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'deep-obsidian')
   await screenshot(page, '05-deep-obsidian')
-  await theme.click()
+  await command(page, '纸感浅色')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm-paper')
 
   await page.keyboard.press(modifier + '+n')
@@ -133,7 +132,7 @@ test('native chrome clearance, pane toggles, focus and minimum size', async ({ d
 
 test('nested pages, favorite, tags, icon, style, recycle, restore and purge', async ({ desktop: { page } }) => {
   const title = page.getByRole('textbox', { name: '文档标题' })
-  const tree = page.getByRole('tree', { name: '文档树' })
+  const tree = page.getByRole('tree', { name: '知识目录' })
   const tabs = page.getByRole('tablist', { name: '打开的标签页' })
   await expect(title).toHaveValue(welcome)
   await page.keyboard.press(modifier + '+Alt+n')
@@ -164,10 +163,10 @@ test('nested pages, favorite, tags, icon, style, recycle, restore and purge', as
   await page.getByRole('menuitem', { name: '图标 🌿' }).click()
   await expect(page.locator('.page-icon')).toHaveText('🌿')
   await page.getByRole('button', { name: '页面样式' }).click()
-  await page.getByRole('menuitem', { name: '衬线', exact: true }).click()
+  await page.getByRole('menuitem', { name: /书卷宋体/ }).click()
   await expect(page.locator('.page-canvas')).toHaveAttribute('data-font', 'serif')
   await tabs.getByRole('tab', { name: welcome, exact: true }).click()
-  await expect(page.locator('.page-canvas')).toHaveAttribute('data-font', 'sans')
+  await expect(page.locator('.page-canvas')).toHaveAttribute('data-font', 'editorial')
   await tree.getByRole('button', { name: '收起 ' + welcome }).click()
   await expect(tree.getByRole('treeitem', { name: '沿岸观察', exact: true })).toHaveCount(0)
   await tabs.getByRole('tab', { name: /沿岸观察/ }).first().click()
@@ -214,7 +213,7 @@ test('isolated vault creation, recent switch, directory open and failed switch',
   await dialog.getByRole('textbox', { name: '知识库名称' }).fill('留白手记')
   await dialog.getByRole('button', { name: '创建并打开' }).click()
   await expect(selector).toContainText('留白手记')
-  const tree = page.getByRole('tree', { name: '文档树' })
+  const tree = page.getByRole('tree', { name: '知识目录' })
   await expect(tree).not.toContainText('只在原知识库')
   await selector.click()
   await dialog.getByRole('button', { name: /我的知识库/ }).click()

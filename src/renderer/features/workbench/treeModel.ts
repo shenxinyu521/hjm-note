@@ -1,3 +1,5 @@
+import type { CanvasSummary } from '../../../shared/contracts/canvas'
+import type { DatabaseSummary } from '../../../shared/contracts/database'
 import type { MoveDocumentInput } from '../../../shared/contracts/workbench'
 import { displayTitle } from '../../../shared/text'
 import type { DocumentKind, DocumentSummary } from '../../../shared/types'
@@ -113,4 +115,105 @@ export function keyboardMove(tree: TreeIndex, doc: DocumentSummary, key: string)
   if (key === 'ArrowUp' && index > 0) return dropInput(tree, doc.id, group[index - 1]!.id, 'before')
   if (key === 'ArrowDown' && index + 1 < group.length) return dropInput(tree, doc.id, group[index + 1]!.id, 'after')
   return null
+}
+
+export type UnifiedEntityType = 'document' | 'database' | 'canvas'
+export type UnifiedTreeItem = { id: string; parentId: string | null; title: string } & (
+  | { entityType: 'document'; doc: DocumentSummary }
+  | { entityType: 'database'; database: DatabaseSummary }
+  | { entityType: 'canvas'; canvas: CanvasSummary }
+)
+export type CollectionItem = Extract<UnifiedTreeItem, { entityType: 'database' | 'canvas' }>
+export interface UnifiedTreeRow extends Omit<TreeRow, 'doc'> {
+  item: UnifiedTreeItem
+}
+export interface UnifiedTreeIndex {
+  documents: TreeIndex
+  byId: Map<string, UnifiedTreeItem>
+  groups: Map<string | null, UnifiedTreeItem[]>
+}
+
+/** Keep rank anchors document-only. Collections sort together after the ranked siblings. */
+export function indexUnifiedTree(docs: DocumentSummary[], databases: DatabaseSummary[] = [],
+  canvases: CanvasSummary[] = [], pendingMove?: MoveDocumentInput): UnifiedTreeIndex {
+  const visible = docs.filter(doc => doc.deletedAt === null && isTreeKind(doc.kind))
+  const ids = new Set(visible.map(doc => doc.id))
+  const parent = (id: string | null) => id && ids.has(id) ? id : null
+  // A missing or trashed ancestor only changes the projection, never the stored foreign key.
+  const documents = indexTree(visible.map(doc => doc.parentId && !ids.has(doc.parentId)
+    ? { ...doc, parentId: null } : doc), pendingMove)
+  const byId = new Map<string, UnifiedTreeItem>()
+  const groups = new Map<string | null, UnifiedTreeItem[]>()
+  function append(item: UnifiedTreeItem) {
+    byId.set(item.id, item)
+    const group = groups.get(item.parentId)
+    if (group) group.push(item)
+    else groups.set(item.parentId, [item])
+  }
+  for (const group of documents.groups.values()) {
+    for (const doc of group) append({
+      entityType: 'document', id: doc.id, parentId: doc.parentId, title: treeTitle(doc), doc
+    })
+  }
+  const collections: CollectionItem[] = []
+  for (const database of databases) {
+    if (database.deletedAt === null) collections.push({
+      entityType: 'database', id: database.id, parentId: parent(database.docId),
+      title: database.title.trim() || '未命名数据库', database
+    })
+  }
+  for (const canvas of canvases) {
+    if (canvas.deletedAt === null) collections.push({
+      entityType: 'canvas', id: canvas.id, parentId: parent(canvas.parentId),
+      title: canvas.title.trim() || '未命名白板', canvas
+    })
+  }
+  const updated = (item: CollectionItem) => item.entityType === 'database' ? item.database.updatedAt : item.canvas.updatedAt
+  collections.sort((a, b) => updated(b) - updated(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+  collections.forEach(append)
+  return { documents, byId, groups }
+}
+
+export function visibleUnifiedRows({ groups }: UnifiedTreeIndex, collapsed: ReadonlySet<string> = new Set()) {
+  const rows: UnifiedTreeRow[] = []
+  const stack: UnifiedTreeRow[] = []
+  function push(parent: string | null, depth: number) {
+    const group = groups.get(parent)
+    if (!group) return
+    for (let i = group.length - 1; i >= 0; i--) {
+      const item = group[i]!
+      const childCount = groups.get(item.id)?.length ?? 0
+      stack.push({ item, depth, position: i + 1, count: group.length, childCount, hasChildren: childCount > 0 })
+    }
+  }
+  push(null, 0)
+  while (stack.length) {
+    const row = stack.pop()!
+    rows.push(row)
+    if (row.hasChildren && !collapsed.has(row.item.id)) push(row.item.id, row.depth + 1)
+  }
+  return rows
+}
+
+/** Count each non-folder item once, even under nested pages or collapsed folders. */
+export function folderItemCounts(docs: DocumentSummary[] | UnifiedTreeIndex,
+  databases: DatabaseSummary[] = [], canvases: CanvasSummary[] = []) {
+  const tree = Array.isArray(docs) ? indexUnifiedTree(docs, databases, canvases) : docs
+  const counts = new Map<string, number>()
+  for (const { item } of visibleUnifiedRows(tree).reverse()) {
+    const folder = item.entityType === 'document' && item.doc.kind === 'folder'
+    const children = counts.get(item.id) ?? 0
+    if (folder) counts.set(item.id, children)
+    if (item.parentId) counts.set(item.parentId, (counts.get(item.parentId) ?? 0) + children + Number(!folder))
+  }
+  return counts
+}
+
+/** A valid move to the root is { parentId: null }. A null result means no drop. */
+export function unifiedCollectionParentForDrop(tree: UnifiedTreeIndex, targetItem: UnifiedTreeItem,
+  zone: DropZone, source?: CollectionItem): { parentId: string | null } | null {
+  const target = tree.byId.get(targetItem.id)
+  if (!target || (zone === 'inside' && target.entityType !== 'document')) return null
+  const parentId = zone === 'inside' ? target.id : target.parentId
+  return source?.parentId === parentId ? null : { parentId }
 }

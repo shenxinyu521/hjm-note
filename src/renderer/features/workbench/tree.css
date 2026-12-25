@@ -34,6 +34,8 @@
 }
 .wb-tree-open .wb-clip { color: var(--text-primary); }
 .wb-tree-open > svg { flex: none; }
+.wb-tree-open:is([data-entity=database], [data-entity=canvas]) > svg { color: var(--text-secondary); }
+.wb-tree-row[data-zone=inside] .wb-tree-open > svg { color: var(--accent); }
 .wb-tree-count {
   flex: none;
   margin-left: auto;
@@ -53,7 +55,7 @@
    host supplies a different number of row actions. */
 .wb-tree-row > .wb-tree-actions {
   display: flex;
-  flex: 0 0 max-content;
+  flex: none;
   overflow: visible;
   opacity: 0;
   transition: opacity 120ms;

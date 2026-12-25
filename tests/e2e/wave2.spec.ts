@@ -221,7 +221,10 @@ test('tree drag and keyboard reparenting, hover actions and empty trash confirma
   const { page } = desktop
   await studio(desktop)
   const tree = page.getByRole('tree')
-  await expect(tree.getByRole('treeitem')).toHaveCount(8)
+  await expect(tree.getByRole('treeitem')).toHaveCount(10)
+  await expect(tree.locator('[role=treeitem][data-entity=document]')).toHaveCount(8)
+  await expect(tree.locator('[role=treeitem][data-entity=database]')).toHaveCount(1)
+  await expect(tree.locator('[role=treeitem][data-entity=canvas]')).toHaveCount(1)
   const inbox = tree.getByRole('treeitem', { name: '灵感收集箱' })
   const guide = tree.getByRole('treeitem', { name: '写作指南' })
   const from = (await inbox.boundingBox())!
