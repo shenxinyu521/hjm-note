@@ -5,7 +5,7 @@ export type UploadAsset = (input: SaveAssetInput) => Promise<AssetRecord>
 
 export const imageTypes = 'image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp'
 
-function readImage(file: File): Promise<SaveAssetInput> {
+export function readImage(file: File): Promise<SaveAssetInput> {
   if (file.size > MAX_ASSET_BYTES) throw new Error('图片不能超过 25 MB')
   if (!file.size || !imageTypes.split(',').includes(file.type) || !assetExtension(file.name, file.type)) {
     throw new Error('请使用 PNG、JPG、WebP、AVIF、GIF 或 BMP 图片')

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { EditorContent, useEditor, type AnyExtension, type Editor } from '@tiptap/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { X } from 'lucide-react'
@@ -13,11 +13,20 @@ import { SelectionBubbleToolbar } from './components/SelectionBubbleToolbar'
 import { SlashCommandMenu } from './components/SlashCommandMenu'
 import { TableToolbar } from './components/TableToolbar'
 import { createBaseExtensions } from './extensions'
+import { openFind } from './extensions/FindReplaceExtension'
+import { setTypewriterMode, typewriterEnabled } from './extensions/TypewriterExtension'
+import { FindReplaceBar } from './FindReplaceBar'
 import { imageTypes, uploadImages } from './uploads'
 import { useDocumentNavigation, useDocumentSession } from './useDocumentSession'
 import './editor.css'
 
+export interface BlockEditorHandle {
+  openFind: (replace?: boolean) => boolean
+}
+
 export interface BlockEditorProps {
+  ref?: Ref<BlockEditorHandle>
+  typewriterMode?: boolean
   docId: string
   initialContent: RichBlockDoc | null
   fallbackMarkdown?: string
@@ -128,6 +137,15 @@ function EditorSession(props: BlockEditorProps) {
     session.callbacks.current.onEditorReady?.(editor)
     return () => session.callbacks.current.onEditorReady?.(null)
   }, [editor])
+  useImperativeHandle(props.ref, () => ({
+    openFind: replace => !invalid.current && openFind(editor, replace)
+  }), [editor])
+  useLayoutEffect(() => {
+    const enabled = props.typewriterMode ?? false
+    if (!invalid.current && enabled !== typewriterEnabled(editor.state)) {
+      editor.view.dispatch(setTypewriterMode(editor.state, enabled))
+    }
+  }, [editor, props.typewriterMode])
   useDocumentNavigation(editor, props.scrollToBlockId, session, props.navigationKey)
 
   // The same page can be open in a second pane or a row drawer. Mirror only
@@ -154,6 +172,7 @@ function EditorSession(props: BlockEditorProps) {
 
   return <div className="hjm-editor" data-editable={editable}>
     <EditorContent editor={editor} />
+    <FindReplaceBar editor={editor} />
     {editable && <>
       <input ref={file} type="file" accept={imageTypes} multiple hidden aria-label="选择本地图片"
         onChange={event => { images(event.target.files ?? undefined); event.target.value = '' }} />

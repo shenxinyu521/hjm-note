@@ -1,9 +1,12 @@
 import type { Editor, Range } from '@tiptap/react'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { preserveBlockId } from './extensions/BlockIdExtension'
-import { CodeXml, Columns2, Columns3, Columns4, Heading1, Heading2, Heading3, ImagePlus, Lightbulb,
-  List, ListChecks, ListOrdered, Minus, Pilcrow, Quote, Radical, Sigma, SquareChevronRight, Table,
-  Waypoints, type LucideIcon } from 'lucide-react'
+import { openFind } from './extensions/FindReplaceExtension'
+import { createTocBlock } from './extensions/TocBlockExtension'
+import { toggleTypewriter } from './extensions/TypewriterExtension'
+import { CodeXml, Columns2, Columns3, Columns4, Focus, Heading1, Heading2, Heading3, ImagePlus, Lightbulb,
+  List, ListChecks, ListOrdered, ListTree, Minus, Pilcrow, Quote, Radical, Replace, Search, Sigma,
+  SquareChevronRight, Table, Waypoints, type LucideIcon } from 'lucide-react'
 
 export const editorCommands = [
   ['paragraph', '正文', Pilcrow, 'text paragraph zw', '⌥⌘0', '常用'],
@@ -25,7 +28,11 @@ export const editorCommands = [
   ['inline', '行内公式', Radical, 'inline math latex katex', '/inline', '插入'],
   ['mermaid', '流程图表', Waypoints, '图表 流程图 diagram chart', '/mermaid', '插入'],
   ['table', '表格', Table, 'grid bg', '/table', '插入'],
-  ['image', '图片', ImagePlus, '上传 image photo tp', '/image', '插入']
+  ['image', '图片', ImagePlus, '上传 image photo tp', '/image', '插入'],
+  ['toc', '文章目录', ListTree, 'toc outline mulu 目录', '/toc', '插入'],
+  ['find', '文档内查找', Search, 'find search chazhao', '⌘F', '写作'],
+  ['replace', '查找并替换', Replace, 'find replace tihuan', '⌘⌥F', '写作'],
+  ['typewriter', '切换打字机聚光灯', Focus, 'typewriter spotlight 聚焦', '⌘⌥T', '写作']
 ] as const satisfies readonly (readonly [string, string, LucideIcon, string, string, string])[]
 
 export type EditorCommand = typeof editorCommands[number][0]
@@ -34,7 +41,8 @@ export const turnIntoOptions = editorCommands.filter(([key]) =>
 
 export function filterCommands(query: string) {
   const input = query.trim().toLowerCase()
-  return editorCommands.filter(([key, label, , aliases]) => {
+  return editorCommands.filter(([key, label, , aliases, , group]) => {
+    if (group === '写作') return false
     const tokens = [key, label, ...aliases.split(' ')]
     return tokens.some(token => {
       let offset = 0
@@ -49,6 +57,8 @@ export function filterCommands(query: string) {
 
 /** Shared by slash, the two turn-into menus and the host command palette. */
 export function runEditorCommand(editor: Editor, key: EditorCommand, range?: Range, pickImage?: () => void) {
+  if (key === 'find' || key === 'replace') return openFind(editor, key === 'replace')
+  if (key === 'typewriter') return toggleTypewriter(editor)
   if (!editor.isEditable || editor.view.composing) return false
   const chain = editor.chain().focus()
   const { selection } = editor.state
@@ -110,6 +120,15 @@ export function runEditorCommand(editor: Editor, key: EditorCommand, range?: Ran
     case 'inline': return chain.insertContent({ type: 'mathInline' }).run()
     case 'math': return chain.insertContent({ type: 'mathBlock' }).run()
     case 'mermaid': return chain.insertContent({ type: 'mermaidBlock' }).run()
+    case 'toc': return chain.insertContent(createTocBlock()).command(({ tr, state }) => {
+      // Keep the next keystroke from overwriting the newly inserted atom.
+      if (tr.selection instanceof NodeSelection && tr.selection.node.type.name === 'tocBlock') {
+        const after = tr.selection.to
+        if (!tr.doc.resolve(after).nodeAfter?.isTextblock) tr.insert(after, state.schema.nodes.paragraph!.create())
+        tr.setSelection(TextSelection.create(tr.doc, after + 1))
+      }
+      return true
+    }).run()
     case 'image':
       if (!pickImage) return false
       chain.run()

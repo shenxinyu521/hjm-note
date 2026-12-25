@@ -17,6 +17,9 @@ import { CodeBlockNode } from './CodeBlockNode'
 import { MathBlockNode, MathInlineNode } from './MathNodes'
 import { MermaidBlockNode } from './MermaidBlockNode'
 import { ImageBlockNode } from './ImageBlockNode'
+import { FindReplaceExtension } from './FindReplaceExtension'
+import { TocBlockExtension } from './TocBlockExtension'
+import { TypewriterExtension } from './TypewriterExtension'
 
 // TipTap only installs column resizing if the initial document is editable.
 // The PM plugin itself checks view.editable on every gesture, so keep it
@@ -41,7 +44,7 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
       link: { openOnClick: false, defaultProtocol: 'https', isAllowedUri: isEditorLink, markdownLinks: true },
       dropcursor: { width: 2, color: 'var(--accent)' }
     }),
-    BlockIdExtension, Typography,
+    BlockIdExtension, Typography, FindReplaceExtension, TypewriterExtension, TocBlockExtension,
     Extension.create({
       name: 'desktopFormatting',
       addKeyboardShortcuts() {
@@ -77,5 +80,6 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
 
 export {
   BlockIdExtension, CalloutNode, ToggleNode, ColumnsNode, ColumnNode, CodeBlockNode,
-  MathInlineNode, MathBlockNode, MermaidBlockNode, ImageBlockNode
+  MathInlineNode, MathBlockNode, MermaidBlockNode, ImageBlockNode,
+  FindReplaceExtension, TypewriterExtension, TocBlockExtension
 }

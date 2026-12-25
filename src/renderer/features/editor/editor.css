@@ -1,8 +1,9 @@
 @import 'katex/dist/katex.min.css';
 @import './blocks.css';
 @import './surfaces.css';
+@import './covers/covers.css';
 
-.hjm-editor, .ed-overlay {
+.hjm-editor, .ed-overlay, .ed-cover-banner {
   --ed-note: oklch(0.94 0.033 65);
   --ed-info: oklch(0.94 0.029 241);
   --ed-tip: oklch(0.94 0.033 155);
@@ -14,7 +15,7 @@
   --ed-warn-ink: oklch(0.44 0.09 82);
   --ed-danger-ink: oklch(0.44 0.118 24);
 }
-[data-theme='deep-obsidian'] :is(.hjm-editor, .ed-overlay) {
+[data-theme='deep-obsidian'] :is(.hjm-editor, .ed-overlay, .ed-cover-banner) {
   --ed-note: oklch(0.27 0.04 60);
   --ed-info: oklch(0.27 0.046 242);
   --ed-tip: oklch(0.26 0.038 158);
@@ -176,3 +177,24 @@
   color: var(--text-primary);
   background: color-mix(in oklch, var(--accent) 26%, var(--accent-soft));
 }
+
+.ed-content .ed-find-match {
+  color: var(--text-primary);
+  background: color-mix(in oklch, var(--ed-warn) 78%, var(--ed-warn-ink));
+  border-radius: 3px;
+  box-decoration-break: clone;
+}
+.ed-content .ed-find-active {
+  color: var(--bg-canvas);
+  background: var(--ed-note-ink);
+  box-shadow: 0 0 0 1px var(--ed-note-ink);
+  scroll-margin-block: 88px 16px;
+}
+.ed-content.ed-typewriter[contenteditable='true'] {
+  padding-block: var(--ed-focus-space, 0px);
+  overflow-anchor: none;
+}
+.ed-typewriter[contenteditable='true'] > * { transition: opacity 240ms ease-out; }
+.ed-typewriter[contenteditable='true'] > :not(.ed-spotlight-active):not(:has(.ed-find-match)) { opacity: .34; }
+.ed-typewriter[contenteditable='true'] > :not(.ed-spotlight-active):not(:has(.ed-find-match)):hover { opacity: .85; }
+.ed-typewriter[contenteditable='true'] > :not(.ed-spotlight-active):not(:has(.ed-find-match)):focus-within { opacity: 1; }

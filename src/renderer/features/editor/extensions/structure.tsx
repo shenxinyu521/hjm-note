@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Node, NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type ReactNodeViewProps } from '@tiptap/react'
 import { motion, useReducedMotion } from 'motion/react'
 import { BookOpen, Check, ChevronRight, CircleAlert, Info, Lightbulb, Minus, NotebookPen, Pin, Plus,
   Sparkles, Star, TriangleAlert } from 'lucide-react'
 import { SPRING_SNAPPY } from '../../../motion'
 import { isComposing, Popover, ToolButton } from '../components/Popover'
+import { revealToggle } from '../navigation'
 
 const icons = { NotebookPen, Info, Lightbulb, TriangleAlert, CircleAlert, Pin, Star, BookOpen, Sparkles, Check }
 const tones = [
@@ -55,9 +56,21 @@ function Toggle({ editor, node, getPos, updateAttributes }: ReactNodeViewProps) 
   const reduced = useReducedMotion()
   const editable = useEditorState({ editor, selector: ({ editor }) => editor.isEditable })
   const [readingOpen, setReadingOpen] = useState<boolean>()
-  const open = !editable && readingOpen !== undefined ? readingOpen : !node.attrs.collapsed
+  const body = useRef<HTMLDivElement>(null)
+  const [revealed, setRevealed] = useState(false)
+  useEffect(() => {
+    const element = body.current
+    const reveal = () => setRevealed(true)
+    element?.addEventListener(revealToggle, reveal)
+    return () => element?.removeEventListener(revealToggle, reveal)
+  }, [])
+  const open = revealed || (!editable && readingOpen !== undefined ? readingOpen : !node.attrs.collapsed)
   const transition = reduced ? { duration: 0 } : SPRING_SNAPPY
-  const change = (value: boolean) => editable ? updateAttributes({ collapsed: !value }) : setReadingOpen(value)
+  function change(value: boolean) {
+    setRevealed(false)
+    if (!editable) setReadingOpen(value)
+    else if (node.attrs.collapsed === value) updateAttributes({ collapsed: !value })
+  }
   return <NodeViewWrapper className="ed-card ed-toggle">
     <div className="ed-toggle-line" contentEditable={false}>
       <button className="ed-tool" type="button" aria-expanded={open} aria-label={open ? '收起内容' : '展开内容'}
@@ -77,7 +90,7 @@ function Toggle({ editor, node, getPos, updateAttributes }: ReactNodeViewProps) 
           if (pos !== undefined) editor.commands.focus(pos + 2)
         }} /> : <button type="button" onClick={() => change(!open)}>{node.attrs.title || '折叠内容'}</button>}
     </div>
-    <motion.div initial={false} animate={{ height: open ? 'auto' : 0, opacity: open ? 1 : 0 }}
+    <motion.div ref={body} initial={false} animate={{ height: open ? 'auto' : 0, opacity: open ? 1 : 0 }}
       transition={transition} inert={!open} aria-hidden={!open} className="ed-toggle-body">
       <NodeViewContent />
     </motion.div>
