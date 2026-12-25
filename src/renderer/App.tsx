@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { AlertCircle, X } from 'lucide-react'
 import { useWorkspace } from './stores/workspaceStore'
@@ -13,13 +13,17 @@ import { VaultSwitcherModal } from './components/VaultSwitcherModal'
 import { IconButton } from './components/common'
 
 import type { PaneTab } from '../shared/contracts/workbench'
-import { CanvasWorkspace } from './features/canvas'
 import { DesktopProvider } from './features/desktop'
 import { ImportExportModal, VersionHistoryModal } from './features/portability'
+import { TasksView } from './features/tasks'
 import { DatabaseWorkspace } from './features/database'
 import { KnowledgeGraphView } from './features/knowledge'
 import { SplitWorkbench, TemplatesModal, TrashManagerView, useSplitStore } from './features/workbench'
 import { RowDocument } from './components/EditorSurface'
+
+const CanvasWorkspace = lazy(async () => ({
+  default: (await import('./features/canvas/CanvasWorkspace')).CanvasWorkspace
+}))
 
 function TrashTab() {
   const docs = useWorkspace(state => state.docs)
@@ -29,17 +33,21 @@ function TrashTab() {
 
 function renderTabContent(tab: PaneTab, active: boolean) {
   const { navigate, open, registerCommands, registerDatabase, selectDatabaseView,
-    canvasSession, registerCanvas, registerCanvasCommands } = useWorkspace.getState()
+    canvasSession, registerCanvas, registerCanvasCommands, registerTaskCommands, refreshLibrary } = useWorkspace.getState()
   switch (tab.kind) {
     case 'document': return <DocumentStage tabId={tab.id} docId={tab.refId} active={active} />
     case 'database': return <DatabaseWorkspace databaseId={tab.refId} initialViewId={tab.viewId} onViewChange={selectDatabaseView}
       renderRowDocument={docId => <RowDocument key={docId} docId={docId} />}
       registerSession={registerDatabase} registerCommands={active ? registerCommands : undefined}
       onOpenDocument={open} />
-    case 'canvas': return <CanvasWorkspace canvasId={tab.refId} session={canvasSession(tab.refId)}
-      registerSession={registerCanvas} registerCommands={active ? registerCanvasCommands : undefined}
-      onOpenDocument={navigate} renderDocumentCard={docId => <RowDocument key={docId} docId={docId} />} />
+    case 'canvas': return <Suspense fallback={<div className="wb-blank" role="status">正在打开白板…</div>}>
+      <CanvasWorkspace canvasId={tab.refId} session={canvasSession(tab.refId)}
+        registerSession={registerCanvas} registerCommands={active ? registerCanvasCommands : undefined}
+        onOpenDocument={navigate} renderDocumentCard={docId => <RowDocument key={docId} docId={docId} />} />
+    </Suspense>
     case 'graph': return <KnowledgeGraphView activeDocId={tab.refId} onOpenDocument={navigate} />
+    case 'tasks': return <TasksView onOpenDocument={navigate} onDocumentChanged={refreshLibrary}
+      registerCommands={active ? registerTaskCommands : undefined} />
     case 'trash': return <TrashTab />
     default: return <EmptyStage />
   }

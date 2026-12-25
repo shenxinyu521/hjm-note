@@ -13,7 +13,7 @@ import type { VaultManager } from '../../vault/vaultManager'
 import { AssetService } from '../editor/assetService'
 import { saveRichContent } from '../editor/richDocumentService'
 import { syncDocumentLinks } from '../knowledge/linkRepo'
-import { openOrCreateDaily } from '../workbench/dailyTemplateService'
+import { dailySectionEnd, openOrCreateDaily } from '../workbench/dailyTemplateService'
 
 export { createQuickCaptureWindow, registerQuickCaptureShortcut } from './quickCaptureWindow'
 
@@ -54,7 +54,7 @@ function append(manager: VaultManager, doc: DocumentDetail, entry: string, tags:
     (node.type === 'paragraph' || node.type === 'heading'))
   // Legacy documents mirror each Markdown line. Rewriting a ProseMirror tree
   // this way would destroy its marks, nested blocks and transclusion targets.
-  if (legacy && !images.length) {
+  if (legacy && !images.length && doc.kind !== 'daily') {
     manager.documents.update(doc.id, { plainText: joinEntry(doc.plainText, entry), tagNames })
     return
   }
@@ -68,6 +68,25 @@ function append(manager: VaultManager, doc: DocumentDetail, entry: string, tags:
   const pictures = images.map((image): ProseMirrorNode => ({
     type: 'imageBlock', attrs: { ...image, blockId: uuidv7(), caption: '', width: 100 }
   }))
+  if (doc.kind === 'daily') {
+    const at = dailySectionEnd(previous)
+    const before = previous.slice(0, at)
+    const last = before.at(-1)
+    const first = addition[0]
+    if (last?.type === 'bulletList' && first?.type === 'bulletList') {
+      // Retain the referenced block's identity, marks and existing list items.
+      before[at - 1] = { ...last, content: [...(last.content ?? []), ...(first.content ?? [])] }
+      addition.shift()
+    }
+    const content = { type: 'doc' as const, content: [...before, ...addition, ...pictures, ...previous.slice(at)] }
+    // Rebuild the mirror in block order, including photos. The previous Markdown
+    // has the old section boundaries and cannot simply be suffixed with entry.
+    const plainText = content.content.map(node => richDocToMarkdown({ type: 'doc', content: [node] }, '')).join('\n')
+    if (plainText.length > 10_000_000) throw new Error('目标文档过长，请改为新建文档')
+    saveRichContent(manager, { docId: doc.id, content, plainText })
+    if (tagNames) manager.documents.update(doc.id, { tagNames })
+    return
+  }
   const content = { type: 'doc' as const, content: [...previous, ...addition, ...pictures] }
   // Preserve the Markdown mirror used by photo imports/exports, including on a
   // subsequent text-only capture. Plain rich notes keep their normal text projection.

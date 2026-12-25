@@ -22,6 +22,7 @@ function ReadingRail({ containerRef, headings, activeHeading, onJump }: Floating
   const active = activeHeading === undefined ? measured : activeHeading
   const currentIndex = headings.findIndex(heading => heading.blockId === active)
   const [open, setOpen] = useState(false)
+  const closing = useRef<number | undefined>(undefined)
   const rail = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const id = useId()
@@ -47,7 +48,13 @@ function ReadingRail({ containerRef, headings, activeHeading, onJump }: Floating
     }
   }, [open, active])
 
+  useEffect(() => () => window.clearTimeout(closing.current), [])
+  function expand() {
+    window.clearTimeout(closing.current)
+    setOpen(true)
+  }
   function close() {
+    window.clearTimeout(closing.current)
     if (list.current?.matches(':focus-within')) rail.current?.focus({ preventScroll: true })
     setOpen(false)
   }
@@ -71,9 +78,16 @@ function ReadingRail({ containerRef, headings, activeHeading, onJump }: Floating
 
   return <FloatingPortal>
     <nav ref={refs.setFloating} style={floatingStyles} className="wb-toc-rail" aria-label="浮动目录"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={event => { if (!event.currentTarget.querySelector(':focus-visible')) setOpen(false) }}
-      onFocus={() => setOpen(true)}
+      onMouseEnter={expand}
+      onMouseLeave={event => {
+        // Permit diagonal movement across the edge of the expanding panel.
+        const nav = event.currentTarget
+        window.clearTimeout(closing.current)
+        closing.current = window.setTimeout(() => {
+          if (!nav.matches(':hover') && !nav.querySelector(':focus-visible')) setOpen(false)
+        }, 140)
+      }}
+      onFocus={expand}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}
       onKeyDown={navigate}>
       <button type="button" ref={rail} className="wb-toc-ticks" aria-label="文章目录" aria-expanded={open}

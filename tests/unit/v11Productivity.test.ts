@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseRepo } from '../../src/main/features/database'
+import { submitQuickCapture } from '../../src/main/features/desktop/quickCaptureService'
 import { saveRichContent } from '../../src/main/features/editor/richDocumentService'
 import { createTaskHandlers, TasksService } from '../../src/main/features/tasks'
 import { updatePreferences } from '../../src/main/features/workbench/preferences'
@@ -170,6 +171,29 @@ describe('global task records in the active vault', () => {
     get.mockRestore()
     expect(manager.documents.get(doc.id)).toEqual(saved)
     expect(tasksOverviewSchema.safeParse({ ...tasks.list(), items: [{ ...item, docKind: 'folder' }] }).success).toBe(false)
+  })
+
+  it('keeps captures, quick-add and rollover inside the same daily section without crossing list types', () => {
+    manager.documents.create({ kind: 'daily', dailyKey: '2026-03-01', plainText: '- [ ] 带上相机' })
+    const { docId } = submitQuickCapture(manager, { target: 'daily', content: '日出时间' })
+    const first = manager.documents.get(docId)!
+    const boundary = first.content.content.findIndex(node => node.type === 'bulletList')
+    const original = first.content.content.slice(boundary + 1)
+    const task = tasks.quickAdd({ text: '规划路线' })
+    expect(tasks.rolloverYesterday()).toEqual({ dailyDocId: docId, rolledOverCount: 1 })
+    submitQuickCapture(manager, { target: 'daily', content: '码头集合' })
+    submitQuickCapture(manager, { target: 'daily', content: '记录潮汐' })
+    const result = manager.documents.get(docId)!
+    const nodes = result.content.content
+    const entries = nodes.slice(boundary, boundary + 4)
+    expect(entries.map(node => node.type)).toEqual(['bulletList', 'taskList', 'taskList', 'bulletList'])
+    expect(entries[0]).toEqual(first.content.content[boundary])
+    expect(entries[1]!.attrs?.blockId).toBe(task.blockId)
+    expect(entries[3]!.content).toHaveLength(2)
+    expect(nodes.slice(boundary + 4)).toEqual(original)
+    expect(result.plainText).toMatch(/今日记录.*日出时间.*规划路线.*带上相机.*码头集合.*记录潮汐.*想法与灵感.*明日计划/s)
+    expect(toggle(task).checked).toBe(true)
+    expect(tasks.rolloverYesterday().rolledOverCount).toBe(0)
   })
 
   it('uses the latest earlier journal, including gaps, and deduplicates both journals on repeated rollover', () => {

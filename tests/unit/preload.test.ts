@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { taskArgValidators } from '../../src/shared/contracts/tasks'
 import { canvasArgValidators } from '../../src/shared/contracts/canvas'
 import { desktopArgValidators } from '../../src/shared/contracts/desktop'
 import { portabilityArgValidators } from '../../src/shared/contracts/portability'
@@ -24,9 +25,9 @@ it('exposes every validated feature method under its own name without a generic 
   expect(name).toBe('hjmnote')
   expect(api).not.toHaveProperty('invoke')
   const routes = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
-    ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators, 'portability:openSaveDialog': true }
+    ...taskArgValidators, ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators, 'portability:openSaveDialog': true }
   const actual = []
-  for (const group of ['editor', 'assets', 'workbench', 'knowledge', 'databases', 'canvases', 'history', 'portability', 'desktop'] as const) {
+  for (const group of ['tasks', 'editor', 'assets', 'workbench', 'knowledge', 'databases', 'canvases', 'history', 'portability', 'desktop'] as const) {
     for (const [method, fn] of Object.entries(api[group])) {
       const channel = group + ':' + method
       actual.push(channel)
@@ -38,6 +39,7 @@ it('exposes every validated feature method under its own name without a generic 
       expect(bridge.invoke).toHaveBeenLastCalledWith(channel, ...args)
     }
   }
+  expect(actual).toHaveLength(67)
   expect(actual.sort()).toEqual(Object.keys(routes).sort())
   for (const key of ['openQuickCapture', 'hideQuickCapture'] as const) {
     bridge.invoke.mockResolvedValueOnce({ ok: true, value: undefined })
@@ -46,4 +48,23 @@ it('exposes every validated feature method under its own name without a generic 
   }
   bridge.invoke.mockResolvedValueOnce({ ok: false, message: '请求参数无效' })
   await expect(api.assets.get('bad-id')).rejects.toThrow('请求参数无效')
+})
+
+it('limits the standalone panel bridge to capture, appearance, and today’s list and toggle methods', async () => {
+  vi.resetModules()
+  vi.stubGlobal('process', { ...process, argv: [...process.argv, '--hjm-quick-capture'] })
+  try {
+    await import('../../src/preload/index')
+    const [, panel] = bridge.expose.mock.calls.at(-1)!
+    expect(Object.keys(panel).sort()).toEqual(['desktop', 'settings', 'tasks', 'window'])
+    expect(Object.keys(panel.tasks).sort()).toEqual(['list', 'toggle'])
+    expect(Object.keys(panel.desktop).sort()).toEqual(['getPreferences', 'quickCapture'])
+    expect(Object.keys(panel.settings)).toEqual(['get'])
+    expect(Object.keys(panel.window).sort()).toEqual(['getPlatform', 'hideQuickCapture'])
+    bridge.invoke.mockResolvedValueOnce({ ok: false, message: '请求参数无效' })
+    await expect(panel.tasks.list()).rejects.toThrow('请求参数无效')
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  }
 })

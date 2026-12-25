@@ -1,12 +1,13 @@
 import { Command } from 'cmdk'
 import {
-  PanelsTopLeft, Table2, Check, ChevronsLeftRight, Command as CommandIcon, FilePlus2, Files, FolderOpen,
+  PanelsTopLeft, Table2, Check, CheckSquare, Focus, Folder, ChevronsLeftRight, Command as CommandIcon, FilePlus2, Files, FolderOpen,
   Hash, Image, ImageOff, ListTree, Maximize, Moon, PanelLeft, PanelRight, PenLine, Plus, Save, Search, Star,
   StretchHorizontal, Trash2, Type, X, type LucideIcon
 } from 'lucide-react'
 import { commands } from '../../shared/commands'
 import type { MenuCommand } from '../../shared/ipc'
-import { displayTitle, localDateKey } from '../../shared/text'
+import { treeTitle } from '../features/workbench/treeModel'
+import { localDateKey } from '../../shared/text'
 import { fontFamilies, themes } from '../../shared/types'
 import { usePage, useWorkspace, type PaletteMode } from '../stores/workspaceStore'
 import { editorCommands, runEditorCommand } from '../features/editor'
@@ -26,7 +27,7 @@ const titles: Record<PaletteMode, string> = {
 const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [MenuCommand, LucideIcon, string][] }> = [
   { label: '常用操作', entries: [
     ['new', FilePlus2, 'new document page'], ['child', Plus, 'new child'], ['search', Search, 'search'],
-    ['switcher', ChevronsLeftRight, 'open switcher'], ['newDatabase', Table2, 'new database'],
+    ['tasks', CheckSquare, 'tasks today 今日 待办'], ['switcher', ChevronsLeftRight, 'open switcher'], ['newDatabase', Table2, 'new database'],
     ['newCanvas', PanelsTopLeft, 'new canvas whiteboard']
   ] },
   { label: '工作区', entries: [
@@ -36,25 +37,34 @@ const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [Men
     ['closeTab', X, 'close tab']
   ] },
   { label: '当前文档', requiresPage: true, entries: [
+    ['find', Search, 'find search'], ['typewriter', Focus, 'typewriter spotlight'],
     ['edit', PenLine, 'edit preview'], ['favorite', Star, 'favorite'], ['save', Save, 'save']
   ] }
 ]
 
 function Actions() {
   const { run, showModal, settings, updateSettings, trash, patch, tags, docs, selectDate, move,
-    editor, databaseCommands, canvasCommands, createDoc } = useWorkspace()
+    editor, databaseCommands, canvasCommands, taskCommands, createDoc } = useWorkspace()
   const page = usePage()
+  const article = page && page.kind !== 'folder' ? page : undefined
   const close = () => showModal(null)
   return <>
     {actionGroups.map(group => <Command.Group heading={group.label} key={group.label}>
       {group.entries.map(([id, Icon, english]) => {
         if ((!page && group.requiresPage) || (id === 'child' && (!page || !isTreePage(page)))) return null
+        if (['edit', 'find', 'typewriter'].includes(id) && !article) return null
         const label = commands[id][0]
         return <Command.Item key={id} value={label} keywords={english.split(' ')} onSelect={() => run(id)}>
           <Icon size={16} /><span className="grow">{label}</span><Kbd id={id} />
         </Command.Item>
       })}
     </Command.Group>)}
+    {!!taskCommands.length && <Command.Group heading="今日与待办">
+      {taskCommands.map(item => <Command.Item key={item.id} value={item.label}
+        onSelect={() => { close(); requestAnimationFrame(item.run) }}>
+        <CheckSquare size={16} />{item.label}
+      </Command.Item>)}
+    </Command.Group>}
     <Command.Group heading="白板">
       <Command.Item value="打开白板…" keywords={['canvas', 'whiteboard']} onSelect={() => showModal('boards')}>
         <PanelsTopLeft size={16} />打开白板…
@@ -67,7 +77,7 @@ function Actions() {
     </Command.Group>
     <PortabilityCommands onDismiss={close}
       onTransfer={tab => showModal(tab === 'vault' ? 'backup' : tab, page?.id)}
-      onHistory={page ? creating => showModal(creating ? 'checkpoint' : 'history', page.id) : undefined} />
+      onHistory={article ? creating => showModal(creating ? 'checkpoint' : 'history', article.id) : undefined} />
     <DesktopCommands onDismiss={close} editor={editor} onCreateNote={title => createDoc({ title })}
       onOpenDaily={() => selectDate(localDateKey())} onError={error => useWorkspace.setState({ error })} />
     {!editor && !!databaseCommands.length && <Command.Group heading="当前数据库">
@@ -77,6 +87,7 @@ function Actions() {
       }}><Table2 size={16} />{item.label}</Command.Item>)}
     </Command.Group>}
     <WorkbenchCommands onDismiss={close} documents={docs.filter(isTreePage)} onSelectDate={selectDate}
+      onCreateFolder={parentId => void createDoc({ kind: 'folder', parentId })}
       onMove={input => { void move(input).catch(error => useWorkspace.setState({ error: String(error) })) }}
       onTemplates={() => run('templates')} onSaveAsTemplate={() => run('saveTemplate')}
       onTrash={() => run('trashView')} onFavorites={() => showModal('favorites')} />
@@ -86,7 +97,7 @@ function Actions() {
         if (!settings.inspectorOpen) updateSettings({ inspectorOpen: true })
       } : undefined} />
     {editor?.isEditable && <Command.Group heading="编辑内容块">
-      {editorCommands.map(([key, label, Icon, aliases, hint]) => <Command.Item key={key}
+      {editorCommands.filter(([key]) => key !== 'typewriter' && key !== 'find').map(([key, label, Icon, aliases, hint]) => <Command.Item key={key}
         value={'内容块 ' + label} keywords={aliases.split(' ')} onSelect={() => {
           close()
           if (!editor.isDestroyed) runEditorCommand(editor, key, undefined, () =>
@@ -102,26 +113,30 @@ function Actions() {
           {settings.theme === theme && <Check size={16} />}
         </Command.Item>
       })}
-      {page && fontFamilies.map(font => <Command.Item key={font} value={'页面字体 ' + fontLabels[font]}
+      {article && fontFamilies.map(font => <Command.Item key={font} value={'页面字体 ' + fontLabels[font]}
         keywords={['font', font]} onSelect={() => {
-          patch(page.id, { fontFamily: font }, true)
+          patch(article.id, { fontFamily: font }, true)
           showModal(null)
         }}>
         <Type size={16} /><span className="grow">页面字体 · {fontLabels[font]}</span>
-        {(page.fontFamily ?? settings.fontFamily) === font && <Check size={16} />}
+        {(article.fontFamily ?? settings.fontFamily) === font && <Check size={16} />}
       </Command.Item>)}
-      {page && <Command.Item keywords={['width']} onSelect={() => {
-        patch(page.id, { fullWidth: !(page.fullWidth ?? settings.fullWidth) }, true)
+      {article && <Command.Item keywords={['width']} onSelect={() => {
+        patch(article.id, { fullWidth: !(article.fullWidth ?? settings.fullWidth) }, true)
         showModal(null)
       }}>
         <StretchHorizontal size={16} /><span className="grow">切换全宽显示</span>
-        {(page.fullWidth ?? settings.fullWidth) && <Check size={16} />}
+        {(article.fullWidth ?? settings.fullWidth) && <Check size={16} />}
       </Command.Item>}
-      {page && <Command.Item keywords={['cover']} onSelect={() => {
-        patch(page.id, { cover: page.cover ? null : 'mountains' }, true)
+      {article && <Command.Item value="封面工作室" keywords={['cover', 'studio', '上传封面']}
+        onSelect={() => showModal('cover', article.id)}>
+        <Image size={16} />封面工作室…
+      </Command.Item>}
+      {article && <Command.Item keywords={['cover']} onSelect={() => {
+        patch(article.id, { cover: article.cover ? null : 'mountains' }, true)
         showModal(null)
       }}>
-        {page.cover ? <ImageOff size={16} /> : <Image size={16} />}{page.cover ? '移除封面' : '添加封面'}
+        {article.cover ? <ImageOff size={16} /> : <Image size={16} />}{article.cover ? '移除封面' : '添加封面'}
       </Command.Item>}
     </Command.Group>
     {page && <Command.Group heading="检查器">
@@ -177,12 +192,12 @@ export function CommandPalette({ mode }: { mode: PaletteMode }) {
         {palette && <Actions />}
         {!boards && <Command.Group heading={palette ? '跳转到文档' : title}>
           {pages.map(page => {
-            const name = displayTitle(page.title)
+            const name = treeTitle(page)
             const parent = page.parentId ? byId.get(page.parentId) : undefined
             return <Command.Item key={page.id} value={page.id} keywords={[name]} onSelect={() => void open(page.id)}>
-              <PageIcon icon={page.icon} />
+              {page.kind === 'folder' ? <Folder size={16} /> : <PageIcon icon={page.icon} />}
               <span className="min-w-0 grow truncate">{name}</span>
-              {parent && <span className="caption max-w-40 truncate text-secondary">{displayTitle(parent.title)}</span>}
+              {parent && <span className="caption max-w-40 truncate text-secondary">{treeTitle(parent)}</span>}
               {page.id === activeId && <Check size={15} />}
             </Command.Item>
           })}

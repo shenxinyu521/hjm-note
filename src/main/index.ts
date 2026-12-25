@@ -25,6 +25,11 @@ let window: BrowserWindow | null = null
 let quitting = false
 let installingUpdate = false
 
+type PanelEvent = typeof appEvents.openUpdates | typeof appEvents.openChangelog
+// The renderer subscribes to desktop panels only after the lazy workspace mounts.
+let panelsReady = false
+let pendingPanel: PanelEvent | undefined
+
 function showWindow() {
   if (!window) {
     createWindow()
@@ -49,6 +54,9 @@ function createWindow() {
   window = win
   const contents = win.webContents
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  contents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) panelsReady = false
+  })
   contents.on('will-navigate', event => event.preventDefault())
   contents.on('will-attach-webview', event => event.preventDefault())
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
@@ -78,6 +86,8 @@ function createWindow() {
   win.once('closed', () => {
     ipcMain.removeListener(appEvents.confirmClose, confirmClose)
     window = null
+    panelsReady = false
+    pendingPanel = undefined
     // A hidden panel must not keep the process running after the last workspace closes.
     if (!isMac && !quitting && BrowserWindow.getAllWindows().length) app.quit()
   })
@@ -88,12 +98,19 @@ function createWindow() {
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }
 
-function sendMainEvent(event: typeof appEvents.openUpdates | typeof appEvents.openChangelog) {
+function sendMainEvent(event: PanelEvent) {
+  if (!window?.isFocused() || window.isMinimized()) showWindow()
+  if (panelsReady) window?.webContents.send(event)
+  else pendingPanel = event
+}
+
+function sendCommand(command: MenuCommand) {
+  const creating = !window
   if (!window?.isFocused() || window.isMinimized()) showWindow()
   const contents = window?.webContents
   if (!contents) return
-  const send = () => contents.send(event)
-  if (contents.isLoadingMainFrame()) contents.once('did-finish-load', send)
+  const send = () => contents.send(appEvents.command, command)
+  if (creating || contents.isLoadingMainFrame()) contents.once('did-finish-load', send)
   else send()
 }
 
@@ -101,12 +118,12 @@ function openUpdatesPanel() { sendMainEvent(appEvents.openUpdates) }
 function openChangelogModal() { sendMainEvent(appEvents.openChangelog) }
 
 function installMenu(toggleCapture: () => void, captureShortcut: string) {
-  function action(id: MenuCommand): MenuItemConstructorOptions {
+  function action(id: MenuCommand, label: string = commands[id][0]): MenuItemConstructorOptions {
     if (id === 'quickCapture') return {
-      label: commands[id][0], accelerator: captureShortcut, click: toggleCapture
+      label, accelerator: captureShortcut, click: toggleCapture
     }
     return {
-      label: commands[id][0], accelerator: accelerator(id),
+      label, accelerator: accelerator(id),
       click: (_item, focused) => {
         // The frameless capture panel has no tabs. Let its own close handler
         // preserve the draft instead of closing a tab behind the panel.
@@ -114,19 +131,14 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
           focused.close()
           return
         }
-        if (!window?.isFocused() || window.isMinimized()) showWindow()
-        const contents = window?.webContents
-        if (!contents) return
-        const send = () => contents.send(appEvents.command, id)
-        if (contents.isLoadingMainFrame()) contents.once('did-finish-load', send)
-        else send()
+        sendCommand(id)
       }
     }
   }
   const separator: MenuItemConstructorOptions = { type: 'separator' }
   const template: MenuItemConstructorOptions[] = [
     { label: '文件', submenu: [
-      action('new'), action('child'), action('daily'), action('quickCapture'), separator,
+      action('new'), action('newFolder'), action('child'), action('daily'), action('quickCapture'), separator,
       action('newDatabase'), action('newCanvas'), separator,
       action('save'), action('favorite'), action('templates'), action('saveTemplate'),
       action('history'), separator, action('transfer'), action('vault'),
@@ -134,11 +146,12 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
     ] },
     { label: '编辑', submenu: [
       { role: 'undo' }, { role: 'redo' }, separator, { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
-      { role: 'selectAll' }, separator, action('edit'), action('search')
+      { role: 'selectAll' }, separator, action('edit'), action('find'), action('search')
     ] },
     { label: '视图', submenu: [
       action('palette'), action('switcher'), separator, action('sidebar'), action('inspector'),
-      action('focus'), action('theme'), separator, action('graph'), action('trashView'),
+      action('focus'), action('typewriter', '打字机聚焦模式'), action('theme'), separator,
+      action('tasks', '今日与待办'), action('graph'), action('trashView'),
       separator, action('splitRight'), action('splitDown'), action('previousTab'), action('nextTab'),
       separator, { role: 'togglefullscreen' }
     ] },
@@ -178,6 +191,10 @@ async function start() {
   let captureShortcut = accelerator('quickCapture')
   const toggleCapture = () => desktop.toggle()
   const desktop = installDesktopRuntime(manager, {
+    onOpenMainWindow: showWindow,
+    onOpenDaily: () => sendCommand('daily'),
+    onOpenUpdates: openUpdatesPanel,
+    onQuit: () => { quitting = true; app.quit() },
     disableGlobalShortcuts: process.env.HJM_DISABLE_GLOBAL_SHORTCUTS === '1',
     disableAutoUpdateCheck: !!override || process.env.HJM_DISABLE_AUTO_UPDATE === '1',
     onShortcutChange: shortcut => {
@@ -211,6 +228,18 @@ async function start() {
       return result.canceled ? null : result.filePath ?? null
     }
   })
+  // DesktopProvider reads update state after subscribing to both native events.
+  // Opening an item repeatedly during launch should show just the last panel.
+  const readUpdateState = handlers['desktop:getUpdateState']
+  handlers['desktop:getUpdateState'] = () => {
+    const state = readUpdateState()
+    panelsReady = true
+    if (pendingPanel) {
+      window?.webContents.send(pendingPanel)
+      pendingPanel = undefined
+    }
+    return state
+  }
   const unregister = registerHandlers(ipcMain, () => window?.webContents, handlers, desktop.captureContents)
   app.once('will-quit', unregister)
   installMenu(toggleCapture, captureShortcut)

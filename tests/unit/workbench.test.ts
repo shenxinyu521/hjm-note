@@ -5,6 +5,7 @@ import {
   closePane, closeTabInPane, createInitialLayout, findLeaf, listLeaves, moveTabBetweenPanes,
   openTabInPane, splitPane, updateSplitRatio, workbenchArgValidators, workbenchLayoutSchema, type PaneTab
 } from '../../src/shared/contracts/workbench'
+import { dailyNote } from '../../src/shared/text'
 import { uuidv7 } from '../../src/shared/ids'
 import {
   createWorkbenchHandlers, DailyTemplateService, getPreferences, TreeService, updatePreferences
@@ -237,7 +238,9 @@ describe('workbench vault services', () => {
     const { openOrCreateDaily, listDailyDates } = DailyTemplateService
     const leap = openOrCreateDaily(manager, '2028-02-29')
     expect(leap).toMatchObject({ kind: 'daily', title: '2028-02-29', dailyKey: '2028-02-29' })
-    expect(leap.plainText).toContain('# 2028-02-29')
+    expect(leap.plainText).toBe(dailyNote(new Date(2028, 1, 29)).plainText)
+    expect(leap.plainText).toBe('## 今日记录\n\n\n## 想法与灵感\n\n\n## 明日计划\n')
+    expect(leap.plainText).not.toContain('# 2028-02-29')
     const edited = manager.documents.update(leap.id, { plainText: '晴天' })
     expect(openOrCreateDaily(manager, '2028-02-29')).toEqual(edited)
     openOrCreateDaily(manager, '2028-03-01')

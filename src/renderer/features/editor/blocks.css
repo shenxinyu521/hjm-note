@@ -118,8 +118,8 @@
   border-radius: var(--radius-card);
   scrollbar-gutter: auto;
 }
-.ed-content table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 14px; }
-.ed-content table :is(td,th) {
+.ed-content table:not(.db-table) { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 14px; }
+.ed-content table:not(.db-table) :is(td,th) {
   position: relative;
   vertical-align: top;
   text-align: left;
@@ -128,10 +128,10 @@
   border-right: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
 }
-.ed-content table th { background: var(--bg-sidebar); font-weight: 550; color: var(--text-secondary); }
-.ed-content table tr:last-child > * { border-bottom: none; }
-.ed-content table tr > :last-child { border-right: none; }
-.ed-content table .selectedCell { background: var(--accent-soft); }
+.ed-content table:not(.db-table) th { background: var(--bg-sidebar); font-weight: 550; color: var(--text-secondary); }
+.ed-content table:not(.db-table) tr:last-child > * { border-bottom: none; }
+.ed-content table:not(.db-table) tr > :last-child { border-right: none; }
+.ed-content table:not(.db-table) .selectedCell { background: var(--accent-soft); }
 .ed-content .column-resize-handle {
   position: absolute;
   top: 0;
@@ -144,7 +144,7 @@
   opacity: 0;
   transition: opacity 120ms;
 }
-.ed-content table:hover .column-resize-handle { opacity: 1; }
+.ed-content table:not(.db-table):hover .column-resize-handle { opacity: 1; }
 .ed-content.resize-cursor { cursor: col-resize; }
 
 .ed-image { margin: 0; text-align: center; container-type: inline-size; }

@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
-import { ArrowRightLeft, ArrowUpCircle, CalendarDays, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Feather, Files, Hash,
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import { ArrowRightLeft, ArrowUpCircle, CalendarDays, CheckSquare, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Feather, Files, FolderPlus, Hash,
   LayoutTemplate, Network, PanelLeft, PanelsTopLeft, Plus, Search, Settings, SquarePen, Star, Table2, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { displayTitle } from '../../shared/text'
+import { DOCUMENT_MIME, FOLDER_MIME, MAX_FOLDER_CARDS } from '../features/canvas/drops'
+import { treeTitle } from '../features/workbench/treeModel'
 import type { DocumentSummary } from '../../shared/types'
 import { useDesktop } from '../features/desktop'
 import { shortcutKeys } from '../features/desktop/capture'
@@ -21,17 +23,28 @@ function VaultMark() {
   </svg>
 }
 
-function TreeActions({ page }: { page: DocumentSummary }) {
+function TreeMenu({ page }: { page: DocumentSummary }) {
   const { patch, createDoc, trash, showModal } = useWorkspace.getState()
-  const title = displayTitle(page.title)
+  return <>
+    <MenuAction icon={Plus} label="新建子文档" onSelect={() => void createDoc({ parentId: page.id })} />
+    <MenuAction icon={FolderPlus} label="新建子文件夹"
+      onSelect={() => void createDoc({ kind: 'folder', parentId: page.id })} />
+    <MenuSeparator />
+    <MenuAction icon={Star} label={page.isFavorite ? '取消收藏' : '加入收藏'} onSelect={() =>
+      patch(page.id, { isFavorite: !page.isFavorite }, true)} />
+    {page.kind !== 'folder' && <MenuAction icon={LayoutTemplate} label="存为模板"
+      onSelect={() => showModal('saveTemplate', page.id)} />}
+    <MenuSeparator />
+    <MenuAction icon={Trash2} label="移入回收站" danger onSelect={() => void trash(page.id)} />
+  </>
+}
+
+function TreeActions({ page }: { page: DocumentSummary }) {
+  const { createDoc } = useWorkspace.getState()
+  const title = treeTitle(page)
   return <>
     <Popup label="文档选项" trigger={<IconButton label={'更多操作 ' + title}><Ellipsis size={15} /></IconButton>}>
-      <MenuAction icon={Star} label={page.isFavorite ? '取消收藏' : '加入收藏'} onSelect={() =>
-        patch(page.id, { isFavorite: !page.isFavorite }, true)} />
-      <MenuAction icon={Plus} label="新建子页面" onSelect={() => void createDoc({ parentId: page.id })} />
-      <MenuAction icon={LayoutTemplate} label="存为模板" onSelect={() => showModal('saveTemplate', page.id)} />
-      <MenuSeparator />
-      <MenuAction icon={Trash2} label="移入回收站" danger onSelect={() => void trash(page.id)} />
+      <TreeMenu page={page} />
     </Popup>
     <IconButton label={'在 ' + title + ' 下新建子页面'} onClick={() => void createDoc({ parentId: page.id })}>
       <Plus size={15} />
@@ -105,6 +118,8 @@ export function LeftSidebar() {
   const active = useWorkspace(state => state.activeTab)
   const activeId = useWorkspace(state => state.activeId)
   const { run, showModal, selectDate, open, move } = useWorkspace.getState()
+  const openTasks = useWorkspace(state => state.tasksOverview?.totalOpen)
+  const [context, setContext] = useState<{ page: DocumentSummary; x: number; y: number }>()
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [documentsOpen, setDocumentsOpen] = useState(true)
   const [tagsOpen, setTagsOpen] = useState(true)
@@ -150,6 +165,11 @@ export function LeftSidebar() {
             <DailyCalendarWidget dailyKey={dailyKey} dates={dates} onSelectDate={selectDate} />
           </motion.div>}
         </AnimatePresence>
+        <motion.button aria-label="今日与待办" aria-current={active?.kind === 'tasks' ? 'page' : undefined}
+          onClick={() => run('tasks')} whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}>
+          <CheckSquare /><span className="grow">今日与待办</span>
+          {openTasks !== undefined && <span className="count" aria-label={openTasks + ' 项未完成'}>{openTasks}</span>}
+        </motion.button>
         <button aria-label="知识图谱" aria-current={active?.kind === 'graph' ? 'page' : undefined}
           onClick={() => run('graph')}><Network /><span className="grow">知识图谱</span><Kbd id="graph" /></button>
         <button onClick={() => run('templates')}><LayoutTemplate />模板库</button>
@@ -164,10 +184,39 @@ export function LeftSidebar() {
           <button className="label" aria-expanded={documentsOpen} onClick={() => setDocumentsOpen(!documentsOpen)}>
             文档<ChevronDown size={12} />
           </button>
-          <IconButton label="新建根文档" onClick={() => { setDocumentsOpen(true); run('new') }}><Plus size={15} /></IconButton>
+          <div className="flex items-center">
+            <IconButton label="新建文件夹" hotkey="newFolder" onClick={() => { setDocumentsOpen(true); run('newFolder') }}>
+              <FolderPlus size={15} />
+            </IconButton>
+            <IconButton label="新建根文档" hotkey="new" onClick={() => { setDocumentsOpen(true); run('new') }}>
+              <Plus size={15} />
+            </IconButton>
+          </div>
         </div>
         {documentsOpen && <DraggableDocTree documents={tree} activeId={activeId} onOpen={open}
-          onMove={move} renderActions={page => <TreeActions page={page} />} />}
+          onMove={move} renderActions={page => <TreeActions page={page} />}
+          onContextMenu={(page, event) => {
+            event.preventDefault()
+            setContext({ page, x: event.clientX, y: event.clientY })
+          }}
+          onExportDrag={(page, data) => {
+            if (page.kind !== 'folder') return data.setData(DOCUMENT_MIME, page.id)
+            const childDocIds = tree.filter(child => child.parentId === page.id && child.kind !== 'folder')
+              .slice(0, MAX_FOLDER_CARDS).map(child => child.id)
+            data.setData(FOLDER_MIME, JSON.stringify({ folderTitle: treeTitle(page), childDocIds }))
+          }} />}
+        {context && <Menu.Root open modal={false} onOpenChange={open => { if (!open) setContext(undefined) }}>
+          <Menu.Trigger className="wb-menu-anchor" tabIndex={-1} aria-hidden style={{ left: context.x, top: context.y }} />
+          <Menu.Portal>
+            <Menu.Content aria-label="文档选项" align="start" collisionPadding={10} asChild
+              onCloseAutoFocus={event => event.preventDefault()}>
+              <motion.div className="popup" initial={reduced ? false : { scale: .97, y: 4, opacity: 0 }}
+                animate={{ scale: 1, y: 0, opacity: 1 }} transition={SPRING_SNAPPY}>
+                <TreeMenu page={context.page} />
+              </motion.div>
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>}
       </section>
       <CollectionSection kind="database" />
       <CollectionSection kind="canvas" />

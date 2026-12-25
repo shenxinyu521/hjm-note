@@ -116,13 +116,15 @@ export function findTransaction(state: EditorState, action: Exclude<FindAction, 
   return state.tr.setMeta(key, action).setMeta('addToHistory', false)
 }
 
-export function openFind(editor: Editor, replace = false) {
+export function openFind(editor: Editor, replace = false, requestEdit?: () => void) {
   if (editor.isDestroyed || editor.view.composing) return false
   const { state } = editor
   const { $from, $to, empty } = state.selection
   const selection = !findState(state).mode && !empty && $from.sameParent($to) && $from.parent.isTextblock
     ? state.doc.textBetween($from.pos, $to.pos, '', '\n') : ''
-  editor.view.dispatch(findTransaction(state, { type: 'open', replace: replace && editor.isEditable,
+  const enableReplace = replace && (editor.isEditable || !!requestEdit)
+  if (enableReplace && !editor.isEditable) requestEdit?.()
+  editor.view.dispatch(findTransaction(state, { type: 'open', replace: enableReplace,
     selection: selection && !/[\n\r]/.test(selection) ? selection : undefined }))
   return true
 }

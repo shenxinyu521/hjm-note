@@ -9,11 +9,11 @@ export function localDateKey(date = new Date()): string {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
 }
 
-export function dailyNote(date = new Date()) {
-  const key = localDateKey(date)
+export function dailyNote(date: Date | string = new Date()) {
+  const key = typeof date === 'string' ? date : localDateKey(date)
   return {
     title: key, dailyKey: key, kind: 'daily', icon: 'calendar',
-    tagNames: ['日记'], plainText: '## 今日记录\n\n\n## 想法与灵感\n'
+    tagNames: ['日记'], plainText: '## 今日记录\n\n\n## 想法与灵感\n\n\n## 明日计划\n'
   } satisfies CreateDocumentInput
 }
 

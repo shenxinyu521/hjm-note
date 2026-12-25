@@ -1,5 +1,6 @@
 import type { Tag } from '../../../shared/types'
-import { MountainCover } from '../../components/MountainCover'
+import { decodeCover } from '../editor/covers'
+import { CoverArt } from '../editor/covers/CoverArt'
 
 const exactDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short' })
 function since(time: number, now: number) {
@@ -13,9 +14,12 @@ function since(time: number, now: number) {
 }
 
 export function MiniCover({ cover }: { cover: string | null }) {
-  if (!cover) return null
+  const value = decodeCover(cover)
+  const image = value?.kind === 'asset' ? 'hjm-asset://' + value.id : cover?.startsWith('hjm-asset://') ? cover : null
+  if (!value && !image) return null
   return <span className="wb-mini-cover" aria-hidden>
-    {cover.startsWith('hjm-asset://') ? <img src={cover} loading="lazy" alt="" /> : <MountainCover />}
+    {value?.kind === 'preset' ? <CoverArt preset={value.id} /> : image &&
+      <img src={image} style={{ objectPosition: '50% ' + (value?.pos ?? 50) + '%' }} loading="lazy" alt="" />}
   </span>
 }
 

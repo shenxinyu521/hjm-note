@@ -104,3 +104,12 @@
   backdrop-filter: blur(12px);
   box-shadow: var(--shadow-popover), var(--shadow-highlight);
 }
+.wb-native-pill {
+  position: fixed;
+  top: -64px;
+  left: 0;
+  max-width: 248px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

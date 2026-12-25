@@ -133,6 +133,19 @@ html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #roo
 .ds-pulse-track div { height: 100%; background: var(--accent); transform-origin: left; border-radius: inherit; }
 .ds-pulse ul { overflow: auto; max-height: 112px; border-radius: var(--radius-row); }
 .ds-pulse li { display: flex; align-items: center; gap: 8px; height: 28px; }
+.ds-pulse li button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding-inline: 6px;
+  border-radius: var(--radius-row);
+  outline-offset: -2px;
+  text-align: left;
+}
+.ds-pulse li button:hover { background: var(--bg-hover); }
+.ds-pulse li[data-done] span { text-decoration: line-through; }
 .ds-pulse li svg { flex: none; }
 .ds-pulse li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ds-pulse li svg, .ds-pulse li[data-done] { color: var(--text-secondary); }

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
-  ArrowLeftToLine, ArrowRightToLine, Columns2, Ellipsis, FileText, LayoutTemplate, MoveRight, Network,
+  ArrowLeftToLine, ArrowRightToLine, CheckSquare, Columns2, Ellipsis, FileText, LayoutTemplate, MoveRight, Network,
   PanelsTopLeft, Plus, Rows2, SquareSplitHorizontal, Table2, Trash2, X, type LucideIcon
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
@@ -11,7 +11,7 @@ import type { SplitStore } from './splitStore'
 
 const kinds: Record<PaneTab['kind'], [LucideIcon, string]> = {
   document: [FileText, '未命名文档'], database: [Table2, '多维数据库'], graph: [Network, '知识图谱'],
-  canvas: [PanelsTopLeft, '画布'], trash: [Trash2, '回收站'], templates: [LayoutTemplate, '模板']
+  tasks: [CheckSquare, '今日与待办'], canvas: [PanelsTopLeft, '画布'], trash: [Trash2, '回收站'], templates: [LayoutTemplate, '模板']
 }
 
 export interface TabDrag { paneId: string; tabId: string; index: number }

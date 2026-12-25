@@ -80,7 +80,7 @@ describe('standalone window and global shortcut', () => {
     const win = TestWindow.last
     expect(win.options).toMatchObject({
       width: 580, height: 260, frame: false, transparent: true, alwaysOnTop: true, resizable: false,
-      webPreferences: { preload: '/local/index.cjs', nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true }
+      webPreferences: { additionalArguments: ['--hjm-quick-capture'], preload: '/local/index.cjs', nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true }
     })
     expect(win.loadFile).toHaveBeenCalledWith('/local/index.html', {
       hash: 'quick-capture', query: { theme: 'deep-obsidian', platform: process.platform }

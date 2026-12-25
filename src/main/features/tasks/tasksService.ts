@@ -14,7 +14,7 @@ import type { VaultManager } from '../../vault/vaultManager'
 import { saveRichContent } from '../editor/richDocumentService'
 import { syncDocumentLinks } from '../knowledge/linkRepo'
 import { decode } from '../knowledge/source'
-import { openOrCreateDaily } from '../workbench/dailyTemplateService'
+import { dailySectionEnd, openOrCreateDaily } from '../workbench/dailyTemplateService'
 import { getPreferences } from '../workbench/preferences'
 
 type Source = Pick<DocumentDetail, 'id' | 'title' | 'kind' | 'dailyKey' | 'updatedAt'>
@@ -172,9 +172,11 @@ export class TasksService {
     })
   }
 
-  private append(docId: string, content: RichBlockDoc, tasks: ProseMirrorNode[]) {
+  private append(doc: DocumentDetail, content: RichBlockDoc, tasks: ProseMirrorNode[]) {
     const list = { type: 'taskList', attrs: { blockId: uuidv7() }, content: tasks }
-    const saved = this.save(docId, { type: 'doc', content: [...(content.content ?? []), list] })
+    const nodes = [...(content.content ?? [])]
+    nodes.splice(doc.kind === 'daily' ? dailySectionEnd(nodes) : nodes.length, 0, list)
+    const saved = this.save(doc.id, { type: 'doc', content: nodes })
     return locate(saved, { type: 'doc', content: [list] })[0]!.record
   }
 
@@ -182,7 +184,7 @@ export class TasksService {
     const { text, docId } = quickAddTaskSchema.parse(input)
     return this.manager.db.transaction(() => {
       const doc = docId ? this.requireDocument(docId) : openOrCreateDaily(this.manager, localDateKey())
-      return this.append(doc.id, body(doc), [{
+      return this.append(doc, body(doc), [{
         type: 'taskItem', attrs: { checked: false },
         content: [{ type: 'paragraph', content: [{ type: 'text', text }] }]
       }])
@@ -200,7 +202,7 @@ export class TasksService {
       const content = body(daily)
       const source = locate(previous, body(previous)).map(({ record, node }) => ({ ...record, node }))
       const tasks = pending(source, locate(daily, content).map(item => item.record))
-      if (tasks.length) this.append(daily.id, content, tasks.map(({ node }) => ownContent(node)))
+      if (tasks.length) this.append(daily, content, tasks.map(({ node }) => ownContent(node)))
       return { ...result, rolledOverCount: tasks.length }
     })
   }

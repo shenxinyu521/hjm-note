@@ -25,7 +25,7 @@ function EditableTitle({ folder, onRename }: Pick<FolderOverviewViewProps, 'fold
   const [draft, setDraft] = useState<string>()
   const cancelled = useRef(false)
   return <h1>
-    <input aria-label="文件夹名称" placeholder="未命名文件夹" maxLength={1024} autoComplete="off" spellCheck={false}
+    <input data-commit-on-blur autoFocus={!folder.title} aria-label="文件夹名称" placeholder="未命名文件夹" maxLength={1024} autoComplete="off" spellCheck={false}
       title={treeTitle(folder)} value={draft ?? folder.title} onChange={event => setDraft(event.target.value)}
       onFocus={event => { cancelled.current = false; event.currentTarget.select() }}
       onKeyDown={event => {

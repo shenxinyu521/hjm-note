@@ -4,10 +4,10 @@ import {
 import type { CanvasSummary } from '../../shared/contracts/canvas'
 import type { DatabaseSummary } from '../../shared/contracts/database'
 import type { DocumentSummary } from '../../shared/types'
-import { displayTitle } from '../../shared/text'
+import { isTreeKind, treeTitle } from '../features/workbench/treeModel'
 
 export function isTreePage(doc: DocumentSummary) {
-  return doc.deletedAt === null && (doc.kind === 'page' || doc.kind === 'daily')
+  return doc.deletedAt === null && isTreeKind(doc.kind)
 }
 
 export function selectedTab({ layout, activePaneId }: WorkbenchLayout) {
@@ -16,14 +16,15 @@ export function selectedTab({ layout, activePaneId }: WorkbenchLayout) {
 }
 
 export function documentTab(doc: DocumentSummary): PaneTab {
-  return { kind: 'document', id: doc.id, refId: doc.id, title: displayTitle(doc.title) }
+  return { kind: 'document', id: doc.id, refId: doc.id, title: treeTitle(doc) }
 }
 
 /** Keep split copies independent. Drop unavailable tabs and collapse only newly empty branches. */
 export function reconcileLayout(snapshot: WorkbenchLayout | null, docs: DocumentSummary[],
   databases: DatabaseSummary[], canvases: CanvasSummary[] = []): WorkbenchLayout {
   if (!snapshot) {
-    const first = docs.find(isTreePage)
+    const first = docs.find(doc => doc.deletedAt === null && doc.kind === 'page') ??
+      docs.find(doc => doc.deletedAt === null && doc.kind === 'daily')
     const layout = createInitialLayout(first && documentTab(first))
     return { layout, activePaneId: layout.id }
   }
@@ -36,7 +37,7 @@ export function reconcileLayout(snapshot: WorkbenchLayout | null, docs: Document
       case 'document': {
         const doc = pages.get(tab.refId)
         if (!doc) return null
-        title = displayTitle(doc.title)
+        title = treeTitle(doc)
         break
       }
       case 'database': {
@@ -52,6 +53,7 @@ export function reconcileLayout(snapshot: WorkbenchLayout | null, docs: Document
         break
       }
       case 'graph': title = '知识图谱'; break
+      case 'tasks': title = '今日与待办'; break
       case 'trash': title = '回收站'; break
       default: return null
     }

@@ -40,6 +40,7 @@ function handleKey(event: KeyboardEvent) {
     (punctuation[event.code] ?? (event.code.startsWith('Key') ? event.code.slice(3) : event.key.toUpperCase()))
   const id = commandIds.find(command => commands[command][1] === key)
   if (!id || id === 'quickCapture') return
+  if (id === 'find' && event.target instanceof Element && event.target.closest('.db-workspace')) return
   event.preventDefault()
   event.stopPropagation()
   if (!event.repeat) runCommand(id)

@@ -2,7 +2,8 @@ import { z } from 'zod'
 import {
   dailyKeySchema, yearMonthSchema, type CreateFromTemplateInput, type DailyDate, type SaveAsTemplateInput
 } from '../../../shared/contracts/workbench'
-import { displayTitle } from '../../../shared/text'
+import { extractNodeText, type ProseMirrorNode } from '../../../shared/contracts/editor'
+import { dailyNote, displayTitle } from '../../../shared/text'
 import { uuidv7 } from '../../../shared/ids'
 import type { CreateDocumentInput, DocumentDetail } from '../../../shared/types'
 import type { Connection } from '../../db/connection'
@@ -152,11 +153,19 @@ export function openOrCreateDaily(manager: VaultManager, dailyKey: string): Docu
     if (template) return createCopy(manager, template, {
       ...daily, tagNames: [...template.tags.map(tag => tag.name), '日记']
     })
-    return documents.create({
-      ...daily, icon: 'calendar', tagNames: ['日记'],
-      plainText: `# ${dailyKey}\n\n## 今日记录\n\n\n## 想法与灵感\n\n\n## 明日计划\n`,
-    })
+    return documents.create(dailyNote(dailyKey))
   })
+}
+
+// Only top-level headings delimit a section. A nested heading or a heading in
+// a quote must not divert an entry. Custom journals can omit this section.
+export function dailySectionEnd(nodes: readonly ProseMirrorNode[]) {
+  const start = nodes.findIndex(node => node.type === 'heading' && extractNodeText(node).trim() === '今日记录')
+  if (start < 0) return nodes.length
+  const level = Number(nodes[start]!.attrs?.level ?? 1)
+  const next = nodes.findIndex((node, index) => index > start && node.type === 'heading' &&
+    Number(node.attrs?.level ?? 1) <= level)
+  return next < 0 ? nodes.length : next
 }
 
 export function createFromTemplate(manager: VaultManager, input: CreateFromTemplateInput): DocumentDetail {

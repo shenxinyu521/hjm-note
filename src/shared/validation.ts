@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { taskArgValidators } from './contracts/tasks'
 import { canvasArgValidators } from './contracts/canvas'
 import { desktopArgValidators } from './contracts/desktop'
 import { exportDocumentSchema, portabilityArgValidators } from './contracts/portability'
@@ -46,6 +47,7 @@ export const vaultSchema = z.object({
 const noArgs = z.tuple([])
 const byId = z.tuple([id])
 const validators: { [C in Channel]: z.ZodType<Args<C>> } = {
+  ...taskArgValidators,
   ...editorArgValidators,
   ...workbenchArgValidators,
   ...knowledgeArgValidators,

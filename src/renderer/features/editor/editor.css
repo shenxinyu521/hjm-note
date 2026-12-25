@@ -198,3 +198,30 @@
 .ed-typewriter[contenteditable='true'] > :not(.ed-spotlight-active):not(:has(.ed-find-match)) { opacity: .34; }
 .ed-typewriter[contenteditable='true'] > :not(.ed-spotlight-active):not(:has(.ed-find-match)):hover { opacity: .85; }
 .ed-typewriter[contenteditable='true'] > :not(.ed-spotlight-active):not(:has(.ed-find-match)):focus-within { opacity: 1; }
+
+.ed-database {
+  min-width: 0;
+  cursor: default;
+  white-space: normal;
+  font: 450 13px/1.4 var(--font-ui);
+  user-select: none;
+}
+.ed-db-picker {
+  display: grid;
+  gap: 12px;
+  margin-block: 16px;
+  padding: 16px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+}
+.ed-db-picker :is(header, label, button) { display: flex; align-items: center; gap: 8px; }
+.ed-db-picker header { font-weight: 600; color: var(--text-primary); }
+.ed-db-picker header svg { color: var(--accent); }
+.ed-db-picker label { padding: 0 10px; border-radius: var(--radius-row); background: var(--bg-sidebar); }
+.ed-db-picker input { min-width: 0; flex: 1; height: 32px; }
+.ed-db-options { max-height: 200px; overflow: auto; }
+.ed-db-options button { width: 100%; height: 36px; padding: 0 10px; border-radius: var(--radius-row); }
+.ed-db-options button:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--text-primary); }
+.ed-db-options small { flex: none; margin-left: auto; font-size: 11.5px; font-variant-numeric: tabular-nums; }

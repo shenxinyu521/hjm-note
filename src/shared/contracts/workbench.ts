@@ -6,7 +6,7 @@ const key = z.string().min(1).max(1024).refine(value => !value.includes('\0'))
 const title = z.string().max(1024).refine(value => !value.includes('\0'))
 export const paneTabSchema = z.strictObject({
   id: key,
-  kind: z.enum(['document', 'database', 'graph', 'canvas', 'trash', 'templates']),
+  kind: z.enum(['document', 'database', 'graph', 'canvas', 'trash', 'templates', 'tasks']),
   refId: key,
   title: title.optional(),
   /** A database may display a different view in each pane. */
