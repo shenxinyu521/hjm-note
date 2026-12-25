@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Keyboard, RotateCcw } from 'lucide-react'
 import { DEFAULT_CAPTURE_SHORTCUT } from '../../../shared/contracts/desktop'
 import { captureTargets, shortcutFromKey, shortcutKeys } from './capture'
-import { Segments, useSnappy } from './controls'
+import { Segments, Toggle, useSnappy } from './controls'
 import type { DesktopState } from './useDesktopState'
 import './maintenance.css'
 
@@ -36,7 +36,12 @@ export function ShortcutPanel({ state }: { state: DesktopState }) {
   const modifier = isMac ? '⌘' : 'Ctrl'
   return <>
     <h3>全局速记</h3>
-    <div className="ds-group">
+    <div className="ds-group ds-capture-settings">
+      {isMac && <div className="ds-row">
+        <span className="ds-grow ds-row-title">在顶部状态栏显示快速记录图标</span>
+        <Toggle label="在顶部状态栏显示快速记录图标" checked={preferences.showTrayIcon} disabled={busy}
+          onChange={showTrayIcon => void configure({ showTrayIcon })} />
+      </div>}
       <div className="ds-row">
         <div className="ds-grow"><strong>唤起浮窗</strong><p>应用运行时，在任何窗口中按下组合键。</p></div>
         {quickCaptureShortcut !== DEFAULT_CAPTURE_SHORTCUT && <button type="button" className="ds-icon"
@@ -66,6 +71,7 @@ export function ShortcutPanel({ state }: { state: DesktopState }) {
     <h3>浮窗内操作</h3>
     <div className="ds-group ds-shortcut-guide">
       <div className="ds-row">保存速记<Keys keys={[modifier, '↵']} /></div>
+      <div className="ds-row">粘贴截图或图片<Keys keys={[modifier, 'V']} /></div>
       <div className="ds-row">切换保存位置<Keys keys={[modifier, '1 / 2 / 3']} /></div>
       <div className="ds-row">将行尾的 #标签 转为标签<Keys keys={['空格']} /></div>
       <div className="ds-row">收起浮窗<Keys keys={['esc']} /></div>

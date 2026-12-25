@@ -1,4 +1,5 @@
 export { QuickCaptureService, submitQuickCapture } from './quickCaptureService'
+export { computePopoverBounds, TrayService, type TrayActions } from './trayService'
 export {
   createQuickCaptureWindow, registerQuickCaptureShortcut, toggleQuickCaptureWindow, type QuickCaptureWindowOptions
 } from './quickCaptureWindow'

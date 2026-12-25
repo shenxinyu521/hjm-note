@@ -17,7 +17,8 @@
 .ds-keycaps { gap: 4px; }
 .ds-keycaps kbd { font-size: 12.5px; min-width: 23px; min-height: 22px; padding-inline: 6px; box-shadow: 0 1px var(--border-subtle); }
 .ds-panel .ds-shortcut-hint { margin-top: 10px; }
-.ds-shortcut-guide .ds-row { min-height: 44px; padding-block: 9px; justify-content: space-between; }
+.ds-capture-settings .ds-row { min-height: 48px; padding-block: 8px; }
+.ds-shortcut-guide .ds-row { min-height: 36px; padding-block: 6px; justify-content: space-between; }
 .ds-health .ds-row:first-child { padding-block: 16px; }
 .ds-health .ds-badge { padding: 4px 8px; border-radius: 99px; }
 .ds-health dl {
