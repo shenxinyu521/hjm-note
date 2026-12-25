@@ -1,0 +1,33 @@
+import type { ZodType } from 'zod'
+import { desktopArgValidators as args, type DesktopIpcContract } from '../../../shared/contracts/desktop'
+import type { VaultManager } from '../../vault/vaultManager'
+import { QuickCaptureService } from './quickCaptureService'
+import { ExtensionsService } from './extensionsService'
+import { HealthService } from './healthService'
+
+function checked<A extends unknown[], R>(schema: ZodType<A>, handler: (...args: A) => R) {
+  return (...values: A): R => {
+    const parsed = schema.safeParse(values)
+    if (!parsed.success) throw new Error('请求参数无效')
+    return handler(...parsed.data)
+  }
+}
+
+export function createDesktopHandlers(manager: VaultManager): DesktopIpcContract {
+  const capture = new QuickCaptureService(manager)
+  const extensions = new ExtensionsService(manager)
+  const health = new HealthService(manager)
+  return {
+    'desktop:quickCapture': checked(args['desktop:quickCapture'], input => capture.submitQuickCapture(input)),
+    'desktop:getPreferences': checked(args['desktop:getPreferences'], () => extensions.getPreferences()),
+    'desktop:updatePreferences': checked(args['desktop:updatePreferences'], patch => extensions.updatePreferences(patch)),
+    'desktop:listSnippets': checked(args['desktop:listSnippets'], () => extensions.listSnippets()),
+    'desktop:saveSnippet': checked(args['desktop:saveSnippet'], input => extensions.saveSnippet(input)),
+    'desktop:toggleSnippet': checked(args['desktop:toggleSnippet'], input => extensions.toggleSnippet(input)),
+    'desktop:deleteSnippet': checked(args['desktop:deleteSnippet'], id => extensions.deleteSnippet(id)),
+    'desktop:listPlugins': checked(args['desktop:listPlugins'], () => extensions.listPlugins()),
+    'desktop:togglePlugin': checked(args['desktop:togglePlugin'], input => extensions.togglePlugin(input)),
+    'desktop:checkVaultHealth': checked(args['desktop:checkVaultHealth'], () => health.checkVaultHealth()),
+    'desktop:runVaultMaintenance': checked(args['desktop:runVaultMaintenance'], () => health.runVaultMaintenance())
+  }
+}

@@ -1,0 +1,115 @@
+html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #root {
+  background: transparent;
+}
+.ds-capture {
+  width: min(560px, 100vw - 20px);
+  height: min(240px, 100dvh - 20px);
+  --ds-glass: color-mix(in oklch, var(--bg-elevated) 86%, transparent);
+}
+.ds-capture:not([data-standalone]) { bottom: 16vh; }
+.ds-capture[data-standalone] { box-shadow: var(--shadow-popover), var(--shadow-highlight); }
+.ds-composer { display: flex; flex-direction: column; height: 100%; }
+.ds-composer header, .ds-composer footer, .ds-flash-title, .ds-tag-field, .ds-tags, .ds-chip {
+  display: flex;
+  align-items: center;
+}
+.ds-composer header {
+  padding: 16px 20px 0;
+  justify-content: space-between;
+  gap: 12px;
+  -webkit-app-region: drag;
+}
+.ds-flash-title { gap: 8px; font-weight: 600; letter-spacing: .015em; white-space: nowrap; }
+.ds-flash-title svg { color: var(--accent); }
+.ds-composer header .ds-segments { margin-right: 28px; }
+.ds-composer header .ds-segments button { min-width: 80px; }
+.ds-escape { border-radius: var(--radius-chip); }
+.ds-escape kbd { background: transparent; color: var(--text-secondary); border-color: var(--border-strong); }
+.ds-escape:hover kbd { background: var(--bg-hover); }
+.ds-writing { flex: 1; min-height: 0; padding: 16px 20px 12px; display: flex; flex-direction: column; }
+.ds-surface .ds-writing textarea {
+  resize: none;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  font: 450 16px/1.65 var(--font-sans);
+  letter-spacing: -.005em;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-chip);
+  outline: none;
+}
+.ds-writing textarea::placeholder { color: color-mix(in oklch, var(--text-muted) 76%, var(--text-secondary)); }
+.ds-capture-title { overflow: hidden; }
+.ds-surface .ds-capture-title input {
+  width: 100%;
+  padding: 0;
+  font: 620 18px/1.5 var(--font-sans);
+  outline-offset: -2px;
+  border-radius: var(--radius-chip);
+}
+.ds-composer footer {
+  justify-content: space-between;
+  padding: 12px 16px 12px 20px;
+  gap: 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in oklch, var(--bg-sidebar) 34%, transparent);
+}
+.ds-tag-field { flex: 1; min-width: 0; cursor: text; gap: 6px; color: var(--text-secondary); }
+.ds-tag-field:focus-within > svg { color: var(--accent); }
+.ds-tags { min-width: 0; flex: 1; gap: 5px; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px 0; }
+.ds-surface .ds-tags input {
+  flex: 1 0 108px;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  padding: 3px;
+  border-radius: var(--radius-chip);
+}
+.ds-surface .ds-chip {
+  flex: none;
+  gap: 4px;
+  padding: 4px 7px;
+  font-size: 11.5px;
+  font-weight: 530;
+  color: var(--ds-tint-ink);
+  border-radius: var(--radius-chip);
+  background: var(--accent-soft);
+}
+.ds-chip span { max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-chip svg { opacity: .55; transition: opacity 120ms; }
+.ds-chip:is(:hover, :focus-visible) svg { opacity: 1; }
+.ds-surface .ds-save { padding: 0 6px 0 12px; gap: 10px; height: 32px; }
+.ds-save kbd {
+  color: inherit;
+  border: 0;
+  font-size: 12px;
+  background: color-mix(in oklch, var(--accent-foreground) 16%, transparent);
+}
+.ds-capture-error { color: var(--ds-error); font-size: 12px; overflow: auto; max-height: 36px; overflow-wrap: anywhere; }
+.ds-saved {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  padding: 0 24px;
+  background: var(--ds-glass);
+  backdrop-filter: blur(12px);
+  font-size: 14px;
+}
+.ds-saved strong { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ds-saved span {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--ds-good);
+  background: var(--ds-good-soft);
+  border-radius: 50%;
+}
+@media (width < 540px) {
+  .ds-composer header .ds-segments { margin-right: 0; }
+  .ds-composer header .ds-segments button { min-width: 0; padding-inline: 8px; }
+  .ds-flash-title { font-size: 0; gap: 0; }
+}

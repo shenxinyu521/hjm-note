@@ -1,0 +1,38 @@
+# electron-builder 26. Run from the repository root with --config.
+appId: com.hjmnote.studio
+productName: HJM·NOTE
+artifactName: 'HJM-NOTE-${version}-mac-${arch}.${ext}'
+directories:
+  output: release
+asar: true
+npmRebuild: false
+forceCodeSigning: true
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/.hjmnote/**'
+  - '!**/*.db{,-shm,-wal}'
+  - '!node_modules/better-sqlite3/**'
+mac:
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  notarize: true
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+dmg:
+  sign: true
+  format: UDZO
+  title: 'HJM·NOTE ${version}'
+  iconSize: 88
+  contents:
+    - x: 132
+      y: 180
+      type: file
+    - x: 408
+      y: 180
+      type: link
+      path: /Applications
