@@ -7,7 +7,7 @@
   overscroll-behavior: contain;
   background: var(--bg-canvas);
   color: var(--text-primary);
-  font: 450 13px/1.4 var(--font-ui);
+  font: 400 13px/1.42 var(--font-ui);
   font-variant-numeric: tabular-nums;
   -webkit-app-region: no-drag;
 }
@@ -22,7 +22,7 @@
   align-items: center;
 }
 .tasks-heading { justify-content: space-between; margin-bottom: 28px; }
-.tasks-heading h1 { font: 700 34px/1.22 var(--font-sans); letter-spacing: -.025em; }
+.tasks-heading h1 { font: 680 30px/1.24 var(--font-editorial-heading); letter-spacing: -.018em; }
 .tasks-heading p { flex-wrap: wrap; margin-top: 8px; gap: 4px 12px; color: var(--text-secondary); }
 .tasks-heading p span { color: var(--text-muted); }
 .tasks-completion { position: relative; display: grid; place-items: center; }
@@ -55,7 +55,7 @@
   flex: 1;
   outline: none;
   color: var(--text-primary);
-  font: 450 15px/1.65 var(--font-sans);
+  font: 400 14.5px/1.65 var(--font-ui);
   caret-color: var(--accent);
 }
 .tasks-input button, .tasks-error button {
@@ -123,7 +123,7 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: text;
-  font: 450 15.5px/1.75 var(--font-sans);
+  font: 400 14.5px/1.72 var(--font-ui);
   text-decoration: line-through 1px transparent;
 }
 .tasks-row[data-checked='true'] .tasks-text { color: var(--text-muted); }

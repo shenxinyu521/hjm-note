@@ -28,7 +28,7 @@ html, body, #root {
 body {
   color: var(--text-primary);
   background: var(--bg-canvas);
-  font: 450 13px/1.4 var(--font-ui);
+  font: 400 13px/1.42 var(--font-ui);
   -webkit-font-smoothing: antialiased;
   user-select: none;
   text-rendering: optimizeLegibility;
@@ -47,7 +47,7 @@ input, textarea { min-width: 0; user-select: text; background: transparent; }
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .drag { -webkit-app-region: drag; }
 .caption, kbd, .count {
-  font: 450 11.5px/1.3 var(--font-ui);
+  font: 400 11.5px/1.3 var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
 kbd {

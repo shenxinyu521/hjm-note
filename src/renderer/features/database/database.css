@@ -13,7 +13,7 @@
   padding: clamp(20px, 5vh, 52px) var(--db-gutter) 0;
   background: var(--bg-canvas);
   color: var(--text-primary);
-  font: 450 13px/1.4 var(--font-ui);
+  font: 400 13px/1.42 var(--font-ui);
   -webkit-app-region: no-drag;
 }
 .db-workspace[data-mode='inline'] {
@@ -53,8 +53,8 @@
   border-radius: var(--radius-card);
 }
 .db-heading .db-edit.db-name {
-  font: 700 34px/1.22 var(--font-sans);
-  letter-spacing: -.025em;
+  font: 680 30px/1.24 var(--font-editorial-heading);
+  letter-spacing: -.018em;
 }
 .db-heading .db-edit.db-description {
   display: block;

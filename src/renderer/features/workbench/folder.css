@@ -29,8 +29,8 @@
 .wb-folder-name input {
   display: block;
   width: 100%;
-  font: 700 34px/1.22 var(--font-editorial-heading);
-  letter-spacing: -.025em;
+  font: 680 30px/1.24 var(--font-editorial-heading);
+  letter-spacing: -.018em;
   caret-color: var(--accent);
   text-overflow: ellipsis;
   margin: 8px 0 0 -4px;
@@ -118,7 +118,7 @@
   background: var(--accent-soft);
 }
 .wb-folder-label {
-  font: 600 16px/1.45 var(--font-sans);
+  font: 580 15px/1.45 var(--font-ui);
   letter-spacing: -.01em;
   overflow-wrap: anywhere;
   display: -webkit-box;

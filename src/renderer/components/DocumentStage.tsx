@@ -97,7 +97,7 @@ function IconPicker({ page }: { page: DocumentDetail }) {
   const patch = useWorkspace(state => state.patch)
   const choices = [...Object.keys(pageIcons), '🌿', '🌙', '✨', '🌱', '✏️', '📚', '💡', '☕️', '📌', '🪴', '🧭']
   return <Popup label="选择页面图标" align="start"
-    trigger={<IconButton label="更换页面图标" className="page-icon"><PageIcon icon={page.icon} size={30} /></IconButton>}>
+    trigger={<IconButton label="更换页面图标" className="page-icon"><PageIcon icon={page.icon} size={24} /></IconButton>}>
     <div className="icon-grid">
       {choices.map(icon => <Menu.Item key={icon} className="icon-choice" aria-label={'图标 ' + icon}
         onSelect={() => patch(page.id, { icon }, true)}>

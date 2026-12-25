@@ -34,10 +34,10 @@
   min-width: 0;
   color: var(--text-primary);
   font-family: var(--reading-font, var(--font-editorial));
-  font-size: var(--reading-size, 15.5px);
+  font-size: var(--reading-size, 14.5px);
   line-height: var(--reading-leading, 1.78);
-  font-weight: var(--reading-weight, 410);
-  letter-spacing: var(--reading-tracking, 0.012em);
+  font-weight: var(--reading-weight, 400);
+  letter-spacing: var(--reading-tracking, 0.01em);
   font-feature-settings: "kern" 1, "liga" 1;
   container-type: inline-size;
   -webkit-app-region: no-drag;
@@ -81,12 +81,12 @@
 }
 .ed-content :is(h1,h2,h3) {
   font-family: var(--reading-heading-font, var(--reading-font, var(--font-editorial-heading)));
-  margin: 26px 0 10px;
+  margin: 24px 0 8px;
   text-wrap: pretty;
-  font-weight: 650;
+  font-weight: 620;
 }
-.ed-content h1 { font-size: 1.58em; line-height: 1.3; font-weight: 680; letter-spacing: -.02em; }
-.ed-content h2 { font-size: 1.26em; line-height: 1.38; letter-spacing: -.015em; }
+.ed-content h1 { font-size: 1.45em; line-height: 1.32; font-weight: 660; letter-spacing: -.018em; }
+.ed-content h2 { font-size: 1.22em; line-height: 1.38; letter-spacing: -.012em; }
 .ed-content h3 { font-size: 1.06em; line-height: 1.45; }
 .ed-content > :first-child, .ed-content [data-node-view-content-react] > :first-child { margin-top: 0; }
 .ed-content :is(h1,h2,h3) + p:has(> br:only-child),

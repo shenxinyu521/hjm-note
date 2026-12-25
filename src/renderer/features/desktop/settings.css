@@ -239,10 +239,10 @@
   border-radius: var(--radius-card);
 }
 .ds-typesample article { margin-inline: auto; }
-.ds-typesample strong { display: block; font-size: 18px; font-weight: 680; letter-spacing: -.015em; margin-bottom: 6px; }
-.ds-typesample p { line-height: 1.78; color: var(--text-primary); font-size: 14.5px; letter-spacing: .01em; margin-top: 0; }
-.ds-typesample[data-font-size='sm'] p { font-size: 13.5px; }
-.ds-typesample[data-font-size='lg'] p { font-size: 16px; }
+.ds-typesample strong { display: block; font-size: 16.5px; font-weight: 660; letter-spacing: -.015em; margin-bottom: 6px; }
+.ds-typesample p { line-height: 1.78; color: var(--text-primary); font-size: 14px; letter-spacing: .01em; margin-top: 0; }
+.ds-typesample[data-font-size='sm'] p { font-size: 13px; }
+.ds-typesample[data-font-size='lg'] p { font-size: 15.5px; }
 .ds-typesample[data-line-height='compact'] p { line-height: 1.6; }
 .ds-typesample[data-line-height='relaxed'] p { line-height: 1.94; }
 .ds-typesample em { font-style: normal; color: var(--ds-tint-ink); border-bottom: 1px solid var(--focus-ring); }

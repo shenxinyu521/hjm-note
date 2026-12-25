@@ -66,7 +66,7 @@ html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #roo
   flex: 1;
   min-height: 0;
   width: 100%;
-  font: 420 15.5px/1.68 var(--font-ui);
+  font: 400 14.5px/1.68 var(--font-ui);
   letter-spacing: .005em;
   padding: 0;
   border: 0;
@@ -77,7 +77,7 @@ html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #roo
 .ds-surface .ds-capture-title input {
   width: 100%;
   padding: 0;
-  font: 620 17px/1.45 var(--font-editorial-heading);
+  font: 620 16px/1.45 var(--font-editorial-heading);
   outline-offset: -2px;
   border-radius: var(--radius-chip);
 }
