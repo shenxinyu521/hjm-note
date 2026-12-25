@@ -1,4 +1,7 @@
 import { expect, it, vi } from 'vitest'
+import { canvasArgValidators } from '../../src/shared/contracts/canvas'
+import { desktopArgValidators } from '../../src/shared/contracts/desktop'
+import { portabilityArgValidators } from '../../src/shared/contracts/portability'
 import { editorArgValidators } from '../../src/shared/contracts/editor'
 import { databaseArgValidators } from '../../src/shared/contracts/database'
 import { knowledgeArgValidators } from '../../src/shared/contracts/knowledge'
@@ -20,9 +23,10 @@ it('exposes every validated feature method under its own name without a generic 
   const [name, api] = bridge.expose.mock.calls[0]!
   expect(name).toBe('hjmnote')
   expect(api).not.toHaveProperty('invoke')
-  const routes = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators }
+  const routes = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
+    ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators, 'portability:openSaveDialog': true }
   const actual = []
-  for (const group of ['editor', 'assets', 'workbench', 'knowledge', 'databases'] as const) {
+  for (const group of ['editor', 'assets', 'workbench', 'knowledge', 'databases', 'canvases', 'history', 'portability', 'desktop'] as const) {
     for (const [method, fn] of Object.entries(api[group])) {
       const channel = group + ':' + method
       actual.push(channel)
@@ -35,6 +39,11 @@ it('exposes every validated feature method under its own name without a generic 
     }
   }
   expect(actual.sort()).toEqual(Object.keys(routes).sort())
+  for (const key of ['openQuickCapture', 'hideQuickCapture'] as const) {
+    bridge.invoke.mockResolvedValueOnce({ ok: true, value: undefined })
+    await api.window[key]()
+    expect(bridge.invoke).toHaveBeenLastCalledWith('window:' + key)
+  }
   bridge.invoke.mockResolvedValueOnce({ ok: false, message: '请求参数无效' })
   await expect(api.assets.get('bad-id')).rejects.toThrow('请求参数无效')
 })

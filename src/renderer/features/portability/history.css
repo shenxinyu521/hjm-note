@@ -21,6 +21,7 @@
   background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-card);
 }
 .pt-history-panel .pt-checkpoint { margin: 4px 0 8px; }
+.pt-checkpoint input::placeholder { color: var(--pt-subdued); }
 .pt-checkpoint input {
   width: 100%; min-height: 32px; padding: 4px 8px; font-size: 12px; border: 1px solid var(--border-strong);
   border-radius: var(--radius-row); caret-color: var(--accent);
@@ -96,6 +97,11 @@
 .pt-compare-labels { border-bottom: 1px solid var(--border-subtle); }
 .pt-compare-labels span { font-weight: 550; white-space: nowrap; }
 .pt-compare-labels span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.pt-compare-labels[data-split="true"], .pt-code[data-split="true"] {
+  /* Match the two columns even when only the diff body needs a scrollbar. */
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 .pt-compare-labels[data-split="true"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; gap: 0; }
 .pt-compare-labels[data-split="true"] span { display: block; padding: 10px 20px; }
 .pt-compare-labels[data-split="true"] span + span { border-left: 1px solid var(--border-subtle); }

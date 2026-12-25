@@ -2,7 +2,12 @@ import type { MenuCommand } from './ipc'
 
 export const commands = {
   new: ['新建文档', 'N'],
-  child: ['新建子页面', '⇧N'],
+  child: ['新建子页面', '⌥N'],
+  newCanvas: ['新建白板', '⇧B'],
+  history: ['版本历史', '⇧H'],
+  transfer: ['导入与导出…', '⇧P'],
+  quickCapture: ['闪念速记', '⇧N'],
+  preferences: ['偏好设置…', ','],
   closeTab: ['关闭当前标签页', 'W'],
   nextTab: ['下一个标签页', '⇧]'],
   previousTab: ['上一个标签页', '⇧['],
@@ -30,10 +35,10 @@ export const commands = {
 export const commandIds = Object.keys(commands) as MenuCommand[]
 
 export function accelerator(id: MenuCommand): string {
-  return 'CmdOrCtrl+' + commands[id][1].replace('⇧', 'Shift+')
+  return 'CmdOrCtrl+' + commands[id][1].replace('⌥', 'Alt+').replace('⇧', 'Shift+')
 }
 
 export function shortcut(id: MenuCommand, isMac: boolean): string {
   const keys = commands[id][1]
-  return isMac ? '⌘' + keys : 'Ctrl+' + keys.replace('⇧', 'Shift+')
+  return isMac ? '⌘' + keys : 'Ctrl+' + keys.replace('⌥', 'Alt+').replace('⇧', 'Shift+')
 }

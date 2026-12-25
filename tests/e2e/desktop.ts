@@ -9,7 +9,7 @@ export const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
 export const welcome = '欢迎使用 HJM·NOTE'
 
 export async function launch(vault: string, entry = resolve('.')) {
-  const env: Record<string, string> = { ...process.env, HJM_VAULT_DIR: vault }
+  const env: Record<string, string> = { ...process.env, HJM_VAULT_DIR: vault, HJM_DISABLE_GLOBAL_SHORTCUTS: '1' }
   delete env.ELECTRON_RENDERER_URL
   delete env.ELECTRON_RUN_AS_NODE
   const app = await electron.launch({
@@ -91,17 +91,17 @@ export async function studio({ app, page }: Desktop, width = 1520, height = 1060
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm-paper')
 }
 
-export async function capture(page: Page, name: string) {
+export async function capture(page: Page, name: string, wave: 'w2' | 'w3' = 'w2') {
   await page.mouse.move(4, 70)
   await page.evaluate(() => document.fonts.ready.then(() => true))
   // Capture the settled spring state and a real device-scale raster, without resizing it.
   await page.waitForTimeout(550)
-  const png = await page.screenshot({ path: resolve('artifacts/w2', name + '.png'), scale: 'device' })
+  const png = await page.screenshot({ path: resolve('artifacts', wave, name + '.png'), scale: 'device' })
   const bounds = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }))
   expect(bounds.dpr).toBeGreaterThanOrEqual(2)
   expect(png.readUInt32BE(16)).toBe(Math.round(bounds.width * bounds.dpr))
   expect(png.readUInt32BE(20)).toBe(Math.round(bounds.height * bounds.dpr))
   if (process.env.HJM_QA_PREVIEWS) {
-    await page.screenshot({ path: resolve('artifacts/previews', name + '.png'), scale: 'css' })
+    await page.screenshot({ path: resolve('artifacts/previews', wave === 'w3' ? wave : '', name + '.png'), scale: 'css' })
   }
 }

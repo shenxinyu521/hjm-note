@@ -1,14 +1,16 @@
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { BrowserWindowConstructorOptions, WebContents } from 'electron'
+import type { BrowserWindowConstructorOptions, IpcMain, WebContents } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  createQuickCaptureWindow, installDesktopRuntime, registerQuickCaptureShortcut, toggleQuickCaptureWindow
+  createDesktopHandlers, createQuickCaptureWindow, installDesktopRuntime, registerQuickCaptureShortcut, toggleQuickCaptureWindow
 } from '../../src/main/features/desktop'
+import { createHandlers, registerHandlers } from '../../src/main/ipc/registerHandlers'
 import { VaultManager } from '../../src/main/vault/vaultManager'
+import type { Channel } from '../../src/shared/ipc'
 import {
-  createDesktopApi, DEFAULT_CAPTURE_SHORTCUT, hideQuickCaptureEvent, type DesktopChannel
+  createDesktopApi, DEFAULT_CAPTURE_SHORTCUT
 } from '../../src/shared/contracts/desktop'
 
 vi.mock('../../src/main/features/desktop/electron', () => ({ electron: () => native }))
@@ -41,7 +43,7 @@ class TestWindow extends EventEmitter {
 }
 
 type Handler = (event: { sender: object; senderFrame: object }, ...args: unknown[]) => unknown
-const listeners = new Map<DesktopChannel, Handler>()
+const listeners = new Map<Channel, Handler>()
 const shortcuts = new Map<string, () => void>()
 const native = {
   app: Object.assign(new EventEmitter(), { isPackaged: true }),
@@ -57,8 +59,8 @@ const native = {
     unregister(key: string) { shortcuts.delete(key) }
   },
   ipcMain: {
-    handle(channel: DesktopChannel, handler: Handler) { listeners.set(channel, handler) },
-    removeHandler(channel: DesktopChannel) { listeners.delete(channel) }
+    handle(channel: Channel, handler: Handler) { listeners.set(channel, handler) },
+    removeHandler(channel: Channel) { listeners.delete(channel) }
   }
 }
 
@@ -91,11 +93,6 @@ describe('standalone window and global shortcut', () => {
     sender.emit('will-navigate', event)
     sender.emit('will-attach-webview', event)
     expect(event.preventDefault).toHaveBeenCalledTimes(2)
-    sender.ipc.emit(hideQuickCaptureEvent, { sender, senderFrame: {} })
-    expect(win.visible).toBe(true)
-    sender.ipc.emit(hideQuickCaptureEvent, { sender, senderFrame: sender.mainFrame })
-    expect(win.visible).toBe(false)
-    win.show()
     sender.emit('before-input-event', event, { type: 'keyDown', key: 'Escape', isComposing: true })
     expect(win.visible).toBe(true)
     sender.emit('before-input-event', event, { type: 'keyDown', key: 'Escape', isComposing: false })
@@ -143,7 +140,20 @@ describe('desktop runtime', () => {
   let manager: VaultManager
   let root: string
   const main = { mainFrame: {} }
-  const start = () => installDesktopRuntime(manager, { mainContents: () => main as WebContents })
+  function start(disableGlobalShortcuts = false) {
+    const desktop = installDesktopRuntime(manager, { disableGlobalShortcuts })
+    const handlers = createHandlers(manager, async () => null, { desktop })
+    const unregister = registerHandlers(native.ipcMain as unknown as IpcMain, () => main as WebContents,
+      handlers, desktop.captureContents)
+    const dispose = () => {
+      native.app.removeListener('will-quit', dispose)
+      desktop.dispose()
+      unregister()
+    }
+    native.app.once('will-quit', dispose)
+    return { ...desktop, dispose }
+  }
+  const registered = () => [...listeners.keys()].filter(channel => channel.startsWith('desktop:')).length
   const from = (sender: { mainFrame: object }, senderFrame = sender.mainFrame) =>
     createDesktopApi(async (channel, ...args) => listeners.get(channel)!({ sender, senderFrame }, ...args))
 
@@ -159,7 +169,7 @@ describe('desktop runtime', () => {
 
   it('limits the capture frame to preferences and capture and rejects requests from a previous vault', async () => {
     const runtime = start()
-    expect(listeners.size).toBe(11)
+    expect(registered()).toBe(11)
     await expect(from(main, {}).getPreferences()).rejects.toThrow('无权')
     await expect(from({ mainFrame: {} }).getPreferences()).rejects.toThrow('无权')
     await expect(from(main).checkVaultHealth()).resolves.toMatchObject({ integrityOk: true })
@@ -180,12 +190,49 @@ describe('desktop runtime', () => {
     expect(shortcuts.size).toBe(0)
   })
 
+  it('keeps IPC and vault changes working without registering global shortcuts', async () => {
+    start(true)
+    const event = { sender: main, senderFrame: main.mainFrame }
+    await from(main).updatePreferences({ quickCaptureShortcut: 'CmdOrCtrl+Alt+J' })
+    await listeners.get('window:openQuickCapture')!(event)
+    const win = TestWindow.last
+    win.emit('ready-to-show')
+    const sender = win.webContents
+    const hide = listeners.get('window:hideQuickCapture')!
+    await hide({ sender, senderFrame: {} })
+    expect(win.visible).toBe(true)
+    await hide({ sender, senderFrame: sender.mainFrame })
+    expect(win.visible).toBe(false)
+    await listeners.get('window:openQuickCapture')!(event)
+    expect(win.visible).toBe(true)
+    await listeners.get('vault:createVault')!(event, join(root, 'other'))
+    expect(win.destroyed).toBe(true)
+    expect(shortcuts.size).toBe(0)
+  })
+
+  it('keeps the current vault’s menu accelerator when global registration is unavailable', () => {
+    const onShortcutChange = vi.fn()
+    const onError = vi.fn()
+    const runtime = installDesktopRuntime(manager, { onShortcutChange, onError })
+    expect(onShortcutChange).toHaveBeenLastCalledWith(DEFAULT_CAPTURE_SHORTCUT)
+    manager.createVault(join(root, 'busy-shortcut'))
+    // A binding saved on a different device may already have an owner on this one.
+    createDesktopHandlers(manager)['desktop:updatePreferences']({ quickCaptureShortcut: 'Ctrl+Alt+X' })
+    runtime.syncVault()
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('占用'))
+    expect(onShortcutChange).toHaveBeenLastCalledWith('Ctrl+Alt+X')
+    expect(shortcuts.size).toBe(0)
+    runtime.open()
+    expect(runtime.captureContents()).toBe(TestWindow.last.webContents)
+    runtime.dispose()
+  })
+
   it('cannot tear down a newer runtime or re-open an orphan window after disposal', () => {
     const original = start()
     original.dispose()
     const next = start()
     original.dispose()
-    expect(listeners.size).toBe(11)
+    expect(registered()).toBe(11)
     expect(shortcuts.size).toBe(1)
     const previous = TestWindow.last
     original.toggle()

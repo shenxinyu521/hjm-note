@@ -39,7 +39,6 @@ html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #roo
   border-radius: var(--radius-chip);
   outline: none;
 }
-.ds-writing textarea::placeholder { color: color-mix(in oklch, var(--text-muted) 76%, var(--text-secondary)); }
 .ds-capture-title { overflow: hidden; }
 .ds-surface .ds-capture-title input {
   width: 100%;

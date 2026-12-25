@@ -1,6 +1,7 @@
 import {
   createInitialLayout, findLeaf, listLeaves, type PaneTab, type SplitNode, type WorkbenchLayout
 } from '../../shared/contracts/workbench'
+import type { CanvasSummary } from '../../shared/contracts/canvas'
 import type { DatabaseSummary } from '../../shared/contracts/database'
 import type { DocumentSummary } from '../../shared/types'
 import { displayTitle } from '../../shared/text'
@@ -20,13 +21,14 @@ export function documentTab(doc: DocumentSummary): PaneTab {
 
 /** Keep split copies independent. Drop unavailable tabs and collapse only newly empty branches. */
 export function reconcileLayout(snapshot: WorkbenchLayout | null, docs: DocumentSummary[],
-  databases: DatabaseSummary[]): WorkbenchLayout {
+  databases: DatabaseSummary[], canvases: CanvasSummary[] = []): WorkbenchLayout {
   if (!snapshot) {
     const first = docs.find(isTreePage)
     const layout = createInitialLayout(first && documentTab(first))
     return { layout, activePaneId: layout.id }
   }
   const pages = new Map(docs.filter(d => d.deletedAt === null).map(d => [d.id, d]))
+  const boards = new Map(canvases.map(board => [board.id, board]))
   const tables = new Map(databases.map(db => [db.id, db]))
   function resolve(tab: PaneTab): PaneTab | null {
     let title: string
@@ -41,6 +43,12 @@ export function reconcileLayout(snapshot: WorkbenchLayout | null, docs: Document
         const db = tables.get(tab.refId)
         if (!db) return null
         title = db.title.trim() || '未命名数据库'
+        break
+      }
+      case 'canvas': {
+        const board = boards.get(tab.refId)
+        if (!board || board.deletedAt !== null) return null
+        title = board.title.trim() || '未命名白板'
         break
       }
       case 'graph': title = '知识图谱'; break

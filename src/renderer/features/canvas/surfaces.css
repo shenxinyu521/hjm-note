@@ -46,12 +46,22 @@
   max-width: calc(100% - 48px);
 }
 .cv-title > svg:first-child { color: var(--accent); }
-.cv-title h2, .cv-picker [cmdk-item] > span:not(.cv-tile), .cv-modes button {
+.cv-title input, .cv-picker [cmdk-item] > span:not(.cv-tile), .cv-modes button {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.cv-title h2 { max-width: 240px; font-size: 13px; font-weight: 550; color: var(--text-primary); }
+.cv-title input {
+  field-sizing: content;
+  min-width: 5em;
+  max-width: min(240px, 100cqw - 158px);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+  caret-color: var(--accent);
+}
+.cv-title input::placeholder { color: var(--text-secondary); }
 .cv-title > svg:last-of-type { color: var(--text-muted); }
 .cv-title button { width: 26px; height: 26px; opacity: 0; transition: opacity 120ms; }
 .cv-title:is(:hover, :focus-within) button { opacity: 1; }

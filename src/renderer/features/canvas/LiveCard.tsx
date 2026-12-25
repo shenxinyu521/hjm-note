@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowUpRight, ChevronDown, FileText, Minimize2, RefreshCw, TextQuote, Unlink2 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { canvasToScreen, type CanvasNode } from '../../../shared/contracts/canvas'
 import type { TransclusionPayload } from '../../../shared/contracts/knowledge'
 import { displayTitle } from '../../../shared/text'
+import { RowDocument } from '../../components/EditorSurface'
 import { PageIcon } from '../../components/common'
 import { SPRING_MODAL } from '../../motion'
 import { useWorkspace } from '../../stores/workspaceStore'
@@ -12,9 +13,6 @@ import { previewText, useKnowledgeQuery } from '../knowledge/client'
 import type { Camera } from './camera'
 import type { Size } from './model'
 import { Button } from './ui'
-
-// The default slot participates in the same autosave, block identity and split-pane draft queue as a page.
-const EmbeddedEditor = lazy(async () => ({ default: (await import('../../components/EditorSurface')).RowDocument }))
 
 export interface CardOptions {
   onOpenDocument?: (docId: string, blockId?: string) => void
@@ -108,7 +106,7 @@ export function ExpandedCard({ node, size, camera, close, restoreFocus, renderDo
     scaleX: node.width * view.zoom / width, scaleY: node.height * view.zoom / height, opacity: 0.45
   }
 
-  // Both the host slot and the lazy editor can mount after the card has expanded.
+  // The editor can mount after the card has expanded.
   // Scroll only this card, never the containing workbench or a different pane.
   useEffect(() => {
     const body = scroll
@@ -155,9 +153,7 @@ export function ExpandedCard({ node, size, camera, close, restoreFocus, renderDo
           {data && !data.found ? <p className="cv-muted">原文已移除</p> :
             docId && renderDocumentCard ? renderDocumentCard(docId) :
               error ? <button type="button" onClick={refresh}>重新读取原文</button> :
-                docId && data?.found && <Suspense fallback={<p className="cv-muted">正在打开正文…</p>}>
-                  <EmbeddedEditor docId={docId} />
-                </Suspense>}
+                docId && data?.found && <RowDocument docId={docId} />}
         </div>
       </motion.article>
     </Dialog.Content>

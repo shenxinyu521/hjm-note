@@ -67,7 +67,7 @@
   overflow: hidden;
 }
 .cv-live footer { min-height: 25px; justify-content: space-between; gap: 4px; font: 500 11.5px/1.3 var(--font-ui); }
-.cv-source-label { color: var(--text-muted); gap: 5px; }
+.cv-source-label { color: color-mix(in oklch, var(--text-secondary) 72%, var(--text-muted)); gap: 5px; }
 .cv-live button, .cv-expanded > header button:not(.cv-button) {
   border-radius: 6px;
   padding: 5px 6px;

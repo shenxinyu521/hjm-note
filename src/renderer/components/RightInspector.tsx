@@ -1,10 +1,11 @@
-import { useEffect } from 'react'
-import { Check, Command, Plus, Table2, Trash2 } from 'lucide-react'
+import { useEffect, useSyncExternalStore } from 'react'
+import { Check, Command, Maximize, PanelsTopLeft, Plus, Table2, Trash2 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { displayTitle } from '../../shared/text'
 import type { DocumentDetail, DocumentSummary } from '../../shared/types'
 import { SPRING_SNAPPY } from '../motion'
 import { viewInfo } from '../features/database/ui'
+import { VersionHistoryPanel } from '../features/portability'
 import { BacklinksPanel } from '../features/knowledge'
 import { isTreePage } from '../stores/workspaceLayout'
 import { useWorkspace } from '../stores/workspaceStore'
@@ -124,9 +125,39 @@ function CollectionInspector({ databaseId }: { databaseId?: string }) {
   </>
 }
 
+function CanvasInspector({ id }: { id: string }) {
+  const session = useWorkspace.getState().canvasSession(id)
+  const { detail } = useSyncExternalStore(session.subscribe, session.snapshot)
+  const docs = useWorkspace(state => state.docs)
+  const fit = useWorkspace(state => state.canvasCommands.find(item => item.id.endsWith('.fit')))
+  const sources = new Set(detail?.nodes.map(node => node.refDocId).filter(Boolean))
+  const pages = docs.filter(doc => sources.has(doc.id) && doc.deletedAt === null)
+  return <>
+    <h2 className="inspector-tabs collection-title"><PanelsTopLeft size={15} />
+      <span className="truncate">{detail?.canvas.title || '未命名白板'}</span>
+    </h2>
+    <div className="inspector-body">
+      <h3 className="label mb-4">白板概览</h3>
+      <dl className="facts">
+        <dt>元素</dt><dd>{detail?.nodes.length ?? 0}</dd>
+        <dt>连线</dt><dd>{detail?.edges.length ?? 0}</dd>
+        <dt>修改时间</dt><dd>{detail && formatDate(detail.canvas.updatedAt)}</dd>
+      </dl>
+      {!!pages.length && <section className="inspector-section">
+        <h3 className="label mb-2">引用文档<span className="count">{pages.length}</span></h3>
+        <PageList pages={pages} />
+      </section>}
+      {fit && <section className="inspector-section">
+        <button className="linked-page" onClick={fit.run}><Maximize size={15} />
+          适应画布<span className="grow" /><kbd>{fit.shortcut}</kbd></button>
+      </section>}
+    </div>
+  </>
+}
+
 function DocumentInspector() {
   const panel = useWorkspace(state => state.panel)
-  const { run, navigate, load, flush } = useWorkspace.getState()
+  const { run, navigate, load, flush, acceptPage } = useWorkspace.getState()
   const graph = useWorkspace(state => state.activeTab?.kind === 'graph')
   const id = useWorkspace(state => state.activeTab?.kind === 'graph' ? state.activeTab.refId : state.activeId)
   const page = useWorkspace(state => id ? state.details[id] : undefined)
@@ -155,6 +186,7 @@ function DocumentInspector() {
       {!page ? <p className="empty-hint">打开文档即可查看{panels.find(item => item.id === panel)?.name}。</p>
         : panel === 'outline' ? graph ? <PageList pages={[page]} /> : <OutlinePanel page={page} />
           : panel === 'info' ? <InfoPanel page={page} />
+          : panel === 'history' ? <VersionHistoryPanel document={page} flush={flush} onRestored={acceptPage} />
             : <>
               {graph && <PageList pages={[page]} />}
               <BacklinksPanel docId={page.id} docTitle={page.title} onOpenDocument={navigate}
@@ -168,7 +200,7 @@ export function RightInspector() {
   const tab = useWorkspace(state => state.activeTab)
   const run = useWorkspace(state => state.run)
   return <aside className="inspector" aria-label="检查器">
-    {tab?.kind === 'database' || tab?.kind === 'trash'
+    {tab?.kind === 'canvas' ? <CanvasInspector id={tab.refId} /> : tab?.kind === 'database' || tab?.kind === 'trash'
       ? <CollectionInspector databaseId={tab.kind === 'database' ? tab.refId : undefined} />
       : <DocumentInspector />}
     <button className="inspector-command" onClick={() => run('palette')}><Command size={14} />命令面板

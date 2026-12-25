@@ -1,31 +1,33 @@
 import { Command } from 'cmdk'
 import {
-  Table2, Check, ChevronsLeftRight, Command as CommandIcon, FilePlus2, Files, FolderOpen,
+  PanelsTopLeft, Table2, Check, ChevronsLeftRight, Command as CommandIcon, FilePlus2, Files, FolderOpen,
   Hash, Image, ImageOff, ListTree, Maximize, Moon, PanelLeft, PanelRight, PenLine, Plus, Save, Search, Star,
   StretchHorizontal, Trash2, Type, X, type LucideIcon
 } from 'lucide-react'
 import { commands } from '../../shared/commands'
 import type { MenuCommand } from '../../shared/ipc'
-import { displayTitle } from '../../shared/text'
+import { displayTitle, localDateKey } from '../../shared/text'
 import { fontFamilies, themes } from '../../shared/types'
-import { usePage, useWorkspace, type Modal } from '../stores/workspaceStore'
+import { usePage, useWorkspace, type PaletteMode } from '../stores/workspaceStore'
 import { editorCommands, runEditorCommand } from '../features/editor'
 import { KnowledgeCommands } from '../features/knowledge'
+import { DesktopCommands } from '../features/desktop'
+import { PortabilityCommands } from '../features/portability'
 import { WorkbenchCommands } from '../features/workbench'
 import { isTreePage } from '../stores/workspaceLayout'
 import { fontLabels, inspectorPanels, Kbd, PageIcon, themeInfo } from './common'
 import { EscapeKey, ModalFrame, ModalKeys } from './Modal'
 
-type Mode = Exclude<Modal, 'search' | 'vault' | 'templates' | 'saveTemplate'>
-const titles: Record<Mode, string> = {
+const titles: Record<PaletteMode, string> = {
   palette: '命令面板', switcher: '快速切换', all: '全部文档', favorites: '收藏夹',
-  tag: '标签'
+  tag: '标签', boards: '打开白板'
 }
 
 const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [MenuCommand, LucideIcon, string][] }> = [
   { label: '常用操作', entries: [
     ['new', FilePlus2, 'new document page'], ['child', Plus, 'new child'], ['search', Search, 'search'],
-    ['switcher', ChevronsLeftRight, 'open switcher'], ['newDatabase', Table2, 'new database']
+    ['switcher', ChevronsLeftRight, 'open switcher'], ['newDatabase', Table2, 'new database'],
+    ['newCanvas', PanelsTopLeft, 'new canvas whiteboard']
   ] },
   { label: '工作区', entries: [
     ['sidebar', PanelLeft, 'sidebar'], ['inspector', PanelRight, 'inspector'], ['focus', Maximize, 'focus'],
@@ -39,7 +41,8 @@ const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [Men
 ]
 
 function Actions() {
-  const { run, showModal, settings, updateSettings, trash, patch, tags, docs, selectDate, move, editor, databaseCommands } = useWorkspace()
+  const { run, showModal, settings, updateSettings, trash, patch, tags, docs, selectDate, move,
+    editor, databaseCommands, canvasCommands, createDoc } = useWorkspace()
   const page = usePage()
   const close = () => showModal(null)
   return <>
@@ -52,6 +55,21 @@ function Actions() {
         </Command.Item>
       })}
     </Command.Group>)}
+    <Command.Group heading="白板">
+      <Command.Item value="打开白板…" keywords={['canvas', 'whiteboard']} onSelect={() => showModal('boards')}>
+        <PanelsTopLeft size={16} />打开白板…
+      </Command.Item>
+      {!editor && canvasCommands.map(item => <Command.Item key={item.id} value={'白板 ' + item.label}
+        keywords={['canvas', item.shortcut ?? '']} onSelect={() => { close(); requestAnimationFrame(item.run) }}>
+        <PanelsTopLeft size={16} /><span className="grow">{item.label}</span>
+        {item.shortcut && <kbd>{item.shortcut}</kbd>}
+      </Command.Item>)}
+    </Command.Group>
+    <PortabilityCommands onDismiss={close}
+      onTransfer={tab => showModal(tab === 'vault' ? 'backup' : tab, page?.id)}
+      onHistory={page ? creating => showModal(creating ? 'checkpoint' : 'history', page.id) : undefined} />
+    <DesktopCommands onDismiss={close} editor={editor} onCreateNote={title => createDoc({ title })}
+      onOpenDaily={() => selectDate(localDateKey())} onError={error => useWorkspace.setState({ error })} />
     {!editor && !!databaseCommands.length && <Command.Group heading="当前数据库">
       {databaseCommands.map(item => <Command.Item key={item.id} value={item.label} onSelect={() => {
         close()
@@ -130,10 +148,11 @@ function Actions() {
   </>
 }
 
-export function CommandPalette({ mode }: { mode: Mode }) {
-  const { docs, tags, target, activeId, open, databases, openDatabase } = useWorkspace()
+export function CommandPalette({ mode }: { mode: PaletteMode }) {
+  const { docs, tags, target, activeId, open, databases, openDatabase, canvases, openCanvas } = useWorkspace()
   const title = mode === 'tag' ? '# ' + (tags.find(tag => tag.id === target)?.name ?? '标签') : titles[mode]
   const palette = mode === 'palette'
+  const boards = mode === 'boards'
   const byId = new Map(docs.map(doc => [doc.id, doc]))
   const pages = docs.filter(doc => {
     if (doc.kind === 'template') return false
@@ -149,13 +168,14 @@ export function CommandPalette({ mode }: { mode: Mode }) {
     <Command label={title} loop>
       <div className="command-input">
         {palette ? <CommandIcon size={19} /> : <ListTree size={19} />}
-        <Command.Input autoFocus placeholder={palette ? '输入命令或搜索文档…' : '输入文档标题…'} />
+        <Command.Input autoFocus placeholder={palette ? '输入命令或搜索文档…' : boards ? '输入白板标题…' : mode === 'switcher' ? '搜索文档、数据库或白板…' : '输入文档标题…'} />
         <EscapeKey />
       </div>
       <Command.List>
-        <Command.Empty>{!pages.length && !palette ? '这里还没有文档' : '没有匹配的结果'}</Command.Empty>
+        <Command.Empty>{boards && !canvases.length ? '还没有白板，按下新建白板快捷键开始' :
+          !boards && !pages.length && !palette ? '这里还没有文档' : '没有匹配的结果'}</Command.Empty>
         {palette && <Actions />}
-        <Command.Group heading={palette ? '跳转到文档' : title}>
+        {!boards && <Command.Group heading={palette ? '跳转到文档' : title}>
           {pages.map(page => {
             const name = displayTitle(page.title)
             const parent = page.parentId ? byId.get(page.parentId) : undefined
@@ -166,7 +186,14 @@ export function CommandPalette({ mode }: { mode: Mode }) {
               {page.id === activeId && <Check size={15} />}
             </Command.Item>
           })}
-        </Command.Group>
+        </Command.Group>}
+        {(boards || palette || mode === 'switcher') && !!canvases.length && <Command.Group heading="跳转到白板">
+          {canvases.map(board => <Command.Item key={board.id} value={board.id}
+            keywords={[board.title || '未命名白板', '白板', 'canvas']} onSelect={() => openCanvas(board.id)}>
+            <PanelsTopLeft size={16} /><span className="grow truncate">{board.title || '未命名白板'}</span>
+            <span className="caption text-secondary">{board.nodeCount} 个元素</span>
+          </Command.Item>)}
+        </Command.Group>}
         {(palette || mode === 'switcher') && databases.length > 0 && <Command.Group heading="跳转到数据库">
           {databases.map(db => <Command.Item key={db.id} value={db.id}
             keywords={[db.title || '未命名数据库', 'database']} onSelect={() => openDatabase(db.id)}>

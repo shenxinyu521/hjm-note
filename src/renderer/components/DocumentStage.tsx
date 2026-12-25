@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { BookOpen, Check, ChevronRight, Clock3, Ellipsis, FilePlus2, FolderOpen, Hash, Image, ImageOff,
+import { BookOpen, Check, ChevronRight, Clock3, Ellipsis, FileOutput, FilePlus2, FolderOpen, Hash, History, Image, ImageOff,
   LayoutTemplate, NotebookPen, PencilLine, Plus, Star, StretchHorizontal, Tags, Trash2 } from 'lucide-react'
 import { displayTitle } from '../../shared/text'
 import { fontFamilies, type DocumentDetail } from '../../shared/types'
@@ -12,7 +12,7 @@ import { StudioEditor, useDocumentDetail } from './EditorSurface'
 import { MountainCover } from './MountainCover'
 
 function PageToolbar({ page, active }: { page: DocumentDetail; active: boolean }) {
-  const { open, run, patch, trash } = useWorkspace.getState()
+  const { open, run, patch, trash, showModal } = useWorkspace.getState()
   const vaultName = useWorkspace(state => state.status?.activeVault.name)
   const docs = useWorkspace(state => state.docs)
   const settings = useWorkspace(state => state.settings)
@@ -56,6 +56,11 @@ function PageToolbar({ page, active }: { page: DocumentDetail; active: boolean }
           onSelect={() => patch(page.id, { cover: page.cover ? null : 'mountains' }, true)} />
         <MenuAction label={page.isFavorite ? '取消收藏' : '加入收藏'} icon={Star} hotkey="favorite"
           onSelect={() => run('favorite')} />
+        <MenuSeparator />
+        <MenuAction label="查看版本历史" icon={History} hotkey="history"
+          onSelect={() => showModal('history', page.id)} />
+        <MenuAction label="导出文档 (Markdown / HTML / PDF)…" icon={FileOutput}
+          onSelect={() => showModal('document', page.id)} />
         <MenuSeparator />
         <MenuAction label="移入回收站" icon={Trash2} danger onSelect={() => void trash(page.id)} />
       </Popup>

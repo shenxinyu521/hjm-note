@@ -72,6 +72,7 @@ export class CanvasSession {
   private draft?: Draft
   private canvas?: CanvasSummary
   private pending = false
+  private title?: string
   private writing?: Promise<boolean>
   private timer?: ReturnType<typeof setTimeout>
   private request = 0
@@ -91,7 +92,7 @@ export class CanvasSession {
   }
 
   async load() {
-    if (this.writing || this.pending || this.draft) return
+    if (this.writing || this.pending || this.draft || this.title !== undefined) return
     const request = ++this.request
     this.publish({ error: undefined })
     try {
@@ -138,6 +139,14 @@ export class CanvasSession {
     this.schedule(100)
   }
 
+  rename(title: string) {
+    if (!this.canvas || !this.state.detail || title === this.canvas.title) return
+    this.title = title
+    this.canvas = { ...this.canvas, title }
+    this.publish({ detail: { ...this.state.detail, canvas: this.canvas } })
+    this.schedule(280, false)
+  }
+
   setViewport = (viewport: CanvasViewport) => {
     if (!this.canvas) return
     const { x, y, zoom } = this.canvas.viewport
@@ -146,15 +155,28 @@ export class CanvasSession {
     this.schedule(260)
   }
 
-  private schedule(delay: number) {
-    this.pending = true
+  private schedule(delay: number, graph = true) {
+    if (graph) this.pending = true
     if (!this.state.saving && !this.state.error) this.publish({ saving: true })
     clearTimeout(this.timer)
     this.timer = setTimeout(() => void this.flush(), delay)
   }
 
   private async drain() {
-    while (this.pending && this.canvas && this.history) {
+    while ((this.pending || this.title !== undefined) && this.canvas && this.history) {
+      if (this.title !== undefined) {
+        const title = this.title
+        this.title = undefined
+        try {
+          const saved = await this.api.update(this.id, { title })
+          this.canvas = { ...saved.canvas, viewport: this.canvas.viewport, title: this.canvas.title }
+        } catch (error) {
+          this.title ??= title
+          this.publish({ error: message(error), saving: false })
+          return false
+        }
+        continue
+      }
       const { viewport, revision } = this.canvas
       const graph = this.draft ? withText(this.history.current, this.draft) : this.history.current
       this.pending = false
@@ -162,7 +184,7 @@ export class CanvasSession {
         const saved = await this.api.saveGraph({
           canvasId: this.id, nodes: graph.nodes, edges: graph.edges, viewport, expectedRevision: revision
         })
-        this.canvas = { ...saved.canvas, viewport: this.canvas.viewport }
+        this.canvas = { ...saved.canvas, viewport: this.canvas.viewport, title: this.canvas.title }
       } catch (error) {
         this.pending = true
         this.publish({ error: message(error), saving: false })
@@ -178,7 +200,7 @@ export class CanvasSession {
   flush = (): Promise<boolean> => {
     clearTimeout(this.timer)
     if (this.writing) return this.writing
-    if (!this.pending) return Promise.resolve(true)
+    if (!this.pending && this.title === undefined) return Promise.resolve(true)
     this.publish({ saving: true })
     this.writing = this.drain().finally(() => { this.writing = undefined })
     return this.writing

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, Feather, Hash, X } from 'lucide-react'
 import {
-  quickCaptureInputSchema, type CaptureTarget, type DesktopApi, type DesktopWindowApi, type QuickCaptureResult
+  quickCaptureInputSchema, type CaptureTarget, type DesktopApi, type QuickCaptureResult
 } from '../../../shared/contracts/desktop'
 import { themes } from '../../../shared/types'
 import { addTags, captureTargets, trailingTags } from './capture'
@@ -114,11 +114,7 @@ export function QuickCaptureSurface({
     if (!content.trim() && !title.trim() && !tag && !tags.length) chosen.current = false
     setError('')
     if (onClose) onClose()
-    else if (standalone) {
-      const controls: typeof window.hjmnote.window & Partial<DesktopWindowApi> = window.hjmnote.window
-      if (controls?.hideQuickCapture) controls.hideQuickCapture()
-      else window.close()
-    }
+    else if (standalone) void window.hjmnote.window.hideQuickCapture()
   }
 
   function commitTags(raw: string) {

@@ -6,9 +6,12 @@ import { defaultSettings, themes, type AppSettings, type CreateDocumentInput, ty
   type DocumentSummary, type TagWithCount, type UpdateDocumentInput, type VaultStatus } from '../../shared/types'
 import { findLeaf, listLeaves, type MoveDocumentInput, type PaneTab } from '../../shared/contracts/workbench'
 import type { OutlineHeading, SaveRichDocumentInput } from '../../shared/contracts/editor'
+import { defaultViewport, type CanvasSummary } from '../../shared/contracts/canvas'
 import type { DatabaseSummary } from '../../shared/contracts/database'
 import type { DatabaseSession } from '../../shared/formula/databaseSession'
 import type { MenuCommand } from '../../shared/ipc'
+import { CanvasSession } from '../features/canvas/session'
+import type { CanvasCommand } from '../features/canvas'
 import type { DatabaseCommand } from '../features/database'
 import { notifyKnowledgeChanged } from '../features/knowledge/client'
 import { persistSplitLayout, useSplitStore } from '../features/workbench/splitStore'
@@ -16,8 +19,10 @@ import { branchIds, draft, placeholder, toSummary } from './documentState'
 import { documentTab, isTreePage, reconcileLayout, selectedTab } from './workspaceLayout'
 import { SaveQueue, type SaveState } from './saveQueue'
 
-export type Modal = 'palette' | 'switcher' | 'search' | 'vault' | 'all' | 'favorites' | 'templates' | 'saveTemplate' | 'tag'
-export type Panel = 'outline' | 'links' | 'info'
+export type PaletteMode = 'palette' | 'switcher' | 'all' | 'favorites' | 'tag' | 'boards'
+export type Modal = PaletteMode | 'search' | 'vault' | 'templates' | 'saveTemplate' | 'preferences'
+  | 'history' | 'checkpoint' | 'import' | 'document' | 'backup'
+export type Panel = 'outline' | 'links' | 'info' | 'history'
 
 interface Workspace {
   status: VaultStatus | null
@@ -25,6 +30,10 @@ interface Workspace {
   settings: AppSettings
   docs: DocumentSummary[]
   databases: DatabaseSummary[]
+  canvases: CanvasSummary[]
+  canvasCommands: CanvasCommand[]
+  canvasSaving: boolean
+  canvasError: string | null
   tags: TagWithCount[]
   details: Record<string, DocumentDetail>
   saves: Record<string, SaveState>
@@ -57,6 +66,11 @@ interface Workspace {
   selectDate: (key: string) => Promise<void>
   move: (input: MoveDocumentInput) => Promise<DocumentSummary[]>
   replaceTree: (docs: DocumentSummary[]) => void
+  refreshLibrary: (capturedId?: string) => Promise<void>
+  openCanvas: (id: string) => void
+  canvasSession: (id: string) => CanvasSession
+  registerCanvas: (session: CanvasSession) => () => void
+  registerCanvasCommands: (commands: CanvasCommand[]) => () => void
   openDatabase: (id: string) => void
   selectDatabaseView: (databaseId: string, viewId: string) => void
   registerDatabase: (session: DatabaseSession) => () => void
@@ -78,6 +92,7 @@ function message(reason: unknown): string {
 
 const initial = {
   status: null, isMac: true, settings: defaultSettings, docs: [], databases: [], tags: [], details: {}, saves: {},
+  canvases: [], canvasCommands: [], canvasSaving: false, canvasError: null,
   tabs: [], activeTab: undefined, activeId: null, editing: false, focus: false, panel: 'outline' as Panel,
   headings: [], activeHeading: null, jump: null, editor: null, databaseCommands: [],
   modal: null, target: null, busy: false, error: null
@@ -88,11 +103,13 @@ export const useWorkspace = create<Workspace>((set, get) => {
   const newPages = new Map<string, CreateDocumentInput>()
   const operations = new Set<Promise<unknown>>()
   const sessions = new Set<DatabaseSession>()
+  const boards = new Map<string, { session: CanvasSession; users: number }>()
   // Reading positions follow their tabs, without writing to SQLite on every scroll event.
   const positions = new Map<string, number>()
   const split = useSplitStore.getState
   let persistence: ReturnType<typeof persistSplitLayout> | undefined
   let metadataRequest = 0
+  let libraryRequest = 0
   let navigation = 0
   let generation = 0
   const report = (reason: unknown) => set({ error: message(reason) })
@@ -162,7 +179,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
       if (!tabs.includes(id) && !queue.hasChanges(id)) delete details[id]
     }
     set({ activeTab, activeId, tabs, details, ...(changed && {
-      editing: false, jump: null, activeHeading: null, headings: [], editor: null, databaseCommands: [],
+      editing: false, jump: null, activeHeading: null, headings: [], editor: null, databaseCommands: [], canvasCommands: [],
       ...(activeTab?.kind === 'graph' && { panel: 'links' as const })
     }) })
   })
@@ -171,21 +188,22 @@ export const useWorkspace = create<Workspace>((set, get) => {
     persistence?.()
     persistence = undefined
     positions.clear()
+    boards.clear()
     generation++
     navigation++
     metadataRequest++
     set({ ...initial, busy: true })
     try {
-      const [status, docs, databases, tags, settings, platform] = await Promise.all([
-        api.vault.getStatus(), api.documents.listTree(true), api.databases.list(), api.tags.list(),
+      const [status, docs, databases, canvases, tags, settings, platform] = await Promise.all([
+        api.vault.getStatus(), api.documents.listTree(true), api.databases.list(), api.canvases.list(), api.tags.list(),
         api.settings.get(), api.window.getPlatform()
       ])
       const vaultId = status.activeVault.id
       const preferences = await api.workbench.getPreferences(vaultId)
-      const layout = reconcileLayout(preferences.layout, docs, databases)
+      const layout = reconcileLayout(preferences.layout, docs, databases, canvases)
       useSplitStore.setState(layout)
       persistence = persistSplitLayout(useSplitStore, vaultId, api.workbench, report, undefined, true)
-      set({ status, docs, databases, tags, settings, isMac: platform.isMac, busy: false })
+      set({ status, docs, databases, canvases, tags, settings, isMac: platform.isMac, busy: false })
     } catch (error) {
       set({ busy: false })
       report(error)
@@ -314,11 +332,100 @@ export const useWorkspace = create<Workspace>((set, get) => {
     notifyKnowledgeChanged()
   }
 
+  // Refresh summaries without resetting tabs or scroll positions. For an already
+  // open capture target, replace the actual TipTap content as well as metadata.
+  async function refreshLibrary(capturedId?: string) {
+    const owner = generation
+    const request = ++libraryRequest
+    const [rows, databases, captured] = await Promise.all([
+      api.documents.listTree(true), api.databases.list(), capturedId ? api.documents.get(capturedId) : undefined
+    ])
+    if (owner !== generation) return
+    if (request === libraryRequest) {
+      set({ databases })
+      replaceTree(rows)
+    }
+    if (captured && captured.deletedAt === null) remember(captured)
+  }
+
   async function move(input: MoveDocumentInput) {
     if (!await queue.flush(input.id)) throw new Error('请先保存文档再移动')
     const rows = await track(api.workbench.moveDocument(input))
     replaceTree(rows)
     return rows.filter(isTreePage)
+  }
+
+  function openCanvas(id: string) {
+    const board = get().canvases.find(item => item.id === id)
+    if (board) select({ kind: 'canvas', refId: id, id, title: board.title.trim() || '未命名白板' })
+  }
+
+  async function createCanvas() {
+    const id = uuidv7()
+    const now = Date.now()
+    const board: CanvasSummary = {
+      id, title: '', parentId: null, icon: 'layers', nodeCount: 0, viewport: defaultViewport,
+      createdAt: now, updatedAt: now, deletedAt: null, revision: 1
+    }
+    set(state => ({ canvases: [board, ...state.canvases] }))
+    try {
+      const result = await track(api.canvases.create({ id, title: '', icon: board.icon }))
+      set(state => ({ canvases: state.canvases.map(item => item.id === id ? result.canvas : item) }))
+      if (!get().busy) openCanvas(id)
+    } catch (error) {
+      set(state => ({ canvases: state.canvases.filter(item => item.id !== id) }))
+      report(error)
+    }
+  }
+
+  // Split copies share one revision, graph and undo stack. Only the camera's
+  // on-screen transform is local to each pane.
+  function canvasSession(id: string) {
+    let entry = boards.get(id)
+    if (!entry) {
+      entry = { session: new CanvasSession(api.canvases, id), users: 0 }
+      boards.set(id, entry)
+    }
+    return entry.session
+  }
+
+  function boardStatus() {
+    const states = [...boards.values()].map(({ session }) => session.snapshot())
+    const canvasSaving = states.some(state => state.saving)
+    // The canvas surface owns load failures. Only failed edits can be retried from the footer.
+    const canvasError = states.find(state => state.detail && state.error)?.error ?? null
+    if (get().canvasSaving !== canvasSaving || get().canvasError !== canvasError) set({ canvasSaving, canvasError })
+  }
+
+  function registerCanvas(session: CanvasSession) {
+    const entry = boards.get(session.id)!
+    entry.users++
+    function update() {
+      if (boards.get(session.id) !== entry) return
+      const board = session.snapshot().detail?.canvas
+      if (board && get().canvases.find(item => item.id === board.id) !== board) {
+        set(state => ({ canvases: state.canvases.map(item => item.id === board.id ? board : item) }))
+      }
+      boardStatus()
+    }
+    const stop = session.subscribe(update)
+    update()
+    return () => {
+      stop()
+      entry.users--
+      if (entry.users || boards.get(session.id) !== entry) return
+      void track(session.flush().then(saved => {
+        if (boards.get(session.id) !== entry || entry.users) return
+        update()
+        // A failed final write remains retryable through the shell close barrier.
+        if (saved) boards.delete(session.id)
+      }))
+    }
+  }
+
+  function registerCanvasCommands(canvasCommands: CanvasCommand[]) {
+    set({ canvasCommands })
+    return () => { if (get().canvasCommands === canvasCommands) set({ canvasCommands: [] }) }
   }
 
   function openDatabase(id: string) {
@@ -418,7 +525,10 @@ export const useWorkspace = create<Workspace>((set, get) => {
   async function flush() {
     try {
       await Promise.all([...operations, ...[...sessions].map(session => session.flush())])
-      if (!await queue.flushAll()) return false
+      const results = await Promise.all([...boards.values()].map(({ session }) => session.flush()))
+      boardStatus()
+      if (!await queue.flushAll() || results.includes(false)) return false
+      for (const [id, entry] of boards) if (!entry.users) boards.delete(id)
       return persistence ? await persistence.flush() : true
     } catch (error) {
       report(error)
@@ -506,6 +616,14 @@ export const useWorkspace = create<Workspace>((set, get) => {
       }
       case 'trashView': select({ kind: 'trash', id: 'trash', refId: 'trash', title: '回收站' }); break
       case 'newDatabase': void createDatabase(); break
+      case 'newCanvas': void createCanvas(); break
+      case 'history':
+        if (activeId) showModal('history', activeId)
+        else set({ error: '请先打开一篇文档，再查看版本历史' })
+        break
+      case 'transfer': showModal('import', activeId ?? undefined); break
+      case 'preferences': showModal('preferences'); break
+      case 'quickCapture': void api.window.openQuickCapture().catch(report); break
       case 'favorite': if (active) patch(active.id, { isFavorite: !active.isFavorite }, true); break
       case 'save': void flush(); break
       case 'daily': void selectDate(localDateKey()); break
@@ -529,6 +647,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
     scrollPosition: id => positions.get(id) ?? 0,
     rememberScroll: (id, top) => { positions.set(id, top) },
     closeTab, createDoc, acceptPage, createLinkedPage, selectDate, move, replaceTree, openDatabase, selectDatabaseView,
+    refreshLibrary, openCanvas, canvasSession, registerCanvas, registerCanvasCommands,
     registerCommands, registerDatabase, patch, saveRich, savePage: id => { void queue.flush(id) },
     trash, updateSettings, flush, switchVault, showModal, run
   }
@@ -536,9 +655,9 @@ export const useWorkspace = create<Workspace>((set, get) => {
 
 useWorkspace.subscribe((current, previous) => {
   if (!current.status || current.status.activeVault.id !== previous.status?.activeVault.id ||
-    (current.docs === previous.docs && current.databases === previous.databases)) return
+    (current.docs === previous.docs && current.databases === previous.databases && current.canvases === previous.canvases)) return
   const before = useSplitStore.getState()
-  const snapshot = reconcileLayout(before, current.docs, current.databases)
+  const snapshot = reconcileLayout(before, current.docs, current.databases, current.canvases)
   if (snapshot.layout !== before.layout) useSplitStore.setState(snapshot)
 })
 

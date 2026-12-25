@@ -1,8 +1,12 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { Args, Channel, Reply, Result } from '../../shared/ipc'
 import { parseArgs } from '../../shared/validation'
+import type { ExportFormat } from '../../shared/contracts/portability'
 import type { DatabaseRowRecord } from '../../shared/contracts/database'
 import type { DocumentDetail } from '../../shared/types'
+import { createCanvasHandlers } from '../features/canvas'
+import { createDesktopHandlers, type installDesktopRuntime } from '../features/desktop'
+import { createPortabilityHandlers, renderHtmlToPdf, withAutomaticSnapshots } from '../features/portability'
 import { createDatabaseHandlers } from '../features/database'
 import { createEditorHandlers } from '../features/editor'
 import { createKnowledgeHandlers, syncDocumentLinks } from '../features/knowledge'
@@ -11,7 +15,13 @@ import type { VaultManager } from '../vault/vaultManager'
 
 type Handlers = { [C in Channel]: (...args: Args<C>) => Result<C> | Promise<Result<C>> }
 
-export function createHandlers(manager: VaultManager, chooseDirectory: () => Promise<string | null>): Handlers {
+interface NativeServices {
+  desktop?: ReturnType<typeof installDesktopRuntime>
+  saveDialog?: (filename: string, format: ExportFormat) => Promise<string | null>
+}
+
+export function createHandlers(manager: VaultManager, chooseDirectory: () => Promise<string | null>,
+  { desktop, saveDialog }: NativeServices = {}): Handlers {
   const editor = createEditorHandlers(manager)
   const databases = createDatabaseHandlers(manager)
   const workbench = createWorkbenchHandlers(manager)
@@ -23,26 +33,39 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
       return doc
     })
   }
+  const saves = withAutomaticSnapshots(manager, {
+    'documents:update': (id, patch) => writeDocument(() => manager.documents.update(id, patch)),
+    'editor:saveRichContent': input => writeDocument(() => editor['editor:saveRichContent'](input)),
+    'databases:updateRow': (id, input) => input.plainText === undefined ? databases['databases:updateRow'](id, input) :
+      writeDocument(() => databases['databases:updateRow'](id, input))
+  })
+  function activated(status: ReturnType<VaultManager['getStatus']>) {
+    desktop?.syncVault()
+    return status
+  }
   return {
     ...editor,
     ...workbench,
     ...createKnowledgeHandlers(manager),
     ...databases,
+    ...saves,
+    ...createCanvasHandlers(manager),
+    ...createPortabilityHandlers(manager, { renderPdf: renderHtmlToPdf }),
+    ...(desktop?.handlers ?? createDesktopHandlers(manager)),
+    'portability:openSaveDialog': saveDialog ?? (() => null),
+    'window:openQuickCapture': () => desktop?.open(),
+    'window:hideQuickCapture': () => desktop?.hide(),
     'databases:createRow': (id, input) => writeDocument(() => databases['databases:createRow'](id, input)),
-    'databases:updateRow': (id, input) => input.plainText === undefined ? databases['databases:updateRow'](id, input) :
-      writeDocument(() => databases['databases:updateRow'](id, input)),
-    'editor:saveRichContent': input => writeDocument(() => editor['editor:saveRichContent'](input)),
     'workbench:createFromTemplate': input => writeDocument(() => workbench['workbench:createFromTemplate'](input)),
     'workbench:saveAsTemplate': input => writeDocument(() => workbench['workbench:saveAsTemplate'](input)),
     'workbench:openOrCreateDaily': date => writeDocument(() => workbench['workbench:openOrCreateDaily'](date)),
     'vault:getStatus': () => manager.getStatus(),
     'vault:openDirectoryDialog': chooseDirectory,
-    'vault:switchVault': path => manager.switchVault(path),
-    'vault:createVault': (path, name) => manager.createVault(path, name),
+    'vault:switchVault': path => activated(manager.switchVault(path)),
+    'vault:createVault': (path, name) => activated(manager.createVault(path, name)),
     'documents:listTree': includeTrash => manager.documents.listTree(includeTrash),
     'documents:get': id => manager.documents.get(id),
     'documents:create': input => writeDocument(() => manager.documents.create(input)),
-    'documents:update': (id, patch) => writeDocument(() => manager.documents.update(id, patch)),
     'documents:softDelete': id => manager.documents.softDelete(id),
     'documents:restore': id => writeDocument(() => manager.documents.restore(id)),
     'documents:permanentDelete': id => manager.documents.permanentDelete(id),
@@ -54,11 +77,19 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
   }
 }
 
-export function registerHandlers(ipc: IpcMain, activeContents: () => WebContents | undefined, handlers: Handlers) {
+// The capture renderer shares the preload but only needs this subset of the vault API.
+const captureChannels = new Set<Channel>([
+  'desktop:getPreferences', 'desktop:quickCapture', 'window:hideQuickCapture', 'window:getPlatform', 'settings:get'
+])
+
+export function registerHandlers(ipc: IpcMain, mainContents: () => WebContents | undefined, handlers: Handlers,
+  captureContents: () => WebContents | undefined = () => undefined) {
   function register<C extends Channel>(channel: C) {
     const handler: Handlers[C] = handlers[channel]
     ipc.handle(channel, async (event: IpcMainInvokeEvent, ...payload: unknown[]): Promise<Reply<C>> => {
-      if (event.sender !== activeContents() || event.senderFrame !== event.sender.mainFrame) {
+      const trusted = event.sender === mainContents() ||
+        (event.sender === captureContents() && captureChannels.has(channel))
+      if (!trusted || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
         return { ok: false, message: '无权访问此知识库' }
       }
       try {
@@ -70,5 +101,12 @@ export function registerHandlers(ipc: IpcMain, activeContents: () => WebContents
       }
     })
   }
-  for (const channel of Object.keys(handlers) as Channel[]) register(channel)
+  const channels = Object.keys(handlers) as Channel[]
+  for (const channel of channels) register(channel)
+  let registered = true
+  return () => {
+    if (!registered) return
+    registered = false
+    for (const channel of channels) ipc.removeHandler(channel)
+  }
 }

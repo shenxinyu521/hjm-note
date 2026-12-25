@@ -6,7 +6,7 @@ import { DatabaseRepo, createDatabaseHandlers } from '../../src/main/features/da
 import { AssetService, saveRichContent } from '../../src/main/features/editor'
 import {
   createPortabilityHandlers, exportDocument, exportVaultMarkdown, getSnapshot, importFolder, ImportExportService,
-  listSnapshots, withAutomaticSnapshots
+  listSnapshots
 } from '../../src/main/features/portability'
 import { createHandlers } from '../../src/main/ipc/registerHandlers'
 import { VaultManager } from '../../src/main/vault/vaultManager'
@@ -370,7 +370,7 @@ describe('feature entry points', () => {
   })
 
   it('rolls back the ordinary save, FTS and links together if automatic version storage fails', () => {
-    const handlers = withAutomaticSnapshots(manager, createHandlers(manager, async () => null))
+    const handlers = createHandlers(manager, async () => null)
     const target = manager.documents.create({ title: '目标页面' })
     const doc = manager.documents.create({ plainText: '保留草稿' })
     manager.db.exec("CREATE TRIGGER no_auto BEFORE INSERT ON snapshots BEGIN SELECT RAISE(ABORT, 'no space'); END")
@@ -383,7 +383,7 @@ describe('feature entry points', () => {
 
   it('takes automatic snapshots after successful editor, plain-text and row saves outside the history UI', () => {
     const db = createDatabaseHandlers(manager)
-    const handlers = withAutomaticSnapshots(manager, createHandlers(manager, async () => null))
+    const handlers = createHandlers(manager, async () => null)
     const docId = manager.documents.create().id
     handlers['documents:update'](docId, { isFavorite: true })
     expect(listSnapshots(manager, docId)).toEqual([])

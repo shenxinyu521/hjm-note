@@ -145,6 +145,7 @@ describe('CanvasRepo with a real vault', () => {
   it('creates, lists, reparents and renames a board with monotone metadata', () => {
     const id = uuidv7()
     const parentId = manager.documents.listTree()[0]!.id
+    const existing = repo.list()
     const created = repo.create({ id, parentId, title: '灵感', icon: 'book' })
     expect(created).toMatchObject({
       canvas: { id, parentId, viewport: defaultViewport, revision: 1, deletedAt: null, nodeCount: 0 },
@@ -154,7 +155,7 @@ describe('CanvasRepo with a real vault', () => {
     const updated = repo.update(id, patch)
     expect(updated.canvas).toMatchObject({ ...patch, viewport: { ...patch.viewport, zoom: 3 }, revision: 2 })
     expect(updated.canvas.updatedAt).toBeGreaterThan(created.canvas.updatedAt)
-    expect(repo.list()).toEqual([updated.canvas])
+    expect(repo.list()).toEqual([updated.canvas, ...existing])
     expect(() => repo.update(id, { parentId: uuidv7() })).toThrow()
     expect(() => repo.create({ title: '新建', parentId: uuidv7() })).toThrow()
     expect(repo.get(id)).toEqual(updated)
@@ -202,6 +203,7 @@ describe('CanvasRepo with a real vault', () => {
   })
 
   it('soft deletes missing rows, revives their original identities on undo and cascades deletion', () => {
+    const existing = repo.list()
     const { id } = repo.create({ title: '计划' }).canvas
     const input = graph(id)
     const saved = repo.saveGraph(input)
@@ -216,12 +218,13 @@ describe('CanvasRepo with a real vault', () => {
     expect(revived.nodes[1]).toMatchObject({ revision: 3, createdAt: saved.nodes[1]?.createdAt, deletedAt: null })
     expect(revived.edges[0]).toMatchObject({ revision: 3, id: saved.edges[0]?.id, deletedAt: null })
     expect(repo.delete(id)).toEqual({ ok: true })
-    expect(repo.list()).toEqual([])
+    expect(repo.list()).toEqual(existing)
     expect(repo.get(id)).toBeNull()
     expect(() => repo.saveGraph(input)).toThrow()
     expect(() => repo.update(id, { title: '旧标题' })).toThrow()
     for (const table of ['canvases', 'canvas_nodes', 'canvas_edges']) {
-      expect(manager.db.get(`SELECT 1 FROM ${table} WHERE deleted_at IS NULL OR revision<2`)).toBeUndefined()
+      const column = table === 'canvases' ? 'id' : 'canvas_id'
+      expect(manager.db.get(`SELECT 1 FROM ${table} WHERE ${column}=? AND (deleted_at IS NULL OR revision<2)`, id)).toBeUndefined()
     }
     expect(manager.db.all('PRAGMA foreign_key_check')).toEqual([])
   })
@@ -264,6 +267,7 @@ describe('CanvasRepo with a real vault', () => {
 
   it('skips missing sources and their arrows without dangling references', () => {
     const page = manager.documents.listTree().find(doc => doc.title === '知识库架构')!
+    repo.delete(repo.list()[0]!.id)
     manager.documents.softDelete(page.id)
     const detail = ensureShowcaseCanvas(manager)
     expect(detail.nodes.filter(node => node.kind === 'document_card')).toHaveLength(1)
@@ -281,7 +285,7 @@ describe('CanvasRepo with a real vault', () => {
     expect(api['canvases:saveGraph'](graph(id)).edges).toHaveLength(1)
     manager.createVault(join(root, 'second'))
     expect(api['canvases:get'](id)).toBeNull()
-    expect(api['canvases:list']()).toEqual([])
+    expect(api['canvases:list']()).toMatchObject([{ title: '知识架构空间板' }])
     manager.switchVault(join(root, 'vault'))
     expect(api['canvases:delete'](id)).toEqual({ ok: true })
   })

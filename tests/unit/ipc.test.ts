@@ -6,6 +6,9 @@ import { expect, it, vi } from 'vitest'
 import { createHandlers, registerHandlers } from '../../src/main/ipc/registerHandlers'
 import { VaultManager } from '../../src/main/vault/vaultManager'
 import { accelerator, commandIds, shortcut } from '../../src/shared/commands'
+import { canvasArgValidators } from '../../src/shared/contracts/canvas'
+import { desktopArgValidators } from '../../src/shared/contracts/desktop'
+import { portabilityArgValidators } from '../../src/shared/contracts/portability'
 import { editorArgValidators, markdownToRichDoc } from '../../src/shared/contracts/editor'
 import { workbenchArgValidators } from '../../src/shared/contracts/workbench'
 import { knowledgeArgValidators } from '../../src/shared/contracts/knowledge'
@@ -14,6 +17,9 @@ import type { Channel } from '../../src/shared/ipc'
 
 it('gives each native command a unique accelerator and a platform-appropriate hint', () => {
   expect(new Set(commandIds.map(accelerator)).size).toBe(commandIds.length)
+  expect(accelerator('child')).toBe('CmdOrCtrl+Alt+N')
+  expect(accelerator('quickCapture')).toBe('CmdOrCtrl+Shift+N')
+  expect(shortcut('preferences', true)).toBe('⌘,')
   expect(accelerator('search')).toBe('CmdOrCtrl+Shift+F')
   expect(shortcut('sidebar', true)).toBe('⌘\\')
   expect(shortcut('focus', false)).toBe('Ctrl+Shift+\\')
@@ -26,21 +32,42 @@ it('accepts only the active main frame, validates arguments, and routes operatio
   try {
     const initial = manager.initialize()
     const picker = vi.fn(async () => null)
-    const handlers = createHandlers(manager, picker)
+    const saveDialog = vi.fn(async (file: string) => join(root, file))
+    const handlers = createHandlers(manager, picker, { saveDialog })
     const calls = new Map<string, Parameters<IpcMain['handle']>[1]>()
     const ipc = { handle: (name: string, listener: Parameters<IpcMain['handle']>[1]) => calls.set(name, listener) }
     const mainFrame = {}
     const sender = { mainFrame } as WebContents
     const event = { sender, senderFrame: mainFrame } as IpcMainInvokeEvent
-    registerHandlers(ipc as unknown as IpcMain, () => sender, handlers)
+    const capture = { mainFrame: {} } as WebContents
+    let currentCapture: WebContents | undefined = capture
+    registerHandlers(ipc as unknown as IpcMain, () => sender, handlers, () => currentCapture)
     expect([...calls.keys()]).toEqual(Object.keys(handlers))
     const invoke = (channel: Channel, ...args: unknown[]) => calls.get(channel)!(event, ...args)
-    const features = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators }
-    expect(Object.keys(features)).toHaveLength(34)
+    const features = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
+    ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators }
+    expect(Object.keys(features)).toHaveLength(58)
     for (const route of Object.keys(features) as Channel[]) {
       expect(calls.has(route)).toBe(true)
       expect(await invoke(route, null, null, 'extra')).toEqual({ ok: false, message: '请求参数无效' })
     }
+    for (const route of ['window:openQuickCapture', 'window:hideQuickCapture'] as const) {
+      expect(await invoke(route, 'extra')).toEqual({ ok: false, message: '请求参数无效' })
+    }
+    expect(await invoke('portability:openSaveDialog', '../x.pdf', 'pdf')).toMatchObject({ ok: false })
+    expect(await invoke('portability:openSaveDialog', '笔记', 'exe')).toMatchObject({ ok: false })
+    expect(saveDialog).not.toHaveBeenCalled()
+    expect(await invoke('portability:openSaveDialog', '笔记.md', 'markdown')).toEqual({
+      ok: true, value: join(root, '笔记.md')
+    })
+    const quick = { sender: capture, senderFrame: capture.mainFrame } as IpcMainInvokeEvent
+    const prefs = calls.get('desktop:getPreferences')!
+    expect(await prefs(quick)).toMatchObject({ ok: true, value: { defaultCaptureTarget: 'daily' } })
+    expect(await prefs({ ...quick, senderFrame: mainFrame } as IpcMainInvokeEvent)).toMatchObject({ ok: false })
+    expect(await calls.get('desktop:runVaultMaintenance')!(quick)).toMatchObject({ ok: false })
+    expect(await calls.get('window:hideQuickCapture')!(quick)).toMatchObject({ ok: true })
+    currentCapture = undefined
+    expect(await prefs(quick)).toEqual({ ok: false, message: '无权访问此知识库' })
     const status = calls.get('vault:getStatus')!
     expect(await status({ sender: {}, senderFrame: mainFrame } as IpcMainInvokeEvent)).toMatchObject({ ok: false })
     expect(await status({ sender, senderFrame: {} } as IpcMainInvokeEvent)).toMatchObject({ ok: false })
@@ -77,9 +104,16 @@ it('seeds and indexes once, and commits rich and plain links with their document
     expect(before.length).toBeGreaterThanOrEqual(4)
     const databases = await api['databases:list']()
     const templates = await api['workbench:listTemplates']()
+    const boards = await api['canvases:list']()
+    expect(boards).toMatchObject([{ title: '知识架构空间板', nodeCount: 6 }])
     manager.close()
     manager.initialize()
     expect(links()).toEqual(before)
+    expect(await api['canvases:list']()).toEqual(boards)
+    await api['canvases:delete'](boards[0]!.id)
+    manager.close()
+    manager.initialize()
+    expect(await api['canvases:list']()).toEqual([])
     expect(await api['databases:list']()).toEqual(databases)
     expect(await api['workbench:listTemplates']()).toEqual(templates)
 

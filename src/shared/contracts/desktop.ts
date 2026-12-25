@@ -79,10 +79,9 @@ export const installedPluginSchema = z.strictObject({
 })
 export type InstalledPlugin = z.infer<typeof installedPluginSchema>
 
-// A window-local, one-way event, separate from the eleven vault requests.
-export const hideQuickCaptureEvent = 'window:hideQuickCapture'
 export interface DesktopWindowApi {
-  hideQuickCapture: () => void
+  openQuickCapture: () => Promise<void>
+  hideQuickCapture: () => Promise<void>
 }
 
 export const DEFAULT_CAPTURE_SHORTCUT = 'CmdOrCtrl+Shift+N'

@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactElement, ReactNode } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { BookOpen, CalendarDays, Check, FileText, Info, Keyboard, Layers, Lightbulb, Link2, ListTree,
+import { BookOpen, CalendarDays, Check, FileText, History, Info, Keyboard, Layers, Lightbulb, Link2, ListTree,
   Moon, PenLine, Sun, Sunrise, Table2, type LucideIcon } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { shortcut } from '../../shared/commands'
@@ -22,7 +22,8 @@ export const fontLabels: Record<AppSettings['fontFamily'], string> = {
 export const inspectorPanels: { id: Panel; name: string; Icon: LucideIcon }[] = [
   { id: 'outline', name: '大纲', Icon: ListTree },
   { id: 'links', name: '连接', Icon: Link2 },
-  { id: 'info', name: '信息', Icon: Info }
+  { id: 'info', name: '信息', Icon: Info },
+  { id: 'history', name: '历史', Icon: History }
 ]
 
 export const pageIcons: Record<string, LucideIcon> = {

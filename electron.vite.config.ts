@@ -24,6 +24,8 @@ export default defineConfig({
           codeSplitting: {
             groups: [
               { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              // Keep the standalone quick-capture entry independent of TipTap and the studio controls.
+              { name: 'capture-controls', test: /node_modules[\\/](@radix-ui[\\/]react-dialog|lucide-react)[\\/]/ },
               { name: 'prosemirror', test: /node_modules[\\/](prosemirror-[^\\/]+|orderedmap|w3c-keyname|rope-sequence)[\\/]/ },
               { name: 'editor', test: /node_modules[\\/]@tiptap[\\/]/ },
               { name: 'math', test: /node_modules[\\/]katex[\\/]/ },

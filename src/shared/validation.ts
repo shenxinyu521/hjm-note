@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { canvasArgValidators } from './contracts/canvas'
+import { desktopArgValidators } from './contracts/desktop'
+import { exportDocumentSchema, portabilityArgValidators } from './contracts/portability'
 import { editorArgValidators } from './contracts/editor'
 import { workbenchArgValidators } from './contracts/workbench'
 import { knowledgeArgValidators } from './contracts/knowledge'
@@ -47,6 +50,16 @@ const validators: { [C in Channel]: z.ZodType<Args<C>> } = {
   ...workbenchArgValidators,
   ...knowledgeArgValidators,
   ...databaseArgValidators,
+  ...canvasArgValidators,
+  ...desktopArgValidators,
+  ...portabilityArgValidators,
+  'portability:openSaveDialog': z.tuple([
+    text.trim().min(1).max(255).regex(/^[^\\/:*?"<>|\u0000-\u001f\u007f]+$/)
+      .refine(value => value !== '.' && value !== '..'),
+    exportDocumentSchema.shape.format
+  ]),
+  'window:openQuickCapture': noArgs,
+  'window:hideQuickCapture': noArgs,
   'vault:getStatus': noArgs,
   'vault:openDirectoryDialog': noArgs,
   'vault:switchVault': z.tuple([path]),
