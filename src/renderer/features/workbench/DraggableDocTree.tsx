@@ -5,20 +5,21 @@ import {
   type CollisionDetection, type DragMoveEvent, type Modifier
 } from '@dnd-kit/core'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { motion, useReducedMotion } from 'motion/react'
-import { ChevronRight } from 'lucide-react'
+import { motion } from 'motion/react'
+import { ChevronRight, FilePlus2, Folder, FolderOpen, FolderPlus } from 'lucide-react'
 import type { MoveDocumentInput } from '../../../shared/contracts/workbench'
-import { displayTitle } from '../../../shared/text'
 import type { DocumentSummary } from '../../../shared/types'
 import { PageIcon } from '../../components/common'
-import { SPRING_SNAPPY } from '../../motion'
+import { useWorkbenchMotion } from './useWorkbenchMotion'
 import { errorMessage, workbenchApi } from './api'
-import { dropInput, indexTree, keyboardMove, visibleRows, type DropZone, type TreeRow } from './treeModel'
+import { dropInput, indexTree, keyboardMove, treeTitle, visibleRows, type DropZone, type TreeRow } from './treeModel'
 
 export interface DraggableDocTreeProps {
   documents: DocumentSummary[]
   activeId?: string | null
   onOpen: (id: string) => void
+  onCreatePage?: (parentId: string) => void
+  onCreateFolder?: (parentId: string) => void
   onMove?: (input: MoveDocumentInput) => Promise<DocumentSummary[]>
   onDocumentsChange?: (docs: DocumentSummary[]) => void
   renderActions?: (doc: DocumentSummary) => ReactNode
@@ -50,6 +51,7 @@ const detectZone: CollisionDetection = args => {
 }
 
 interface RowProps {
+  motionSettings: ReturnType<typeof useWorkbenchMotion>
   row: TreeRow
   index: number
   expanded: boolean
@@ -65,39 +67,43 @@ interface RowProps {
   onKeyDown: (event: KeyboardEvent) => void
 }
 
-function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, instructions,
+function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, instructions, motionSettings,
   actions, onToggle, ...events }: RowProps) {
-  const { doc, depth, hasChildren, count, position } = row
+  const { doc, depth, hasChildren, childCount, count, position } = row
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: doc.id, disabled })
   const drop = useDroppable({ id: doc.id, disabled })
-  const reduced = useReducedMotion()
-  const title = displayTitle(doc.title)
+  const { reduced, spring } = motionSettings
+  const folder = doc.kind === 'folder'
+  const FolderIcon = hasChildren && expanded ? FolderOpen : Folder
+  const title = treeTitle(doc)
 
   return <div role="none" ref={drop.setNodeRef} className="wb-tree-row" data-zone={zone}
     data-dragging={isDragging} data-active={selected} style={{ paddingLeft: 4 + 16 * Math.min(depth, 6) }}>
     {hasChildren ? <button type="button" tabIndex={-1} className="wb-icon wb-tree-toggle"
       aria-label={(expanded ? '收起 ' : '展开 ') + title} onClick={onToggle}>
       <motion.span initial={false} animate={{ rotate: expanded ? 90 : 0 }}
-        transition={reduced ? { duration: 0 } : SPRING_SNAPPY}><ChevronRight size={13} /></motion.span>
+        transition={spring}><ChevronRight size={13} /></motion.span>
     </button> : <span className="wb-tree-toggle" />}
     <button ref={setNodeRef} type="button" role="treeitem" tabIndex={tabbable ? 0 : -1}
       data-tree-index={index} aria-level={depth + 1} aria-selected={selected} aria-posinset={position}
       aria-setsize={count} aria-expanded={hasChildren ? expanded : undefined} aria-describedby={instructions}
       className="wb-tree-open" title={title} onClick={events.onOpen}
       onFocus={events.onFocus} onKeyDown={events.onKeyDown} {...listeners}>
-      <PageIcon icon={doc.icon} size={15} /><span className="wb-clip">{title}</span>
+      {folder ? <FolderIcon size={15} aria-hidden /> : <PageIcon icon={doc.icon} size={15} />}
+      <span className="wb-clip">{title}</span>
+      {folder && <span className="wb-tree-count" aria-label={childCount + ' 个子项'}>{childCount}</span>}
     </button>
     {actions && <div className="wb-tree-actions">{actions}</div>}
     {zone && zone !== 'inside' && <motion.span aria-hidden className="wb-beam"
       style={{ left: 8 + Math.min(depth, 6) * 16 }} initial={reduced ? false : { opacity: 0, scaleX: .92 }}
-      animate={{ opacity: 1, scaleX: 1 }} transition={SPRING_SNAPPY} />}
+      animate={{ opacity: 1, scaleX: 1 }} transition={spring} />}
   </div>
 }
 
 interface Placement { target: string; zone: DropZone; input: MoveDocumentInput }
 
 export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocumentsChange, renderActions,
-  defaultCollapsed }: DraggableDocTreeProps) {
+  defaultCollapsed, onCreatePage, onCreateFolder }: DraggableDocTreeProps) {
   const [collapsed, setCollapsed] = useState(() => new Set(defaultCollapsed))
   const [focused, setFocused] = useState<string | null>(null)
   const [dragging, setDragging] = useState<DocumentSummary>()
@@ -108,7 +114,8 @@ export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocume
   const ref = useRef<HTMLDivElement>(null)
   const requestedFocus = useRef<string | null>(null)
   const instructions = useId()
-  const reduced = useReducedMotion()
+  const motionSettings = useWorkbenchMotion()
+  const { reduced, spring } = motionSettings
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
   const docs = saved?.base === documents ? saved.docs : documents
   const tree = useMemo(() => indexTree(docs, pending), [docs, pending])
@@ -222,9 +229,21 @@ export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocume
 
   function render(row: TreeRow, index: number) {
     const { doc } = row
+    const custom = renderActions?.(doc)
+    function create(callback: (parentId: string) => void) {
+      if (collapsed.has(doc.id)) toggle(doc.id)
+      callback(doc.id)
+    }
+    const actions = onCreatePage || onCreateFolder ? <>
+      {custom}
+      {onCreatePage && <button type="button" className="wb-icon" aria-label="新建子文档" title="新建子文档"
+        onClick={() => create(onCreatePage)}><FilePlus2 size={14} /></button>}
+      {onCreateFolder && <button type="button" className="wb-icon" aria-label="新建子文件夹" title="新建子文件夹"
+        onClick={() => create(onCreateFolder)}><FolderPlus size={14} /></button>}
+    </> : custom
     return <DocRow key={doc.id} row={row} index={index} selected={activeId === doc.id} tabbable={cursor === doc.id}
       disabled={!!pending} expanded={!collapsed.has(doc.id)} zone={placement?.target === doc.id ? placement.zone : undefined}
-      instructions={instructions} actions={renderActions?.(doc)} onFocus={() => setFocused(doc.id)}
+      motionSettings={motionSettings} instructions={instructions} actions={actions} onFocus={() => setFocused(doc.id)}
       onOpen={() => onOpen(doc.id)} onKeyDown={event => keyDown(event, row, index)} onToggle={() => toggle(doc.id)} />
   }
 
@@ -251,8 +270,9 @@ export function DraggableDocTree({ documents, activeId, onOpen, onMove, onDocume
     {error && <p className="wb-error" role="alert">{error}</p>}
     {createPortal(<DragOverlay dropAnimation={null} zIndex={70} adjustScale={false} modifiers={[floatBesidePointer]}>
       {dragging && <motion.div className="wb-drag-pill" initial={reduced ? false : { scale: .98, opacity: .6 }}
-        animate={{ scale: reduced ? 1 : 1.02, opacity: 1 }} transition={SPRING_SNAPPY}>
-        <PageIcon icon={dragging.icon} size={15} /><span className="wb-clip">{displayTitle(dragging.title)}</span>
+        animate={{ scale: reduced ? 1 : 1.02, opacity: 1 }} transition={spring}>
+        {dragging.kind === 'folder' ? <Folder size={15} /> : <PageIcon icon={dragging.icon} size={15} />}
+        <span className="wb-clip">{treeTitle(dragging)}</span>
       </motion.div>}
     </DragOverlay>, document.body)}
   </DndContext>

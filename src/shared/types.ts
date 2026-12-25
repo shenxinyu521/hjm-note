@@ -28,7 +28,7 @@ export interface TagWithCount extends Tag {
   count: number
 }
 
-export const documentKinds = ['page', 'daily', 'database_row', 'template'] as const
+export const documentKinds = ['page', 'daily', 'database_row', 'template', 'folder'] as const
 export type DocumentKind = typeof documentKinds[number]
 
 export interface DocumentSummary extends Entity {

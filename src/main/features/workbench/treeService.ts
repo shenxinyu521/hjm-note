@@ -6,12 +6,18 @@ import type { VaultManager } from '../../vault/vaultManager'
 
 interface Neighbor { id: string; rank: string }
 
+export function createFolder(manager: VaultManager, title: string, parentId: string | null = null) {
+  return manager.documents.create({ kind: 'folder', title, parentId })
+}
+
 function validateMove(db: Connection, { id, parentId }: MoveDocumentInput) {
-  if (!db.get('SELECT 1 FROM documents WHERE id=? AND deleted_at IS NULL', id)) {
+  const available = db.prepare(`SELECT 1 FROM documents
+    WHERE id=? AND deleted_at IS NULL AND kind IN ('page','daily','folder')`)
+  if (!available.get(id)) {
     throw new Error('文档不存在或已移入回收站')
   }
   if (parentId === null) return
-  if (!db.get('SELECT 1 FROM documents WHERE id=? AND deleted_at IS NULL', parentId)) {
+  if (!available.get(parentId)) {
     throw new Error('上级文档不存在或已移入回收站')
   }
   // Walk upward, so moving a large subtree costs only the depth of its new parent.

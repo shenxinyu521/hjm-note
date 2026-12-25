@@ -1,7 +1,7 @@
 import { rankBetween, uuidv7 } from '../../../shared/ids'
 import { localDateKey, wordCount } from '../../../shared/text'
 import type {
-  CreateDocumentInput, DocumentDetail, DocumentSummary, TagWithCount, UpdateDocumentInput
+  CreateDocumentInput, DocumentDetail, DocumentKind, DocumentSummary, TagWithCount, UpdateDocumentInput
 } from '../../../shared/types'
 import type { Connection } from '../connection'
 import { editLines, readBlocks, reconcileLines, writeBlocks, type BlockChange } from './blocks'
@@ -72,7 +72,7 @@ export class DocumentRepo {
       }
       const cycle = this.db.get(`WITH RECURSIVE ancestors(id, parent_id) AS (
         SELECT id, parent_id FROM documents WHERE id=?
-        UNION ALL SELECT d.id, d.parent_id FROM documents d JOIN ancestors a ON d.id=a.parent_id
+        UNION SELECT d.id, d.parent_id FROM documents d JOIN ancestors a ON d.id=a.parent_id
       ) SELECT id FROM ancestors WHERE id=?`, parentId, id)
       if (cycle) throw new Error('上级文档不能是文档自身或其子页面')
     }
@@ -105,6 +105,7 @@ export class DocumentRepo {
         if (daily) return this.requireDoc(daily.id)
       }
       const text = (input.plainText ?? '').replace(/\r\n?/g, '\n')
+      if (kind === 'folder' && text) throw new Error('文件夹不能包含正文，请新建子文档')
       this.db.run(`INSERT INTO documents
         (id, parent_id, kind, daily_key, title, icon, cover, rank, is_favorite, is_pinned,
          word_count, plain_text, created_at, updated_at, font_family, full_width, search_rowid)
@@ -113,7 +114,8 @@ export class DocumentRepo {
         id, parentId, kind, dailyKey, input.title ?? '', input.icon ?? null, input.cover ?? null,
         this.nextRank(parentId, id), Number(!!input.isFavorite), Number(!!input.isPinned), wordCount(text), text, now, now,
         input.fontFamily ?? null, input.fullWidth == null ? null : Number(input.fullWidth))
-      const { json } = writeBlocks(this.db, id, [], reconcileLines([], text), now)
+      // A folder has a title in both search indexes, but no placeholder paragraph.
+      const { json } = writeBlocks(this.db, id, [], kind === 'folder' ? [] : reconcileLines([], text), now)
       this.db.run('UPDATE documents SET content_json=? WHERE id=?', json, id)
       if (input.tagNames) this.setTags(id, input.tagNames, now)
       this.reindex(id, true)
@@ -132,10 +134,11 @@ export class DocumentRepo {
   private write(id: string, patch: UpdateDocumentInput, change?: BlockChange): DocumentDetail {
     return this.db.transaction(() => {
       const doc = this.db.get<{
+        kind: DocumentKind
         parentId: string | null; rank: string; title: string; icon: string | null; cover: string | null
         isFavorite: number; isPinned: number; wordCount: number; plainText: string
         fontFamily: string | null; fullWidth: number | null
-      }>(`SELECT parent_id AS parentId, rank, title, icon, cover, is_favorite AS isFavorite, is_pinned AS isPinned,
+      }>(`SELECT kind, parent_id AS parentId, rank, title, icon, cover, is_favorite AS isFavorite, is_pinned AS isPinned,
         word_count AS wordCount, plain_text AS plainText, font_family AS fontFamily, full_width AS fullWidth
         FROM documents WHERE id=? AND deleted_at IS NULL`, id)
       if (!doc) throw new Error('文档不存在或已移入回收站')
@@ -146,6 +149,7 @@ export class DocumentRepo {
       const fullWidth = patch.fullWidth === undefined ? doc.fullWidth : patch.fullWidth
       let body
       if (change || text !== doc.plainText) {
+        if (doc.kind === 'folder') throw new Error('文件夹不能包含正文，请新建子文档')
         const previous = this.db.all<{ id: string; rank: string; plainText: string }>(`
           SELECT id, rank, plain_text AS plainText FROM blocks
           WHERE doc_id=? AND deleted_at IS NULL ORDER BY rank`, id)

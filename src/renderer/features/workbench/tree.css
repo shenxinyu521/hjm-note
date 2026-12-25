@@ -19,6 +19,7 @@
 .wb-tree-toggle { flex: none; width: 16px; height: 20px; border-radius: 4px; }
 .wb-tree-toggle.wb-icon:hover { background: var(--bg-active); }
 .wb-tree-open {
+  container: tree-item / inline-size;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -32,10 +33,37 @@
   border-radius: var(--radius-row);
 }
 .wb-tree-open .wb-clip { color: var(--text-primary); }
-.wb-tree-actions { display: flex; opacity: 0; pointer-events: none; transition: opacity 120ms; }
+.wb-tree-open > svg { flex: none; }
+.wb-tree-count {
+  flex: none;
+  margin-left: auto;
+  min-width: 18px;
+  padding: 1px 4px;
+  border-radius: var(--radius-chip);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: color-mix(in oklch, var(--border-subtle) 55%, transparent);
+  text-align: center;
+}
+@container tree-item (width < 90px) {
+  .wb-tree-count { display: none; }
+}
+/* Keep each hit target in place while the controls fade in, even when the
+   host supplies a different number of row actions. */
+.wb-tree-row > .wb-tree-actions {
+  display: flex;
+  flex: 0 0 max-content;
+  overflow: visible;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.wb-tree-actions .wb-icon { width: 22px; height: 22px; border-radius: var(--radius-chip); }
 .wb-tree-row:is(:hover,:focus-within,:has([aria-expanded=true][aria-haspopup])) .wb-tree-actions {
   opacity: 1;
-  pointer-events: auto;
+}
+@media (hover: none) {
+  .wb-tree-row > .wb-tree-actions { opacity: 1; }
 }
 .wb-beam {
   pointer-events: none;
