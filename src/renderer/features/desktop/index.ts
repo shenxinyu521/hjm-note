@@ -1,4 +1,5 @@
-export { QuickCaptureSurface, isQuickCaptureRoute, type QuickCaptureSurfaceProps } from './QuickCaptureSurface'
+export { QuickCaptureSurface, isQuickCaptureRoute, type QuickCaptureSurfaceProps, type TodayPulse } from './QuickCaptureSurface'
+export { ShareCardModal, type ShareCardModalProps } from './ShareCardModal'
 export { SettingsModal, AppearancePluginsModal, type SettingsModalProps, type SettingsSection } from './SettingsModal'
 export { ChangelogModal, type ChangelogModalProps } from './ChangelogModal'
 export { UpdatePromptModal, type UpdatePromptModalProps } from './UpdatePromptModal'

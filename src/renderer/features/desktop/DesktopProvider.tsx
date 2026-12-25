@@ -1,16 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import type { Editor } from '@tiptap/react'
-import { ArrowUpCircle, Feather, Puzzle, Sparkles } from 'lucide-react'
+import { ArrowUpCircle, Feather, Images, Puzzle, Sparkles } from 'lucide-react'
 import { z } from 'zod'
 import { changelogEntries } from '../../../shared/changelog'
 import type { UpdateState } from '../../../shared/contracts/desktop'
+import { richDocToMarkdown } from '../../../shared/contracts/portability'
+import { usePage } from '../../stores/workspaceStore'
 import { shortcutFromKey, shortcutKeys } from './capture'
 import { ChangelogModal } from './ChangelogModal'
 import { errorText } from './client'
 import { pluginCommands, runPluginCommand } from './contributions'
-import { QuickCaptureSurface } from './QuickCaptureSurface'
+import { QuickCaptureSurface, type TodayPulse } from './QuickCaptureSurface'
 import { sections, SettingsView, type SettingsSection } from './SettingsModal'
+import { ShareCardModal } from './ShareCardModal'
+import type { ShareContent } from './shareCard'
 import { UpdatePromptModal } from './UpdatePromptModal'
 import { useDesktopState, type DesktopOptions, type DesktopState } from './useDesktopState'
 
@@ -30,6 +34,7 @@ interface DesktopContextValue {
   state: DesktopState
   updateState?: UpdateState
   openCapture: () => void
+  openShareCard: (content: ShareContent) => void
   openSettings: (section?: SettingsSection) => void
   openChangelog: () => void
   checkForUpdates: () => Promise<void>
@@ -48,14 +53,18 @@ export interface DesktopProviderProps extends DesktopOptions {
   onSettingsClose?: () => void
   beforeCapture?: () => Promise<boolean>
   onCaptured?: (docId: string) => void
+  todayPulse?: TodayPulse
 }
 
 /** Mount with key={vaultId} so no styles, pending mutations or drafts ever
  * cross a vault switch. The provider owns the single live style element. */
-export function DesktopProvider({ children, beforeCapture, onCaptured, settingsOpen, onSettingsClose, ...options }: DesktopProviderProps) {
+export function DesktopProvider({
+  children, beforeCapture, onCaptured, todayPulse, settingsOpen, onSettingsClose, ...options
+}: DesktopProviderProps) {
   const state = useDesktopState(options)
   const [panel, setPanel] = useState<SettingsSection>()
   const [capture, setCapture] = useState(false)
+  const [share, setShare] = useState<ShareContent>()
   const [updateState, setUpdateState] = useState<UpdateState>()
   const [changelog, setChangelog] = useState<{ open: boolean; upgraded: boolean }>({ open: false, upgraded: false })
   const [updatePromptOpen, setUpdatePromptOpen] = useState(false)
@@ -87,9 +96,6 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
 
   useEffect(() => {
     let active = true
-    if (state.api) {
-      void state.api.getUpdateState().then(next => { if (active) setUpdateState(next) }).catch(() => undefined)
-    }
     const offState = window.hjmnote?.window?.onUpdateState?.(next => { if (active) setUpdateState(next) })
     const offOpen = window.hjmnote?.window?.onOpenUpdates?.(() => {
       setUpdatePromptOpen(false)
@@ -100,6 +106,10 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
     const offChangelog = window.hjmnote?.window?.onOpenChangelog?.(() => {
       setChangelog({ open: true, upgraded: false })
     })
+    // The first read also lets a tray action waiting on a newly opened workspace proceed.
+    if (state.api) {
+      void state.api.getUpdateState().then(next => { if (active) setUpdateState(next) }).catch(() => undefined)
+    }
     return () => {
       active = false
       offState?.()
@@ -174,6 +184,7 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
   return <DesktopContext.Provider value={{
     state, updateState, checkForUpdates,
     openCapture: () => setCapture(true),
+    openShareCard: setShare,
     openSettings: (section = 'appearance') => {
       setUpdatePromptOpen(false)
       setPanel(section)
@@ -206,8 +217,9 @@ export function DesktopProvider({ children, beforeCapture, onCaptured, settingsO
       onDownload={downloadUpdate}
       onInstall={installUpdate}
     />
+    <ShareCardModal open={!!share} onClose={() => setShare(undefined)} {...(share ?? { title: '', markdown: '' })} />
     <QuickCaptureSurface open={capture} standalone={false} api={state.api} isMac={state.isMac}
-      defaultTarget={state.preferences.defaultCaptureTarget} beforeCapture={beforeCapture}
+      defaultTarget={state.preferences.defaultCaptureTarget} beforeCapture={beforeCapture} todayPulse={todayPulse}
       onClose={() => setCapture(false)} onCaptured={result => onCaptured?.(result.docId)} />
   </DesktopContext.Provider>
 }
@@ -222,7 +234,8 @@ export interface DesktopCommandsProps {
 
 /** Place in the existing cmdk list. The shell remains the sole owner of ⌘K. */
 export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, onError }: DesktopCommandsProps) {
-  const { state, openCapture, openSettings, openChangelog, checkForUpdates } = useDesktop()
+  const { state, openCapture, openShareCard, openSettings, openChangelog, checkForUpdates } = useDesktop()
+  const page = usePage()
   const commands = pluginCommands(state.plugins)
   function select(run: () => void | Promise<void>) {
     onDismiss()
@@ -236,6 +249,13 @@ export function DesktopCommands({ onDismiss, editor, onCreateNote, onOpenDaily, 
         <Feather size={16} /><span className="grow">闪念速记</span>
         <kbd>{shortcutKeys(state.preferences.quickCaptureShortcut, state.isMac).join(state.isMac ? '' : '+')}</kbd>
       </Command.Item>
+      {page && <Command.Item value="分享为长图" keywords={['分享卡片', '复制图片', '保存 PNG', 'share', 'card', 'image']}
+        onSelect={() => select(() => openShareCard({
+          title: page.title, markdown: richDocToMarkdown(page.content, page.plainText),
+          tags: page.tags.map(tag => tag.name), updatedAt: page.updatedAt, wordCount: page.wordCount
+        }))}>
+        <Images size={16} /><span className="grow">分享为长图</span>
+      </Command.Item>}
       <Command.Item value="检查软件更新" keywords={['update', 'upgrade', 'version', '检查更新', '版本']}
         onSelect={() => select(() => { openSettings('updates'); void checkForUpdates() })}>
         <ArrowUpCircle size={16} /><span className="grow">检查更新…</span>

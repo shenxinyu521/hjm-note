@@ -1,7 +1,8 @@
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, Rectangle } from 'electron'
 import {
-  DEFAULT_CAPTURE_SHORTCUT, desktopArgValidators, type DesktopPreferences, type UpdateState
+  defaultDesktopPreferences, desktopArgValidators, type DesktopPreferences, type UpdateState
 } from '../../../shared/contracts/desktop'
+import { appEvents } from '../../../shared/ipc'
 import type { VaultManager } from '../../vault/vaultManager'
 import { createDesktopHandlers } from './handlers'
 import { electron } from './electron'
@@ -9,9 +10,10 @@ import {
   createQuickCaptureWindow, hideQuickCaptureWindow, registerQuickCaptureShortcut, showQuickCaptureWindow,
   toggleQuickCaptureWindow, type QuickCaptureWindowOptions
 } from './quickCaptureWindow'
+import { TrayService, type TrayActions } from './trayService'
 import { createElectronUpdateDriver, hasPackagedUpdateConfig, UpdateService } from './updateService'
 
-export interface DesktopRuntimeOptions extends Omit<QuickCaptureWindowOptions, 'show' | 'theme'> {
+export interface DesktopRuntimeOptions extends Omit<QuickCaptureWindowOptions, 'show' | 'theme'>, Partial<TrayActions> {
   disableGlobalShortcuts?: boolean
   disableAutoUpdateCheck?: boolean
   onShortcutChange?: (shortcut: string) => void
@@ -44,24 +46,99 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
 
   let disposed = false
   let capture: BrowserWindow | undefined
+  let pending: { show: boolean; trayBounds?: Rectangle } | undefined
   let vaultId: string | undefined
   let shortcut: string | undefined
   let unregister: (() => void) | undefined
+
+  // The existing shell handles activation even when its last workspace was closed.
+  // An embedding shell can override each action without changing the tray service.
+  const onOpenMainWindow = options.onOpenMainWindow ?? (() => { app.emit('activate') })
+  function workspaceWindow() {
+    return electron().BrowserWindow.getAllWindows().find(item => item !== capture && !item.webContents.isOffscreen())
+  }
+  function openDaily() {
+    onOpenMainWindow()
+    const win = workspaceWindow()
+    if (!win) return
+    const send = () => {
+      if (!disposed && !win.isDestroyed()) win.webContents.send(appEvents.command, 'daily')
+    }
+    if (win.webContents.isLoadingMainFrame()) win.webContents.once('did-finish-load', send)
+    else send()
+  }
+
+  // The workspace is lazy-loaded. Its update listener can mount after did-finish-load.
+  // Reuse its first state read as the readiness signal, scoped to that window.
+  const updatePanels = new WeakMap<BrowserWindow, 'pending' | 'ready'>()
+  function openUpdates() {
+    onOpenMainWindow()
+    const win = workspaceWindow()
+    if (!win) return
+    if (updatePanels.get(win) === 'ready' && !win.webContents.isLoadingMainFrame()) {
+      win.webContents.send(appEvents.openUpdates)
+    } else updatePanels.set(win, 'pending')
+  }
+  if (process.platform === 'darwin' && !options.onOpenUpdates) {
+    const readState = handlers['desktop:getUpdateState']
+    handlers['desktop:getUpdateState'] = (...values) => {
+      const state = readState(...values)
+      const win = !disposed && workspaceWindow()
+      if (win) {
+        const pending = updatePanels.get(win) === 'pending'
+        updatePanels.set(win, 'ready')
+        if (pending) win.webContents.send(appEvents.openUpdates)
+      }
+      return state
+    }
+  }
+  const tray = new TrayService({
+    toggleFromTray, onOpenMainWindow,
+    onOpenDaily: options.onOpenDaily ?? openDaily,
+    onOpenUpdates: options.onOpenUpdates ?? openUpdates,
+    onQuit: options.onQuit ?? (() => app.quit())
+  })
+  function syncTray(preferences: DesktopPreferences) {
+    if (disposed) return
+    try { tray.sync(preferences) }
+    catch {
+      tray.destroy()
+      options.onError?.('无法显示状态栏图标，仍可使用快捷键速记')
+    }
+  }
 
   function captureContents() {
     if (!disposed && capture && !capture.isDestroyed() && vaultId === manager.vaultId) return capture.webContents
   }
 
-  function present(show: (win: BrowserWindow) => void) {
+  function present(mode: 'open' | 'toggle', trayBounds?: Rectangle) {
     if (disposed) return
     syncVault()
-    if (capture && !capture.isDestroyed()) show(capture)
-    else capture = createQuickCaptureWindow({ ...options, theme: manager.getSettings().theme })
+    if (capture && !capture.isDestroyed()) {
+      if (pending) pending = { show: mode === 'open' || !pending.show, trayBounds }
+      else if (mode === 'toggle') toggleQuickCaptureWindow(capture, trayBounds)
+      else showQuickCaptureWindow(capture)
+      return
+    }
+    // A second click during cold start must cancel the pending reveal.
+    const win = createQuickCaptureWindow({ ...options, show: false, theme: manager.getSettings().theme })
+    capture = win
+    pending = { show: true, trayBounds }
+    win.once('ready-to-show', () => {
+      if (win !== capture || disposed || win.isDestroyed()) return
+      const request = pending
+      pending = undefined
+      if (request?.show) showQuickCaptureWindow(win, request.trayBounds)
+    })
   }
 
-  function toggle() { present(toggleQuickCaptureWindow) }
-  function open() { present(showQuickCaptureWindow) }
-  function hide() { if (capture && captureContents()) hideQuickCaptureWindow(capture) }
+  function toggle() { present('toggle') }
+  function toggleFromTray(bounds: Rectangle) { present('toggle', bounds) }
+  function open() { present('open') }
+  function hide() {
+    if (pending) pending.show = false
+    if (capture && captureContents()) hideQuickCaptureWindow(capture)
+  }
 
   function bind(next: string, persist?: () => DesktopPreferences) {
     if (next === shortcut) return persist?.()
@@ -82,19 +159,21 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     if (disposed || vaultId === manager.vaultId) return
     if (capture && !capture.isDestroyed()) capture.destroy()
     capture = undefined
+    pending = undefined
     vaultId = manager.vaultId
-    let requested = DEFAULT_CAPTURE_SHORTCUT
+    let preferences = defaultDesktopPreferences
     try {
-      requested = handlers['desktop:getPreferences']().quickCaptureShortcut
-      bind(requested)
+      preferences = handlers['desktop:getPreferences']()
+      bind(preferences.quickCaptureShortcut)
     } catch (error) {
       unregister?.()
       unregister = undefined
       shortcut = undefined
       // System-wide registration can fail even when the in-app menu is usable.
-      options.onShortcutChange?.(requested)
+      options.onShortcutChange?.(preferences.quickCaptureShortcut)
       options.onError?.(error instanceof Error ? error.message : '速记快捷键注册失败')
     }
+    syncTray(preferences)
     updates.syncPreferences()
   }
 
@@ -105,6 +184,7 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     const [patch] = parsed.data
     const persist = () => {
       const next = update(patch)
+      syncTray(next)
       updates.syncPreferences()
       return next
     }
@@ -116,11 +196,12 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     disposed = true
     app.removeListener('will-quit', dispose)
     unregister?.()
+    tray.destroy()
     updates.dispose()
     if (capture && !capture.isDestroyed()) capture.destroy()
   }
   syncVault()
   if (!options.disableAutoUpdateCheck) updates.scheduleStartupCheck()
   app.once('will-quit', dispose)
-  return { handlers, updates, captureContents, open, hide, toggle, syncVault, dispose }
+  return { handlers, updates, captureContents, open, hide, toggle, toggleFromTray, syncVault, dispose }
 }

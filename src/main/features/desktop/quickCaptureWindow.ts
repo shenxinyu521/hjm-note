@@ -1,9 +1,10 @@
 import { join } from 'node:path'
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, Rectangle } from 'electron'
 import { captureShortcutSchema } from '../../../shared/contracts/desktop'
 import type { Theme } from '../../../shared/types'
 
 import { electron } from './electron'
+import { computePopoverBounds } from './trayService'
 
 export interface QuickCaptureWindowOptions {
   preloadPath?: string
@@ -15,6 +16,8 @@ export interface QuickCaptureWindowOptions {
 }
 
 const hiding = new WeakMap<BrowserWindow, ReturnType<typeof setInterval>>()
+const floatingBounds = new WeakMap<BrowserWindow, Rectangle>()
+const windowSize = { width: 580, height: 260 }
 
 function cancelHide(win: BrowserWindow) {
   const timer = hiding.get(win)
@@ -40,15 +43,26 @@ export function hideQuickCaptureWindow(win: BrowserWindow) {
   }, 16))
 }
 
-export function toggleQuickCaptureWindow(win: BrowserWindow) {
+export function toggleQuickCaptureWindow(win: BrowserWindow, trayBounds?: Rectangle) {
   if (win.isDestroyed()) return
-  if (win.isVisible() && !hiding.has(win)) return hideQuickCaptureWindow(win)
-  showQuickCaptureWindow(win)
+  // Clicking the status item can blur the panel before the click arrives.
+  if (win.isVisible() && (trayBounds || !hiding.has(win))) return hideQuickCaptureWindow(win)
+  showQuickCaptureWindow(win, trayBounds)
 }
 
-export function showQuickCaptureWindow(win: BrowserWindow) {
+export function showQuickCaptureWindow(win: BrowserWindow, trayBounds?: Rectangle) {
   if (win.isDestroyed()) return
   cancelHide(win)
+  const previous = floatingBounds.get(win)
+  if (trayBounds) {
+    if (!previous) floatingBounds.set(win, win.getBounds())
+    const { workArea } = electron().screen.getDisplayMatching(trayBounds)
+    win.setBounds(computePopoverBounds(trayBounds, workArea, windowSize))
+  } else if (previous) {
+    // Restore the user's free-floating position for the ordinary shortcut.
+    win.setBounds(previous)
+    floatingBounds.delete(win)
+  }
   win.show()
   win.focus()
 }
@@ -57,7 +71,7 @@ export function createQuickCaptureWindow(options: QuickCaptureWindowOptions = {}
   const { app, BrowserWindow } = electron()
   const mac = process.platform === 'darwin'
   const win = new BrowserWindow({
-    title: '闪念速记', width: 580, height: 260, show: false, resizable: false,
+    title: '闪念速记', ...windowSize, show: false, resizable: false,
     frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, fullscreenable: false,
     minimizable: false, maximizable: false, autoHideMenuBar: true, hasShadow: true,
     ...(mac && { type: 'panel', vibrancy: 'popover' as const, visualEffectState: 'active' as const }),

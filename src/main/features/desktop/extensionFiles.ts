@@ -13,6 +13,7 @@ const prefsLimit = 4 * 1024 * 1024
 // stylesheets. The registry travels with the preferences in one atomic rename.
 const registrySchema = desktopPreferencesSchema.extend({
   autoCheckUpdates: z.boolean().default(true),
+  showTrayIcon: z.boolean().default(true),
   snippetRecords: z.array(z.strictObject({
     id: z.uuidv7(), filename: z.string().min(1).max(255),
     createdAt: z.int(), updatedAt: z.int(), deletedAt: z.int().nullable(), revision: z.int().positive()

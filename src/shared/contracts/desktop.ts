@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { saveAssetInputSchema } from './editor'
 
 const text = z.string().refine(value => !value.includes('\0'), '文本不能包含空字符')
 const line = text.trim().regex(/^[^\p{Cc}]*$/u, '请使用单行文本')
@@ -7,12 +8,15 @@ export const captureTargetSchema = z.enum(['daily', 'inbox', 'new_page'])
 export type CaptureTarget = z.infer<typeof captureTargetSchema>
 export const tagNameSchema = line.transform(name => name.replace(/^[#＃]+/u, '').trim().normalize('NFC'))
   .pipe(z.string().min(1).max(100))
+export const MAX_CAPTURE_IMAGES = 4
 export const quickCaptureInputSchema = z.strictObject({
-  content: text.trim().min(1, '请先写下内容').max(100_000).transform(value => value.replace(/\r\n?/g, '\n')),
+  content: text.trim().max(100_000).transform(value => value.replace(/\r\n?/g, '\n')),
   title: line.max(1024).optional(),
   target: captureTargetSchema,
+  attachments: z.array(saveAssetInputSchema.refine(file => file.mimeType.startsWith('image/'), '速记仅支持图片'))
+    .max(MAX_CAPTURE_IMAGES, '最多可以添加 4 张图片').optional(),
   tagNames: z.array(tagNameSchema).max(100).transform(names => [...new Set(names)]).optional()
-})
+}).refine(input => !!input.content || !!input.attachments?.length, '请先写下内容或粘贴图片')
 export type QuickCaptureInput = z.infer<typeof quickCaptureInputSchema>
 
 export const quickCaptureResultSchema = z.strictObject({
@@ -98,6 +102,7 @@ const unique = (items: string[]) => new Set(items).size === items.length
 export const desktopPreferencesSchema = z.strictObject({
   quickCaptureShortcut: captureShortcutSchema,
   defaultCaptureTarget: captureTargetSchema,
+  showTrayIcon: z.boolean(),
   enabledSnippets: z.array(z.uuidv7()).max(2048).refine(unique),
   enabledPlugins: z.array(pluginId).max(2048).refine(unique),
   autoCheckUpdates: z.boolean()
@@ -108,6 +113,7 @@ export const desktopPreferencesPatchSchema = desktopPreferencesSchema.partial()
 export const defaultDesktopPreferences: DesktopPreferences = {
   quickCaptureShortcut: DEFAULT_CAPTURE_SHORTCUT,
   defaultCaptureTarget: 'daily',
+  showTrayIcon: true,
   enabledSnippets: [],
   enabledPlugins: [],
   autoCheckUpdates: true

@@ -9,6 +9,7 @@ html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #roo
 .ds-capture:not([data-standalone]) { bottom: 16vh; }
 .ds-capture[data-standalone] { box-shadow: var(--shadow-popover), var(--shadow-highlight); }
 .ds-composer { display: flex; flex-direction: column; height: 100%; }
+.ds-capture-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .ds-composer header, .ds-composer footer, .ds-flash-title, .ds-tag-field, .ds-tags, .ds-chip {
   display: flex;
   align-items: center;
@@ -21,8 +22,10 @@ html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #roo
 }
 .ds-flash-title { gap: 8px; font-weight: 600; letter-spacing: .015em; white-space: nowrap; }
 .ds-flash-title svg { color: var(--accent); }
-.ds-composer header .ds-segments { margin-right: 28px; }
-.ds-composer header .ds-segments button { min-width: 80px; }
+.ds-composer:not([data-modes]) .ds-destination { margin-right: 28px; }
+.ds-destination { display: flex; }
+.ds-destination .ds-segments button { min-width: 80px; }
+.ds-composer[data-modes] header .ds-segments button { min-width: 0; padding-inline: 10px; }
 .ds-escape { border-radius: var(--radius-chip); }
 .ds-escape kbd { background: transparent; color: var(--text-secondary); border-color: var(--border-strong); }
 .ds-escape:hover kbd { background: var(--bg-hover); }
@@ -85,6 +88,55 @@ html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #roo
   background: color-mix(in oklch, var(--accent-foreground) 16%, transparent);
 }
 .ds-capture-error { color: var(--ds-error); font-size: 12px; overflow: auto; max-height: 36px; overflow-wrap: anywhere; }
+.ds-composer[data-photos] header { padding-top: 12px; }
+.ds-composer[data-photos] footer { padding-block: 8px; }
+.ds-composer[data-photos] .ds-writing { padding-block: 8px; }
+.ds-capture-photos {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 8px 4px;
+}
+.ds-capture-photos li {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 36px;
+  border-radius: var(--radius-row);
+  background: var(--bg-sidebar);
+  color: var(--text-muted);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+.ds-capture-photos img { width: 100%; height: 36px; object-fit: cover; border-radius: inherit; }
+.ds-capture-photos button {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  height: 18px;
+  width: 18px;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-popover), var(--shadow-highlight);
+  opacity: 0;
+}
+.ds-capture-photos li:is(:hover, :focus-within) button { opacity: 1; }
+.ds-capture-photos button:hover { color: var(--ds-error); }
+.ds-pulse { display: flex; flex-direction: column; min-height: 0; padding: 16px 20px 12px; flex: 1; }
+.ds-pulse-summary { display: flex; justify-content: space-between; align-items: baseline; }
+.ds-pulse-summary strong { font-size: 16px; font-weight: 600; }
+.ds-pulse-summary span { color: var(--text-secondary); font-size: 11.5px; }
+.ds-pulse-track { height: 3px; flex: none; margin: 10px 0; background: var(--border-subtle); border-radius: 4px; }
+.ds-pulse-track div { height: 100%; background: var(--accent); transform-origin: left; border-radius: inherit; }
+.ds-pulse ul { overflow: auto; max-height: 112px; border-radius: var(--radius-row); }
+.ds-pulse li { display: flex; align-items: center; gap: 8px; height: 28px; }
+.ds-pulse li svg { flex: none; }
+.ds-pulse li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-pulse li svg, .ds-pulse li[data-done] { color: var(--text-secondary); }
+.ds-pulse li[data-done] svg { color: var(--ds-good); }
 .ds-saved {
   position: absolute;
   inset: 0;
@@ -108,7 +160,11 @@ html[data-hjm-capture], html[data-hjm-capture] body, html[data-hjm-capture] #roo
   border-radius: 50%;
 }
 @media (width < 540px) {
-  .ds-composer header .ds-segments { margin-right: 0; }
+  .ds-composer:not([data-modes]) .ds-destination { margin-right: 0; }
   .ds-composer header .ds-segments button { min-width: 0; padding-inline: 8px; }
   .ds-flash-title { font-size: 0; gap: 0; }
+}
+@media (width < 520px) {
+  .ds-composer[data-modes] header { gap: 4px; padding-inline: 8px; }
+  .ds-composer[data-modes] header .ds-segments button { padding-inline: 6px; font-size: 11.5px; }
 }
