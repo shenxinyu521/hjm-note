@@ -82,7 +82,7 @@ export function useHeadingScrollspy(containerRef: ReadingContainer, headings: re
     const changes = new MutationObserver(invalidate)
     changes.observe(container, {
       subtree: true, childList: true, characterData: true, attributes: true,
-      attributeFilter: ['data-block-id', 'hidden', 'inert', 'open', 'data-font', 'data-full', 'data-cover']
+      attributeFilter: ['data-block-id', 'hidden', 'inert', 'open', 'data-font', 'data-font-size', 'data-line-height', 'data-full', 'data-cover']
     })
     container.addEventListener('scroll', schedule, { passive: true })
     container.addEventListener('load', invalidate, true)

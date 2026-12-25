@@ -45,8 +45,9 @@ export function DesktopDialog({ open, title, onClose, children, className, stand
             if (restore.current?.isConnected) restore.current.focus({ preventScroll: true })
           }}>
           <motion.div className={'ds-surface ' + className} data-standalone={standalone || undefined}
-            initial={reduced ? false : { scale: .97, y: 4, opacity: 0 }}
-            animate={{ scale: 1, y: 0, opacity: 1 }} exit={{ scale: .98, y: 4, opacity: 0 }}
+            initial={reduced || standalone ? false : { scale: .97, y: 4, opacity: 0 }}
+            animate={{ scale: 1, y: 0, opacity: 1 }}
+            exit={standalone ? { opacity: 0 } : { scale: .98, y: 4, opacity: 0 }}
             transition={transition}>
             <Dialog.Title className="sr-only">{title}</Dialog.Title>
             <LayoutGroup id={group}>{children}</LayoutGroup>

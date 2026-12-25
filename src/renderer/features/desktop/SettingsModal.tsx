@@ -18,7 +18,7 @@ export const sections = [
   { id: 'snippets', label: '自定义样式', icon: Code2, keyword: 'css snippets' },
   { id: 'plugins', label: '扩展插件', icon: Puzzle, keyword: 'plugin extensions' },
   { id: 'capture', label: '速记与快捷键', icon: Keyboard, keyword: 'capture shortcut' },
-  { id: 'health', label: '知识库健康', icon: Activity, keyword: '维护 重建索引与压缩优化 health vacuum' },
+  { id: 'health', label: '知识库健康', icon: Activity, keyword: '维护 重建索引与压缩优化 导入 导出 备份 迁移 health vacuum import export' },
   { id: 'updates', label: '软件更新', icon: ArrowUpCircle, keyword: 'update version 检查更新 升级 版本' }
 ] as const
 export type SettingsSection = typeof sections[number]['id']
@@ -31,6 +31,7 @@ interface ModalProps {
   onDownloadUpdate?: () => Promise<void>
   onInstallUpdate?: () => Promise<void>
   onOpenChangelog?: () => void
+  onOpenImportExport?: (tab: 'import' | 'backup') => void
 }
 export type SettingsModalProps = ModalProps & DesktopOptions
 
@@ -42,7 +43,7 @@ export function SettingsModal(props: SettingsModalProps) {
 export { SettingsModal as AppearancePluginsModal }
 
 export function SettingsView({
-  open, onClose, initialSection = 'appearance', state, updateState, onCheckUpdates, onDownloadUpdate, onInstallUpdate, onOpenChangelog
+  open, onClose, initialSection = 'appearance', state, updateState, onCheckUpdates, onDownloadUpdate, onInstallUpdate, onOpenChangelog, onOpenImportExport
 }: ModalProps & { state: DesktopState }) {
   const [current, setCurrent] = useState(initialSection)
   const [dirty, setDirty] = useState(false)
@@ -112,7 +113,10 @@ export function SettingsView({
           {current === 'snippets' && <SnippetsPanel state={state} onDirty={setDirty} />}
           {current === 'plugins' && <PluginsPanel state={state} />}
           {current === 'capture' && <ShortcutPanel state={state} />}
-          {current === 'health' && <HealthPanel api={state.api} />}
+          {current === 'health' && <HealthPanel api={state.api} onOpenImportExport={onOpenImportExport ? tab => {
+            navigate('close')
+            onOpenImportExport(tab)
+          } : undefined} />}
           {current === 'updates' && <UpdatePanel state={state} updateState={updateState}
             onCheck={onCheckUpdates ?? (async () => { await state.api?.checkForUpdates() })}
             onDownload={onDownloadUpdate ?? (async () => { await state.api?.downloadUpdate() })}

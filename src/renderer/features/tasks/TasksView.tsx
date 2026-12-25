@@ -110,6 +110,7 @@ function Inbox({ api, onOpenDocument, onDocumentChanged, registerCommands }: Tas
   const [filter, setFilter] = useState<Filter>('今日')
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string>()
+  const picked = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const request = useRef(0)
   const layoutId = useId()
@@ -118,6 +119,16 @@ function Inbox({ api, onOpenDocument, onDocumentChanged, registerCommands }: Tas
   const groups = useMemo(() => filtered(data.items, filter, today), [data.items, filter, today])
   const press = reduced ? undefined : { scale: .97 }
   const report = (reason: unknown) => setError(reason instanceof Error ? reason.message : '操作失败，请重试')
+  const chooseFilter = useCallback((next: Filter) => {
+    picked.current = true
+    setFilter(next)
+  }, [])
+
+  // Avoid landing on an empty "Today" tab when the vault already has open tasks elsewhere.
+  useEffect(() => {
+    if (!snapshot || picked.current) return
+    if (snapshot.todayCount === 0 && snapshot.totalOpen > 0) setFilter('全部未完成')
+  }, [snapshot])
 
   const refresh = useCallback(async () => {
     const version = ++request.current
@@ -169,22 +180,24 @@ function Inbox({ api, onOpenDocument, onDocumentChanged, registerCommands }: Tas
       }
     })
   }, [api, project, refresh, onDocumentChanged])
-  const roll = useCallback(() => save({ kind: 'roll' }, async () =>
-    (await api.rolloverYesterday()).dailyDocId), [api, save])
+  const roll = useCallback(() => {
+    chooseFilter('今日')
+    save({ kind: 'roll' }, async () => (await api.rolloverYesterday()).dailyDocId)
+  }, [api, chooseFilter, save])
   const canRoll = data.yesterdayRolloverCount > 0
   const commands = useMemo<TaskCommand[]>(() => [
     { id: 'tasks.add', label: '添加今日待办', run: () => input.current?.focus() },
     { id: 'tasks.refresh', label: '刷新待办', run: () => void refresh() },
     ...(canRoll ? [{ id: 'tasks.rollover', label: '一键顺延至今日', run: roll }] : []),
-    ...tabs.map((tab, index) => ({ id: 'tasks.filter.' + index, label: '待办 · ' + tab, run: () => setFilter(tab) }))
-  ], [refresh, canRoll, roll])
+    ...tabs.map((tab, index) => ({ id: 'tasks.filter.' + index, label: '待办 · ' + tab, run: () => chooseFilter(tab) }))
+  ], [refresh, canRoll, roll, chooseFilter])
   useEffect(() => registerCommands?.(commands), [registerCommands, commands])
 
   function quickAdd() {
     const text = draft.trim()
     if (!text || pending) return
     setDraft('')
-    setFilter('今日')
+    chooseFilter('今日')
     save({ kind: 'add', text }, async () => (await api.quickAdd({ text })).docId)
     input.current?.focus()
   }
@@ -227,13 +240,13 @@ function Inbox({ api, onOpenDocument, onDocumentChanged, registerCommands }: Tas
             const active = tab === filter
             const count = [data.todayCount, data.totalOpen, data.totalCompleted][index]
             return <motion.button type="button" role="tab" tabIndex={active ? 0 : -1} aria-selected={active}
-              key={tab} onClick={() => setFilter(tab)} whileTap={press}
+              key={tab} onClick={() => chooseFilter(tab)} whileTap={press}
               onKeyDown={event => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
                 event.preventDefault()
                 const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
                   : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
-                setFilter(tabs[next]!)
+                chooseFilter(tabs[next]!)
                 event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
               }}>
               {active && <motion.span layoutId="filter" className="tasks-indicator" />}

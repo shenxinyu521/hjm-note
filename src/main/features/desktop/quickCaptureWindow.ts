@@ -17,7 +17,7 @@ export interface QuickCaptureWindowOptions {
 
 const hiding = new WeakMap<BrowserWindow, ReturnType<typeof setInterval>>()
 const floatingBounds = new WeakMap<BrowserWindow, Rectangle>()
-const windowSize = { width: 580, height: 260 }
+const windowSize = { width: 548, height: 244 }
 
 function cancelHide(win: BrowserWindow) {
   const timer = hiding.get(win)
@@ -74,7 +74,9 @@ export function createQuickCaptureWindow(options: QuickCaptureWindowOptions = {}
     title: '闪念速记', ...windowSize, show: false, resizable: false,
     frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, fullscreenable: false,
     minimizable: false, maximizable: false, autoHideMenuBar: true, hasShadow: true,
-    ...(mac && { type: 'panel', vibrancy: 'popover' as const, visualEffectState: 'active' as const }),
+    ...(mac && {
+      type: 'panel', vibrancy: 'popover' as const, visualEffectState: 'active' as const, roundedCorners: true
+    }),
     webPreferences: {
       additionalArguments: ['--hjm-quick-capture'],
       preload: options.preloadPath ?? join(import.meta.dirname, '../preload/index.cjs'),

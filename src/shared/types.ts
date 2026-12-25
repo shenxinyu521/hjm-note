@@ -139,12 +139,19 @@ export interface SearchHit {
 export type SearchResult = SearchHit
 
 export const themes = ['warm-paper', 'crisp-light', 'deep-obsidian'] as const
-export const fontFamilies = ['sans', 'serif', 'mono'] as const
+export const fontFamilies = ['editorial', 'sans', 'serif', 'rounded', 'calligraphy', 'mono'] as const
+export const fontSizes = ['sm', 'md', 'lg'] as const
+export const lineHeights = ['compact', 'normal', 'relaxed'] as const
 export type Theme = typeof themes[number]
+export type FontFamily = typeof fontFamilies[number]
+export type FontSize = typeof fontSizes[number]
+export type LineHeight = typeof lineHeights[number]
 
 export interface AppSettings {
   theme: Theme
-  fontFamily: typeof fontFamilies[number]
+  fontFamily: FontFamily
+  fontSize: FontSize
+  lineHeight: LineHeight
   fullWidth: boolean
   sidebarWidth: number
   inspectorOpen: boolean
@@ -153,7 +160,9 @@ export interface AppSettings {
 
 export const defaultSettings: AppSettings = {
   theme: 'warm-paper',
-  fontFamily: 'sans',
+  fontFamily: 'editorial',
+  fontSize: 'md',
+  lineHeight: 'normal',
   fullWidth: false,
   sidebarWidth: 256,
   inspectorOpen: true,

@@ -79,7 +79,7 @@ describe('standalone window and global shortcut', () => {
       rendererUrl: 'http://127.0.0.1:4444', theme: 'deep-obsidian' })
     const win = TestWindow.last
     expect(win.options).toMatchObject({
-      width: 580, height: 260, frame: false, transparent: true, alwaysOnTop: true, resizable: false,
+      width: 548, height: 244, frame: false, transparent: true, alwaysOnTop: true, resizable: false,
       webPreferences: { additionalArguments: ['--hjm-quick-capture'], preload: '/local/index.cjs', nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true }
     })
     expect(win.loadFile).toHaveBeenCalledWith('/local/index.html', {

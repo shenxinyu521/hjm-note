@@ -126,6 +126,18 @@ describe('vault lifecycle', () => {
     expect(manager.documents.get(saved.id)?.title).toBe('孤立页面')
   })
 
+  it('defaults legacy settings gracefully and persists editorial font, size and line height choices', () => {
+    manager.initialize()
+    manager.db.run(`UPDATE vault_settings SET settings_json=? WHERE id=?`,
+      JSON.stringify({ theme: 'crisp-light', fontFamily: 'sans', fullWidth: true }), manager.vaultId)
+    expect(manager.getSettings()).toMatchObject({
+      theme: 'crisp-light', fontFamily: 'sans', fontSize: 'md', lineHeight: 'normal', fullWidth: true
+    })
+    const updated = manager.updateSettings({ fontFamily: 'calligraphy', fontSize: 'lg', lineHeight: 'relaxed' })
+    expect(updated).toMatchObject({ fontFamily: 'calligraphy', fontSize: 'lg', lineHeight: 'relaxed' })
+    expect(manager.getSettings()).toEqual(updated)
+  })
+
   it('leaves the old session intact if switching fails and refuses to overwrite an existing vault', () => {
     manager.initialize()
     expect(() => manager.switchVault(join(root, 'missing'))).toThrow()

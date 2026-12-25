@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useOptimistic, useRef, useState, useTransition, type KeyboardEvent } from 'react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Check, Circle, CircleCheck, Feather, Hash, Image as ImageIcon, X } from 'lucide-react'
+import {
+  CalendarDays, Check, ChevronDown, Circle, CircleCheck, Feather, FilePlus2, Hash, Image as ImageIcon, Inbox, X
+} from 'lucide-react'
 import {
   quickCaptureInputSchema, type CaptureTarget, type DesktopApi, type QuickCaptureResult
 } from '../../../shared/contracts/desktop'
@@ -22,6 +25,7 @@ export interface TodayPulse {
 }
 
 const modes = [{ id: 'write', label: '快速记录' }, { id: 'today', label: '今日脉搏' }] as const
+const targetIcons = { daily: CalendarDays, inbox: Inbox, new_page: FilePlus2 } as const
 
 function broadcastChange(docId: string) {
   const channel = new BroadcastChannel('hjm-desktop-captured')
@@ -304,29 +308,23 @@ export function QuickCaptureSurface({
     }
   }
 
+  const activeTarget = captureTargets.find(item => item.id === target) ?? captureTargets[0]
+  const TargetIcon = targetIcons[activeTarget.id]
+
   return <DesktopDialog open={open} standalone={standalone} onClose={close} title="闪念速记" className="ds-capture">
     <div className="ds-composer" onKeyDown={keyDown} aria-busy={saving || photos.reading}
       data-photos={!!photos.images.length || undefined} data-modes={hasPulse || undefined}
       onPaste={event => { if (!showingPulse) photos.paste(event, locked) }}>
-      <header onMouseDown={event => {
-        // Keep typing uninterrupted when changing destinations with the mouse.
-        if (event.target instanceof Element && event.target.closest('.ds-destination [role="radio"]')) {
-          event.preventDefault()
-          textarea.current?.focus()
-        }
-      }}>
+      <header>
         {hasPulse ? <Segments label="速记模式" options={modes} value={mode} disabled={locked} onChange={next => {
           setMode(next)
           if (next === 'write') requestAnimationFrame(() => textarea.current?.focus())
         }} />
-          : <span className="ds-flash-title"><Feather size={17} />闪念速记</span>}
-        {!showingPulse && <div className="ds-destination">
-          <Segments label="保存位置" options={captureTargets} value={target} onChange={choose} disabled={locked} />
-        </div>}
+          : <span className="ds-flash-title"><Feather size={15} />闪念速记</span>}
         <button type="button" className="ds-escape" aria-label="关闭速记" disabled={saving} onClick={close}><kbd>esc</kbd></button>
       </header>
       {showingPulse ? todayPulse ? <PulseView pulse={todayPulse} /> : <LivePulse /> : <motion.div className="ds-capture-body"
-        initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={transition}>
+        initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={transition}>
         <div className="ds-writing">
           <AnimatePresence initial={false}>
             {target === 'new_page' && <motion.div className="ds-capture-title" initial={{ height: 0, opacity: 0 }}
@@ -357,8 +355,40 @@ export function QuickCaptureSurface({
           {error && <div role="alert" className="ds-capture-error">{error}</div>}
         </div>
         <footer>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button type="button" className="ds-dest-trigger" disabled={locked}
+                aria-label={'目标位置：' + activeTarget.label} data-target={activeTarget.id}>
+                <TargetIcon size={13.5} aria-hidden />
+                <span>{activeTarget.label}</span>
+                <ChevronDown size={12} className="ds-dest-caret" aria-hidden />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="ds-dest-menu" side="top" align="start" sideOffset={8} collisionPadding={8}
+                onCloseAutoFocus={event => {
+                  event.preventDefault()
+                  textarea.current?.focus({ preventScroll: true })
+                }}>
+                <DropdownMenu.RadioGroup value={target} onValueChange={next => choose(next as CaptureTarget)}>
+                  {captureTargets.map((option, index) => {
+                    const OptionIcon = targetIcons[option.id]
+                    return <DropdownMenu.RadioItem key={option.id} value={option.id} className="ds-dest-item">
+                      <OptionIcon size={14} aria-hidden />
+                      <span className="ds-dest-label">{option.label}</span>
+                      <kbd>{isMac ? '⌘' + (index + 1) : 'Ctrl+' + (index + 1)}</kbd>
+                      <span className="ds-dest-check" aria-hidden>
+                        {option.id === target && <Check size={13} />}
+                      </span>
+                    </DropdownMenu.RadioItem>
+                  })}
+                </DropdownMenu.RadioGroup>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+          <span className="ds-footer-sep" aria-hidden />
           <div className="ds-tag-field" onClick={() => tagInput.current?.focus()}>
-            <Hash size={15} />
+            <Hash size={14} />
             <div className="ds-tags">
               <AnimatePresence initial={false}>
                 {tags.map(name => <motion.button type="button" className="ds-chip" key={name}

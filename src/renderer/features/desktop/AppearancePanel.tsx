@@ -1,15 +1,29 @@
 import { motion } from 'motion/react'
-import { Check, StretchHorizontal, Type } from 'lucide-react'
-import { themes, type Theme } from '../../../shared/types'
+import { ALargeSmall, Check, MoveVertical, StretchHorizontal } from 'lucide-react'
+import { fontFamilies, themes, type FontFamily, type FontSize, type LineHeight, type Theme } from '../../../shared/types'
 import { Segments, Toggle, useSnappy } from './controls'
 import type { DesktopState } from './useDesktopState'
 
 const themeNames: Record<Theme, string> = {
   'warm-paper': '纸感浅色', 'crisp-light': '极简白', 'deep-obsidian': '深邃暗黑'
 }
-const fonts = [
-  { id: 'sans', label: '无衬线' }, { id: 'serif', label: '衬线' }, { id: 'mono', label: '等宽' }
-] as const
+
+const fontOptions: Record<FontFamily, { label: string; caption: string }> = {
+  editorial: { label: '刊物编辑部', caption: '衬线标题 · 冬青正文' },
+  sans: { label: '现代黑体', caption: 'SF Pro · 冬青黑体' },
+  serif: { label: '书卷宋体', caption: 'New York · 书房宋体' },
+  rounded: { label: '温润圆体', caption: 'SF Rounded · 温润圆体' },
+  calligraphy: { label: '纸墨楷书', caption: '古典衬线 · 纸墨楷书' },
+  mono: { label: '极客等宽', caption: 'SF Mono · 研发笔记' }
+}
+
+const sizeOptions = [
+  { id: 'sm', label: '紧凑' }, { id: 'md', label: '适中' }, { id: 'lg', label: '舒展' }
+] as const satisfies readonly { id: FontSize; label: string }[]
+
+const leadingOptions = [
+  { id: 'compact', label: '紧凑' }, { id: 'normal', label: '舒适' }, { id: 'relaxed', label: '疏朗' }
+] as const satisfies readonly { id: LineHeight; label: string }[]
 
 function ThemePreview({ theme }: { theme: Theme }) {
   return <svg className="ds-mini" data-preview={theme} aria-hidden="true" viewBox="0 0 180 104" fill="none">
@@ -55,12 +69,33 @@ export function AppearancePanel({ state }: { state: DesktopState }) {
         </button>
       })}
     </div>
-    <h3>文档默认排版</h3>
+    <h3>正文排版风格</h3>
+    <div className="ds-fonts" role="radiogroup" aria-label="正文字体">
+      {fontFamilies.map(font => {
+        const checked = settings.fontFamily === font
+        const meta = fontOptions[font]
+        return <button type="button" role="radio" key={font} className="ds-font-card" aria-checked={checked}
+          onClick={() => appearance({ fontFamily: font })}>
+          {checked && <motion.span layoutId="desktop-font-ring" className="ds-font-ring" transition={transition} />}
+          <span className="ds-font-specimen" style={{ fontFamily: `var(--font-${font}-heading)` }}>
+            文<small style={{ fontFamily: `var(--font-${font})` }}>Aa</small>
+          </span>
+          <span className="ds-font-label">{meta.label}</span>
+          <span className="ds-font-caption">{meta.caption}</span>
+        </button>
+      })}
+    </div>
+    <h3>阅读舒适度</h3>
     <div className="ds-group">
       <div className="ds-row">
-        <Type size={16} /><span className="ds-row-title">正文字体</span>
-        <Segments label="正文字体" options={fonts} value={settings.fontFamily}
-          onChange={fontFamily => appearance({ fontFamily })} />
+        <ALargeSmall size={16} /><span className="ds-row-title">字号大小</span>
+        <Segments label="字号大小" options={sizeOptions} value={settings.fontSize}
+          onChange={fontSize => appearance({ fontSize })} />
+      </div>
+      <div className="ds-row">
+        <MoveVertical size={16} /><span className="ds-row-title">行间距</span>
+        <Segments label="行间距" options={leadingOptions} value={settings.lineHeight}
+          onChange={lineHeight => appearance({ lineHeight })} />
       </div>
       <div className="ds-row">
         <StretchHorizontal size={16} />
@@ -68,11 +103,13 @@ export function AppearancePanel({ state }: { state: DesktopState }) {
         <Toggle label="全宽阅读" checked={settings.fullWidth} onChange={fullWidth => appearance({ fullWidth })} />
       </div>
     </div>
-    <div className="ds-typesample" aria-label="排版预览">
-      <motion.article initial={false} animate={{ width: settings.fullWidth ? '100%' : '78%' }}
-        style={{ fontFamily: `var(--font-${settings.fontFamily})` }} transition={transition}>
-        <strong>初冬的清晨</strong>
-        <p>推开窗，远山还藏在雾里。把第一束光记在 <em>今日日记</em>。</p>
+    <div className="ds-typesample" aria-label="排版预览"
+      data-font={settings.fontFamily} data-font-size={settings.fontSize} data-line-height={settings.lineHeight}>
+      <motion.article initial={false} animate={{ width: settings.fullWidth ? '100%' : '82%' }} transition={transition}>
+        <strong style={{ fontFamily: `var(--font-${settings.fontFamily}-heading)` }}>初冬的清晨</strong>
+        <p style={{ fontFamily: `var(--font-${settings.fontFamily})` }}>
+          推开窗，远山还藏在薄雾里。把第一束光与思绪，安放进今天的 <em>纸页日记</em>。
+        </p>
       </motion.article>
     </div>
   </>

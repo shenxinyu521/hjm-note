@@ -135,6 +135,7 @@ export function App() {
 
   return <DesktopProvider key={vaultId} vaultName={vaultName} settings={settings} isMac={isMac}
     onUpdateSettings={updateSettings} settingsOpen={modal === 'preferences'} onSettingsClose={closeModal}
+    onOpenImportExport={tab => useWorkspace.getState().showModal(tab)}
     beforeCapture={flush} onCaptured={onCaptured}>
     <div className="workspace" data-resizing={resizing !== null}>
       <motion.div className="side-frame" initial={false} animate={{ width: showSidebar ? sidebarWidth : 0 }}

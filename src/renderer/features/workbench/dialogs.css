@@ -129,11 +129,15 @@
   background: var(--bg-elevated);
   box-shadow: var(--shadow-highlight), 0 3px 10px color-mix(in oklch, var(--text-primary) 3%, transparent);
   color: var(--text-secondary);
-  font: 400 13.5px/1.75 var(--font-sans);
+  font: 410 13.5px/1.78 var(--font-editorial);
   user-select: text;
   overflow-wrap: anywhere;
 }
+.wb-preview[data-font=editorial] { font-family: var(--font-editorial); }
+.wb-preview[data-font=sans] { font-family: var(--font-sans); }
 .wb-preview[data-font=serif] { font-family: var(--font-serif); }
+.wb-preview[data-font=rounded] { font-family: var(--font-rounded); }
+.wb-preview[data-font=calligraphy] { font-family: var(--font-calligraphy); }
 .wb-preview[data-font=mono] { font-family: var(--font-mono); }
 .wb-preview .mountains { margin-bottom: 20px; }
 .wb-preview-meta {

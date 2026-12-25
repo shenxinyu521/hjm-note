@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import {
-  Blocks, Check, CircleAlert, Database, FileText, HardDrive, Link2, Paperclip, RefreshCw, ShieldCheck
+  ArrowLeftRight, Blocks, Check, CircleAlert, Database, FileText, HardDrive, Link2, Paperclip, RefreshCw, ShieldCheck
 } from 'lucide-react'
 import type { DesktopApi, VaultHealthReport, VaultMaintenanceResult } from '../../../shared/contracts/desktop'
 import { errorText } from './client'
@@ -47,7 +47,10 @@ function HealthOverview({ health }: { health: VaultHealthReport }) {
   </>
 }
 
-export function HealthPanel({ api }: { api?: DesktopApi }) {
+export function HealthPanel({ api, onOpenImportExport }: {
+  api?: DesktopApi
+  onOpenImportExport?: (tab: 'import' | 'backup') => void
+}) {
   const [health, setHealth] = useState<VaultHealthReport>()
   const [result, setResult] = useState<VaultMaintenanceResult>()
   const [error, setError] = useState('')
@@ -119,5 +122,21 @@ export function HealthPanel({ api }: { api?: DesktopApi }) {
     </div>
     {error && <p className="ds-warning" role="alert">{error}</p>}
     {health && !health.integrityOk && <p role="alert" className="ds-warning">维护已暂停，请先检查备份并恢复数据库。</p>}
+    {onOpenImportExport && <>
+      <h3>数据导入与备份</h3>
+      <div className="ds-group">
+        <div className="ds-row">
+          <ArrowLeftRight size={16} />
+          <div className="ds-grow">
+            <strong>导入与导出中心</strong>
+            <p>从 Obsidian、Notion 或 Markdown 目录迁移，或导出可移植的全库备份。</p>
+          </div>
+          <div className="ds-actions">
+            <button type="button" className="ds-button ds-bordered" onClick={() => onOpenImportExport('import')}>导入知识库</button>
+            <button type="button" className="ds-button ds-bordered" onClick={() => onOpenImportExport('backup')}>全库备份</button>
+          </div>
+        </div>
+      </div>
+    </>}
   </>
 }

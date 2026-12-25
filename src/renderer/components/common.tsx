@@ -16,7 +16,21 @@ export const themeInfo: Record<Theme, { label: string; Icon: LucideIcon }> = {
 }
 
 export const fontLabels: Record<AppSettings['fontFamily'], string> = {
-  sans: '无衬线', serif: '衬线', mono: '等宽'
+  editorial: '刊物编辑部',
+  sans: '现代黑体',
+  serif: '书卷宋体',
+  rounded: '温润圆体',
+  calligraphy: '纸墨楷书',
+  mono: '极客等宽'
+}
+
+export const fontMeta: Record<AppSettings['fontFamily'], { label: string; caption: string; specimen: string }> = {
+  editorial: { label: '刊物编辑部', caption: '衬线标题 · 冬青正文', specimen: '文Aa' },
+  sans: { label: '现代黑体', caption: 'SF Pro · 冬青黑体', specimen: '文Aa' },
+  serif: { label: '书卷宋体', caption: 'New York · 书房宋体', specimen: '文Aa' },
+  rounded: { label: '温润圆体', caption: 'SF Rounded · 手帐圆体', specimen: '文Aa' },
+  calligraphy: { label: '纸墨楷书', caption: '古典衬线 · 纸墨楷书', specimen: '文Aa' },
+  mono: { label: '极客等宽', caption: 'SF Mono · 研发笔记', specimen: '文Aa' }
 }
 
 export const inspectorPanels: { id: Panel; name: string; Icon: LucideIcon }[] = [

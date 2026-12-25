@@ -55,10 +55,19 @@
 :root {
   /* Shell dialogs must clear row drawers, editor popovers and image previews. */
   --layer-modal: 100;
-  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  --font-sans: -apple-system, "SF Pro Display", "PingFang SC", "Noto Sans SC", sans-serif;
-  --font-serif: "New York", "Iowan Old Style", "Songti SC", "Noto Serif SC", Georgia, serif;
-  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans GB", "PingFang SC", system-ui, sans-serif;
+  --font-editorial-heading: ui-serif, "Iowan Old Style", "Charter", "Songti SC", "Noto Serif SC", Georgia, serif;
+  --font-editorial: "Hiragino Sans GB", "SF Pro Text", -apple-system, "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-sans-heading: "Lantinghei SC", "Hiragino Sans GB", "SF Pro Display", -apple-system, "PingFang SC", sans-serif;
+  --font-sans: "Hiragino Sans GB", "SF Pro Text", -apple-system, "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-serif-heading: ui-serif, "Charter", "Iowan Old Style", "Songti SC", "Noto Serif SC", Georgia, serif;
+  --font-serif: ui-serif, "Charter", "Iowan Old Style", "Songti SC", "Noto Serif SC", Georgia, serif;
+  --font-rounded-heading: "Yuanti SC", "Tsukushi B Round Gothic", "Hiragino Maru Gothic ProN", ui-rounded, "PingFang SC", sans-serif;
+  --font-rounded: "Yuanti SC", "Tsukushi B Round Gothic", "Hiragino Maru Gothic ProN", ui-rounded, "PingFang SC", sans-serif;
+  --font-calligraphy-heading: ui-serif, "Baskerville", "Iowan Old Style", "Kaiti SC", "STKaiti", "BiauKai", Georgia, serif;
+  --font-calligraphy: ui-serif, "Iowan Old Style", "Kaiti SC", "STKaiti", "BiauKai", "Songti SC", serif;
+  --font-mono-heading: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, "Hiragino Sans GB", "PingFang SC", monospace;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, "Hiragino Sans GB", "PingFang SC", monospace;
   --shadow-highlight: inset 0 0 0 transparent;
   --shadow-popover: 0 1px 2px oklch(0 0 0 / 0.06), 0 8px 24px -4px oklch(0 0 0 / 0.10), 0 0 0 1px var(--border-subtle);
   --shadow-modal: 0 4px 12px oklch(0 0 0 / 0.08), 0 24px 56px -12px oklch(0 0 0 / 0.22), 0 0 0 1px var(--border-strong);

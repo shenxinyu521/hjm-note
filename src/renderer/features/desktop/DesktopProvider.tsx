@@ -55,13 +55,14 @@ export interface DesktopProviderProps extends DesktopOptions {
   onSettingsClose?: () => void
   beforeCapture?: () => Promise<boolean>
   onCaptured?: (docId: string) => void
+  onOpenImportExport?: (tab: 'import' | 'backup') => void
   todayPulse?: TodayPulse
 }
 
 /** Mount with key={vaultId} so no styles, pending mutations or drafts ever
  * cross a vault switch. The provider owns the single live style element. */
 export function DesktopProvider({
-  children, beforeCapture, onCaptured, todayPulse, settingsOpen, onSettingsClose, ...options
+  children, beforeCapture, onCaptured, onOpenImportExport, todayPulse, settingsOpen, onSettingsClose, ...options
 }: DesktopProviderProps) {
   const state = useDesktopState(options)
   const [panel, setPanel] = useState<SettingsSection>()
@@ -202,6 +203,7 @@ export function DesktopProvider({
       updateState={updateState} onCheckUpdates={checkForUpdates}
       onDownloadUpdate={downloadUpdate} onInstallUpdate={installUpdate}
       onOpenChangelog={() => setChangelog({ open: true, upgraded: false })}
+      onOpenImportExport={onOpenImportExport}
       onClose={() => {
         setPanel(undefined)
         if (settingsOpen) onSettingsClose?.()

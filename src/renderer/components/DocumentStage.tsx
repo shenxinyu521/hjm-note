@@ -53,14 +53,18 @@ function PageToolbar({ page, active, onCover }: {
       <IconButton label={editing ? '阅读模式' : '编辑正文'} hotkey="edit" active={editing} onClick={() => run('edit')}>
         {editing ? <BookOpen size={16} /> : <PencilLine size={16} />}
       </IconButton>
-      <IconButton label="打字机聚焦模式" hotkey="typewriter" active={typewriter} aria-pressed={typewriter}
-        onClick={() => run('typewriter')}><Focus size={16} /></IconButton>
-      <Popup label="页面样式" trigger={<IconButton label="页面样式"><span className="type-icon">Aa</span></IconButton>}>
-        {fontFamilies.map(font => <MenuAction key={font} checked={fontFamily === font}
-          label={fontLabels[font]} onSelect={() => patch(page.id, { fontFamily: font }, true)} />)}
+      <Popup label="页面样式" trigger={<IconButton label="页面样式" active={typewriter}><span className="type-icon">Aa</span></IconButton>}>
+        {fontFamilies.map(font => <Menu.Item key={font} className="menu-action"
+          onSelect={() => patch(page.id, { fontFamily: font }, true)}>
+          <span className="font-menu-glyph" style={{ fontFamily: `var(--font-${font}-heading)` }} aria-hidden>文</span>
+          <span className="grow">{fontLabels[font]}</span>
+          {fontFamily === font && <Check size={14} className="text-accent" />}
+        </Menu.Item>)}
         <MenuSeparator />
         <MenuAction icon={StretchHorizontal} label="全宽显示" checked={fullWidth}
           onSelect={() => patch(page.id, { fullWidth: !fullWidth }, true)} />
+        <MenuAction icon={Focus} label="打字机聚焦模式" hotkey="typewriter" checked={typewriter}
+          onSelect={() => run('typewriter')} />
       </Popup>
       <IconButton label={page.isFavorite ? '取消收藏' : '加入收藏'} hotkey="favorite" active={page.isFavorite}
         aria-pressed={page.isFavorite} onClick={() => run('favorite')}>
@@ -176,29 +180,32 @@ function PageCanvas({ page, active, tabId }: { page: DocumentDetail; active: boo
       onClose={() => setAnchor(null)} onUploadAsset={window.hjmnote.assets.save} />
     <div ref={scroller} className="stage-scroll" onScroll={event => rememberScroll(tabId, event.currentTarget.scrollTop)}>
       <div className="page-canvas" data-font={page.fontFamily ?? settings.fontFamily}
+        data-font-size={settings.fontSize} data-line-height={settings.lineHeight}
         data-full={page.fullWidth ?? settings.fullWidth} data-cover={hasCover}>
         {page.kind === 'daily' && page.dailyKey && <DailyNavigationBar dailyKey={page.dailyKey} onSelectDate={selectDate} />}
         <CoverBanner cover={page.cover} onChange={changeCover} onUploadAsset={window.hjmnote.assets.save} />
-        <div className="page-identity">
-          <IconPicker page={page} />
-          {!hasCover && <motion.button type="button" className="add-cover" aria-haspopup="dialog"
-            aria-expanded={!!anchor} onClick={event => setAnchor(event.currentTarget)}
-            whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}>
-            <Image size={14} />添加封面
-          </motion.button>}
+        <div className="page-header-zone">
+          <div className="page-identity">
+            <IconPicker page={page} />
+            {!hasCover && <motion.button type="button" className="add-cover" aria-haspopup="dialog"
+              aria-expanded={!!anchor} onClick={event => setAnchor(event.currentTarget)}
+              whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}>
+              <Image size={14} />添加封面
+            </motion.button>}
+          </div>
+          <input ref={title} className="page-title" aria-label="文档标题" autoComplete="off" spellCheck={false}
+            placeholder="未命名文档" maxLength={1024} value={page.title}
+            onChange={event => patch(page.id, { title: event.target.value })} onBlur={() => savePage(page.id)}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              useWorkspace.setState({ editing: true })
+              queueMicrotask(() => {
+                const { editor, activeId } = useWorkspace.getState()
+                if (activeId === page.id && editor && !editor.isDestroyed) editor.commands.focus('start')
+              })
+            }} />
         </div>
-        <input ref={title} className="page-title" aria-label="文档标题" autoComplete="off" spellCheck={false}
-          placeholder="未命名文档" maxLength={1024} value={page.title}
-          onChange={event => patch(page.id, { title: event.target.value })} onBlur={() => savePage(page.id)}
-          onKeyDown={event => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-            event.preventDefault()
-            useWorkspace.setState({ editing: true })
-            queueMicrotask(() => {
-              const { editor, activeId } = useWorkspace.getState()
-              if (activeId === page.id && editor && !editor.isDestroyed) editor.commands.focus('start')
-            })
-          }} />
         <div className="page-metadata">
           <PageTags page={page} />
           <span className="meta-divider" />

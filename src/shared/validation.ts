@@ -8,7 +8,7 @@ import { workbenchArgValidators } from './contracts/workbench'
 import { knowledgeArgValidators } from './contracts/knowledge'
 import { databaseArgValidators } from './contracts/database'
 import type { Args, Channel } from './ipc'
-import { documentKinds, fontFamilies, themes } from './types'
+import { documentKinds, fontFamilies, fontSizes, lineHeights, themes } from './types'
 
 const id = z.uuidv7()
 const text = z.string().refine(value => !value.includes('\0'), '文本不能包含空字符')
@@ -34,6 +34,8 @@ const create = update.extend({
 export const settingsSchema = z.strictObject({
   theme: z.enum(themes),
   fontFamily: z.enum(fontFamilies),
+  fontSize: z.enum(fontSizes),
+  lineHeight: z.enum(lineHeights),
   fullWidth: z.boolean(),
   sidebarWidth: z.int().min(212).max(400),
   inspectorOpen: z.boolean(),

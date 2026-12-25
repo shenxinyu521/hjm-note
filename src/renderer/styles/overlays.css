@@ -25,6 +25,14 @@
 .menu-action[data-danger='true'], .menu-action[data-danger='true'] svg, .delete-button:hover { color: var(--danger); }
 .menu-action kbd { margin-left: 8px; }
 .menu-action[data-highlighted], .icon-choice[data-highlighted] { background: var(--bg-hover); outline: none; }
+.font-menu-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--text-secondary);
+}
 .icon-grid { display: grid; grid-template-columns: repeat(5, 36px); }
 .icon-choice { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; }
 .tag-form { display: flex; padding: 4px; width: 200px; align-items: center; }
