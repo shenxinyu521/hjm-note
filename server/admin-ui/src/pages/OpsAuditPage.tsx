@@ -1,33 +1,37 @@
 import { useState } from 'react'
 import { AnimatePresence } from 'motion/react'
 import { CircleCheck, DatabaseBackup, History, Trash2 } from 'lucide-react'
-import type { AdminAuditEntry, AdminBackupResult, AdminGcResult } from '../../../../src/shared/contracts/sync'
+import type { AdminBackupResult, AdminGcResult } from '../../../../src/shared/contracts/sync'
 import type { AdminClient } from '../api/adminClient'
 import { ConfirmDialog } from '../components/Overlay'
 import { Badge, Button, FormError, LoadNotice, PageTitle, RefreshButton } from '../components/ui'
 import { useAction, useResource } from '../components/useRequest'
 import { formatBytes, formatDate } from '../utils/format'
 
-const actions: Record<string, string> = {
+const actions = new Map(Object.entries({
   'user.update': '更新用户', 'user.reset_password': '重置密码', 'device.revoke': '踢出设备',
+  'user.ai_token_quota': '调整 Token 额度', 'user.ai_unlimited': '修改无上限设置',
+  'user.ai_bonus_tokens': '调整加油包', 'user.ai_bonus_grant': '发放加油包',
+  'user.ai_bonus_deduct': '扣减加油包', 'user.ai_quota_and_bonus': '调整 Token 额度与加油包',
+  'config.ai_pricing': '修改上游单价', 'config.ai_billing': '修改 Token 计费配置',
   'config.update': '修改策略', 'invite.create': '生成邀请码', 'invite.revoke': '作废邀请码',
   'ops.backup': '在线热备份', 'ops.gc': '清理附件'
-}
-const targets: Record<string, string> = {
+}))
+const targets = new Map(Object.entries({
   user: '用户', device: '设备', config: '运行策略', invite: '邀请码', database: '数据库', storage: '存储'
-}
+}))
 
-function Timeline({ entries }: { entries: AdminAuditEntry[] }) {
+function Timeline({ entries }: { entries: Awaited<ReturnType<AdminClient['getAudit']>> }) {
   if (!entries.length) return <p className="empty">暂无管理员操作记录</p>
   return <ol className="timeline">
     {entries.map(entry => <li key={entry.id}>
       <div className="timeline-head">
         <b>{entry.actorEmail}</b>
-        <Badge tone="accent">{actions[entry.action] ?? entry.action}</Badge>
+        <Badge tone="accent">{actions.get(entry.billingAction ?? entry.action) ?? entry.action}</Badge>
         <time>{formatDate(entry.createdAt)}</time>
       </div>
       <div className="timeline-target">
-        {targets[entry.targetType] ?? entry.targetType}
+        {targets.get(entry.targetType) ?? entry.targetType}
         {entry.targetId && <code>{entry.targetId}</code>}
       </div>
       {entry.detail && <p>{entry.detail}</p>}

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Bot, Check, UserRoundPlus } from 'lucide-react'
-import { motion } from 'motion/react'
 import type { AdminRuntimeConfig } from '../../../../src/shared/contracts/sync'
 import type { AdminClient } from '../api/adminClient'
 import { InviteStudio } from '../components/InviteStudio'
 import {
-  Badge, Button, FormError, LoadNotice, NumberField, PageTitle, Segments, SPRING_SNAPPY, useNotice
+  Badge, Button, FormError, LoadNotice, NumberField, PageTitle, Segments, Switch, TokenPresets, useNotice
 } from '../components/ui'
 import { useAction, useResource } from '../components/useRequest'
-import { policyFields, policyPatch, proxyFields, proxyPatch } from '../utils/runtime'
+import { formatCny, formatTokens } from '../utils/format'
+import { billingExample, policyFields, policyPatch, proxyFields, proxyPatch } from '../utils/runtime'
 
 const modes = [
   { value: 'open', label: '公开开放注册' },
@@ -16,17 +16,22 @@ const modes = [
   { value: 'closed', label: '暂停新注册' }
 ] as const
 
-function useDraft<T extends object>(defaults: T) {
+function useDraft<T extends object>(defaults: T, setError: (message: string) => void) {
   const [changes, setChanges] = useState<Partial<T>>({})
   const dirty = (Object.keys(changes) as Array<keyof T>).some(key => changes[key] !== defaults[key])
   function edit<K extends keyof T>(key: K, value: T[K]) {
+    setError('')
     setChanges(current => {
       const next = { ...current, [key]: value }
       if (value === defaults[key]) delete next[key]
       return next
     })
   }
-  return { draft: { ...defaults, ...changes }, dirty, edit, reset: () => setChanges({}) }
+  function reset() {
+    setChanges({})
+    setError('')
+  }
+  return { draft: { ...defaults, ...changes }, dirty, edit, reset }
 }
 
 function SaveBar({ dirty, pending, error, reset, label }: {
@@ -48,10 +53,11 @@ function Settings({ client, config, update, onDirty }: {
   update: (next: AdminRuntimeConfig) => void
   onDirty: (dirty: boolean) => void
 }) {
-  const policy = useDraft(policyFields(config))
-  const proxy = useDraft(proxyFields(config))
   const registration = useAction()
   const ai = useAction()
+  const policy = useDraft(policyFields(config), registration.setError)
+  const proxy = useDraft(proxyFields(config), ai.setError)
+  const example = billingExample(proxy.draft)
   const notify = useNotice()
   const saving = registration.pending || ai.pending
   const dirty = policy.dirty || proxy.dirty
@@ -84,7 +90,7 @@ function Settings({ client, config, update, onDirty }: {
             onChange={value => policy.edit('attachment', value)} />
         </div>
         <SaveBar dirty={policy.dirty} error={registration.error} pending={registration.pending}
-          reset={() => { policy.reset(); registration.setError('') }} label="保存策略" />
+          reset={policy.reset} label="保存策略" />
       </fieldset>
     </form>
     <form id="ai-proxy" tabIndex={-1} className="settings card" noValidate onSubmit={event => {
@@ -101,29 +107,25 @@ function Settings({ client, config, update, onDirty }: {
     }}>
       <div className="settings-heading">
         <h2><Bot size={18} />云端 AI 体验代理</h2>
-        <p>使用兼容 OpenAI 的上游服务，为每个账号提供每日免费次数。</p>
+        <p>配置兼容 OpenAI 的上游服务。每日额度仅对新用户生效，修改单价不影响历史成本。</p>
         <div className="switch-row">
-          <Button role="switch" aria-checked={proxy.draft.enabled} aria-label="启用云端 AI 体验代理"
-            className="switch" disabled={saving} onClick={() => proxy.edit('enabled', !proxy.draft.enabled)}>
-            <motion.span animate={{ x: proxy.draft.enabled ? 16 : 0 }} transition={SPRING_SNAPPY} />
-          </Button>
+          <Switch label="启用云端 AI 体验代理" checked={proxy.draft.enabled}
+            disabled={saving} onChange={enabled => proxy.edit('enabled', enabled)} />
           {proxy.draft.enabled ? '开启代理' : '关闭代理'}
         </div>
       </div>
       <fieldset className="stack" disabled={saving}>
-        <label className="field">
-          上游兼容 API 地址
-          <input type="url" value={proxy.draft.url} onChange={event => proxy.edit('url', event.target.value)}
-            spellCheck={false} autoComplete="off" maxLength={256} placeholder="https://api.example.com/v1" />
-        </label>
         <div className="form-grid">
+          <label className="field">
+            上游兼容 API 地址
+            <input type="url" value={proxy.draft.url} onChange={event => proxy.edit('url', event.target.value)}
+              spellCheck={false} autoComplete="off" maxLength={256} placeholder="https://api.example.com/v1" />
+          </label>
           <label className="field">
             模型名称
             <input value={proxy.draft.model} maxLength={128} onChange={event => proxy.edit('model', event.target.value)}
               autoComplete="off" spellCheck={false} placeholder="输入模型 ID" />
           </label>
-          <NumberField label="每账号每日免费次数" unit="次" value={proxy.draft.daily} min={0} max={10000}
-            onChange={value => proxy.edit('daily', value)} />
         </div>
         <label className="field">
           <span className="flex gap-2 items-center">API Key
@@ -134,8 +136,37 @@ function Settings({ client, config, update, onDirty }: {
           <input type="password" value={proxy.draft.key} onChange={event => proxy.edit('key', event.target.value)}
             autoComplete="new-password" maxLength={512} placeholder="仅输入新密钥时覆盖，留空保留原值" />
         </label>
-        <SaveBar dirty={proxy.dirty} error={ai.error} pending={ai.pending}
-          reset={() => { proxy.reset(); ai.setError('') }} label="保存 AI 配置" />
+        <section id="token-billing" className="stack billing-fields" tabIndex={-1}>
+          <h3>Token 额度与计费</h3>
+          <div className="quota-section">
+            <NumberField label="新用户默认每日 Token 额度" unit="Token" min={0} max={500_000_000}
+              value={proxy.draft.aiDefaultDailyTokenQuota} onChange={value => proxy.edit('aiDefaultDailyTokenQuota', value)} />
+            <TokenPresets options={[50_000, 100_000, 200_000, 500_000]} value={proxy.draft.aiDefaultDailyTokenQuota}
+              onChange={value => proxy.edit('aiDefaultDailyTokenQuota', value)} />
+          </div>
+          <div className="form-grid">
+            <NumberField label="输出 Token 折算倍率" unit="倍" min={0.1} max={20} step={0.1} inputMode="decimal"
+              aria-describedby="billing-weight-hint"
+              value={proxy.draft.aiOutputTokenWeight} onChange={value => proxy.edit('aiOutputTokenWeight', value)} />
+            <NumberField label="单次 Agent 任务最大步数" unit="步" min={1} max={30}
+              value={proxy.draft.aiMaxStepsPerRun} onChange={value => proxy.edit('aiMaxStepsPerRun', value)} />
+          </div>
+          <p className="field-hint" id="billing-weight-hint">输出通常比输入更贵，1 表示按总 Token 1:1 计，3 表示输出按 3 倍折算。每次任务可设 1–30 步。</p>
+          <div className="form-grid price-fields">
+            <NumberField label="输入单价（¥/1M）" min={0} max={10_000} step={0.0001} inputMode="decimal"
+              aria-describedby="billing-price-hint"
+              value={proxy.draft.aiInputPricePerMillionCny} onChange={value => proxy.edit('aiInputPricePerMillionCny', value)} />
+            <NumberField label="输出单价（¥/1M）" min={0} max={10_000} step={0.0001} inputMode="decimal"
+              aria-describedby="billing-price-hint"
+              value={proxy.draft.aiOutputPricePerMillionCny} onChange={value => proxy.edit('aiOutputPricePerMillionCny', value)} />
+          </div>
+          <p className="field-hint" id="billing-price-hint">请参考 DeepSeek、Qwen 或 GPT-4o-mini 的实际报价，按每百万 Token 的人民币价格填写。</p>
+          {example && <output className="billing-example">
+            <span>示例 · 输入 {formatTokens(example.input)}，输出 {formatTokens(example.output)}</span>
+            <b>折算 {formatTokens(example.billed)} · 预估成本 {formatCny(example.cost)}</b>
+          </output>}
+        </section>
+        <SaveBar dirty={proxy.dirty} error={ai.error} pending={ai.pending} reset={proxy.reset} label="保存 AI 配置" />
       </fieldset>
     </form>
   </>

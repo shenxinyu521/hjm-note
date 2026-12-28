@@ -20,10 +20,10 @@ export function Overlay({ title, description, variant = 'modal', pending, close,
   const from = reduce ? { opacity: 0 } : drawer ? { x: '100%' } : { y: 8, scale: 0.97, opacity: 0 }
   return <Dialog.Root open onOpenChange={open => { if (!open && !pending) close() }}>
     <Dialog.Portal>
-      <Dialog.Overlay asChild>
-        <motion.div className="veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          transition={SPRING_MODAL} />
-      </Dialog.Overlay>
+      {/* Dialog.Overlay injects a scroll-lock stylesheet. Keep the backdrop in the
+          external CSS and let Dialog.Content manage focus and outside dismissal. */}
+      <motion.div aria-hidden className="veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+        transition={SPRING_MODAL} />
       <Dialog.Content asChild {...(!description && { 'aria-describedby': undefined })}
         onOpenAutoFocus={event => {
           const input = event.currentTarget instanceof HTMLElement

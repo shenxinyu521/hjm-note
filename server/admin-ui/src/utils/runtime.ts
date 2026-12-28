@@ -1,6 +1,19 @@
-import type { AdminRuntimeConfig, AdminUpdateRuntimeConfigInput } from '../../../../src/shared/contracts/sync'
+import {
+  adminUpdateRuntimeConfigSchema, DEFAULT_AI_DAILY_TOKEN_QUOTA, DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY,
+  DEFAULT_AI_MAX_STEPS_PER_RUN, DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY, DEFAULT_AI_OUTPUT_TOKEN_WEIGHT,
+  type AdminRuntimeConfig, type AdminUpdateRuntimeConfigInput
+} from '../../../../src/shared/contracts/sync'
 import { AdminError } from '../api/adminClient'
 import { MB } from './format'
+
+const billingErrors = {
+  aiDefaultDailyTokenQuota: '默认每日 Token 额度应为 0 至 500,000,000 之间的整数',
+  aiOutputTokenWeight: '输出 Token 折算倍率应在 0.1 至 20 之间',
+  aiInputPricePerMillionCny: '输入单价应在 0 至 10,000 元之间',
+  aiOutputPricePerMillionCny: '输出单价应在 0 至 10,000 元之间',
+  aiMaxStepsPerRun: '单次 Agent 任务最大步数应为 1 至 30 之间的整数'
+}
+const billingKeys = Object.keys(billingErrors) as Array<keyof typeof billingErrors>
 
 export function policyFields(config: AdminRuntimeConfig) {
   return {
@@ -13,8 +26,35 @@ export function policyFields(config: AdminRuntimeConfig) {
 export function proxyFields(config: AdminRuntimeConfig) {
   return {
     enabled: config.aiProxyEnabled, url: config.aiUpstreamBaseUrl, model: config.aiUpstreamModel,
-    daily: String(config.aiDefaultDailyQuota), key: ''
+    daily: String(config.aiDefaultDailyQuota), key: '',
+    aiDefaultDailyTokenQuota: String(config.aiDefaultDailyTokenQuota ?? DEFAULT_AI_DAILY_TOKEN_QUOTA),
+    aiOutputTokenWeight: String(config.aiOutputTokenWeight ?? DEFAULT_AI_OUTPUT_TOKEN_WEIGHT),
+    aiInputPricePerMillionCny: String(config.aiInputPricePerMillionCny ?? DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY),
+    aiOutputPricePerMillionCny: String(config.aiOutputPricePerMillionCny ?? DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY),
+    aiMaxStepsPerRun: String(config.aiMaxStepsPerRun ?? DEFAULT_AI_MAX_STEPS_PER_RUN)
   }
+}
+
+type ProxyDraft = ReturnType<typeof proxyFields>
+
+function billingError(draft: ProxyDraft) {
+  for (const field of billingKeys) {
+    const value = draft[field].trim()
+    if (!value || !adminUpdateRuntimeConfigSchema.shape[field].safeParse(Number(value)).success) {
+      return billingErrors[field]
+    }
+  }
+  return ''
+}
+
+// The weight affects the user's quota only. The provider charges for raw input and output.
+export function billingExample(draft: ProxyDraft) {
+  if (billingError(draft)) return null
+  const input = 10_000
+  const output = 2_000
+  const billed = Math.round(input + output * Number(draft.aiOutputTokenWeight))
+  const cost = (input * Number(draft.aiInputPricePerMillionCny) + output * Number(draft.aiOutputPricePerMillionCny)) / 1_000_000
+  return { input, output, billed, cost }
 }
 
 export function policyPatch(config: AdminRuntimeConfig, draft: ReturnType<typeof policyFields>) {
@@ -29,8 +69,15 @@ export function policyPatch(config: AdminRuntimeConfig, draft: ReturnType<typeof
   return patch
 }
 
-export function proxyPatch(config: AdminRuntimeConfig, draft: ReturnType<typeof proxyFields>) {
+export function proxyPatch(config: AdminRuntimeConfig, draft: ProxyDraft) {
   const patch: AdminUpdateRuntimeConfigInput = {}
+  const error = billingError(draft)
+  if (error) throw new AdminError(error)
+  const initial = proxyFields(config)
+  for (const field of billingKeys) {
+    const value = Number(draft[field])
+    if (value !== Number(initial[field])) patch[field] = value
+  }
   const daily = Number(draft.daily)
   const url = draft.url.trim()
   const model = draft.model.trim()

@@ -1,0 +1,4 @@
+name: hjm-cloud-admin-ui
+private: true
+scripts:
+  build: vite build

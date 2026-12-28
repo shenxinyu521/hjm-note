@@ -256,7 +256,11 @@ export class AdminClient {
 
   async updateUser(id: string, input: AdminUpdateUserInput) {
     const body = validate(adminUpdateUserSchema, input, true)
-    await this.request(`/admin/users/${pathPart(id)}`, { method: 'PATCH', body })
+    const data = await this.request(`/admin/users/${pathPart(id)}`, { method: 'PATCH', body })
+    // A concurrent request may have spent tokens since the dialog opened. Prefer the
+    // settled balance when available, while still supporting acknowledgement-only servers.
+    const result = responses.row.safeParse(data)
+    if (result.success && result.data.id === id) return result.data
   }
 
   async resetPassword(id: string, newPassword: string) {

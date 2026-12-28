@@ -2,9 +2,10 @@ import { useRef, useState } from 'react'
 import { Globe, Laptop, Monitor, MonitorOff } from 'lucide-react'
 import type { AdminUserRow, CloudDevice, DevicePlatform } from '../../../../src/shared/contracts/sync'
 import type { AdminClient, AdminIdentity } from '../api/adminClient'
-import { formatBytes, formatDate, formatRelativeTime, MB } from '../utils/format'
+import { formatBytes, formatDate, formatRelativeTime } from '../utils/format'
+import { quotaChanges, quotaFields } from '../utils/quota'
 import { ConfirmDialog, Overlay } from './Overlay'
-import { Badge, Button, FormError, LoadNotice, NumberField, PasswordField, useNotice } from './ui'
+import { Badge, Button, FormError, LoadNotice, NumberField, PasswordField, Switch, TokenPresets, useNotice } from './ui'
 import { useAction, useResource } from './useRequest'
 
 export type UserAction = 'quota' | 'password' | 'devices' | 'status'
@@ -22,47 +23,78 @@ const presets = [
 ]
 
 function QuotaDialog({ client, row, close, updated }: ActionProps) {
-  const [storage, setStorage] = useState(String(row.storageQuotaBytes / MB))
-  const [daily, setDaily] = useState(String(row.aiDailyQuota))
-  const [custom, setCustom] = useState(!presets.some(preset => preset.mb === Number(storage)))
+  const [draft, setDraft] = useState(() => quotaFields(row))
+  const [custom, setCustom] = useState(!presets.some(preset => preset.mb === Number(draft.storage)))
   const field = useRef<HTMLInputElement>(null)
   const action = useAction()
   const notify = useNotice()
-  const bytes = Math.round(Number(storage) * MB)
-  const validStorage = !!storage && Number(storage) >= 0 && bytes <= 500 * 1024 * MB
-  const validDaily = !!daily && Number.isInteger(Number(daily)) && Number(daily) >= 0 && Number(daily) <= 100_000
+  const { patch, error, bonusAfter, clamped } = quotaChanges(row, draft)
+  const canSave = Object.keys(patch).length > 0 && !action.pending
+  function edit(changes: Partial<typeof draft>) {
+    action.setError('')
+    setDraft(current => ({ ...current, ...changes }))
+  }
   return <Overlay title="调整配额" description={row.email} close={close} pending={action.pending}>
-    <form className="stack" noValidate onSubmit={event => {
+    <form className="quota-form" noValidate onSubmit={event => {
       event.preventDefault()
-      if (!validStorage || !validDaily) return action.setError('请输入有效的存储配额和 AI 每日次数')
+      if (!canSave) return
       void action.run(async () => {
-        const patch = { storageQuotaBytes: bytes, aiDailyQuota: Number(daily) }
-        await client.updateUser(row.id, patch)
-        updated(patch)
+        const saved = await client.updateUser(row.id, patch)
+        const { aiBonusTokensDelta, ...changes } = patch
+        if (aiBonusTokensDelta && bonusAfter !== null) changes.aiBonusTokens = bonusAfter
+        updated(saved ?? changes)
         notify('用户配额已更新')
         close()
       })
     }}>
-      <div role="group" aria-label="快捷配额" className="preset-list">
-        {presets.map(({ mb, label }) => <Button className="secondary small" key={mb}
-          aria-pressed={!custom && Number(storage) === mb} onClick={() => {
-            setStorage(String(mb))
-            setCustom(false)
-          }}>{label}</Button>)}
-        <Button className="secondary small" aria-pressed={custom}
-          onClick={() => { setCustom(true); field.current?.select() }}>自定义</Button>
-      </div>
-      <NumberField label="存储配额" unit="MB" min={0} max={512000} ref={field} value={storage}
-        onChange={value => { setStorage(value); setCustom(true) }} />
-      <p className="field-hint">已用 {formatBytes(row.storageUsedBytes)} · 最高 500 GB
-        {validStorage && bytes < row.storageUsedBytes && <span className="danger-text">，新配额低于当前用量</span>}
-      </p>
-      <NumberField label="AI 每日限额" unit="次" value={daily} onChange={setDaily} min={0} max={100000} />
-      <p className="field-hint">0–100,000 次，设为 0 将停用该账号的免费调用。</p>
-      <FormError message={action.error} />
+      <fieldset disabled={action.pending}>
+        <div className="quota-section">
+          <div className="quota-switch">
+            <div>
+              <b>无上限</b>
+              <p className="hint">{draft.unlimited ? '仍统计用量与成本，保留日额和加油包。' : '日额用尽后自动扣减加油包。'}</p>
+            </div>
+            <Switch label="AI Token 无上限" checked={draft.unlimited} onChange={unlimited => edit({ unlimited })} />
+          </div>
+          <NumberField label="每日 Token 额度" min={0} max={500_000_000} unit="Token"
+            value={draft.dailyTokens} onChange={dailyTokens => edit({ dailyTokens })} />
+          <TokenPresets options={[50_000, 100_000, 500_000, 1_000_000]}
+            value={draft.dailyTokens} onChange={dailyTokens => edit({ dailyTokens })} />
+        </div>
+        <div className="quota-section">
+          <NumberField label="加油包调整量" type="text" inputMode="text" unit="Token" placeholder="正数发放，负数扣减"
+            value={draft.delta} onChange={delta => edit({ delta })} aria-describedby="bonus-balance" />
+          <TokenPresets bonus options={[100_000, 500_000, 1_000_000]}
+            value={draft.delta} onChange={delta => edit({ delta })} />
+          <output id="bonus-balance" className="hint" aria-live="polite">
+            当前余额 {(row.aiBonusTokens ?? 0).toLocaleString('zh-CN')} · 调整后 <b className="accent-text">
+              {bonusAfter?.toLocaleString('zh-CN') ?? '—'}
+            </b>
+            {clamped && <span className="danger-text">（扣减超出余额，将归零）</span>}
+          </output>
+        </div>
+        <div className="quota-section">
+          <NumberField label="存储配额" unit="MB" min={0} max={512000} ref={field} value={draft.storage}
+            onChange={storage => { edit({ storage }); setCustom(true) }} />
+          <div role="group" aria-label="快捷配额" className="preset-list">
+            {presets.map(({ mb, label }) => <Button className="secondary small" key={mb}
+              aria-pressed={!custom && Number(draft.storage) === mb} onClick={() => {
+                edit({ storage: String(mb) })
+                setCustom(false)
+              }}>{label}</Button>)}
+            <Button className="secondary small" aria-pressed={custom}
+              onClick={() => { setCustom(true); field.current?.select() }}>自定义</Button>
+          </div>
+          <p className="hint">已用 {formatBytes(row.storageUsedBytes)} · 最高 500 GB
+            {patch.storageQuotaBytes !== undefined && patch.storageQuotaBytes < row.storageUsedBytes &&
+              <span className="danger-text">，新配额低于当前用量</span>}
+          </p>
+        </div>
+      </fieldset>
+      <FormError message={error || action.error} />
       <div className="dialog-actions">
         <Button className="secondary" onClick={close} disabled={action.pending}>取消</Button>
-        <Button className="primary" type="submit" disabled={action.pending}>{action.pending ? '保存中…' : '保存配额'}</Button>
+        <Button className="primary" type="submit" disabled={!canSave}>{action.pending ? '保存中…' : '保存配额'}</Button>
       </div>
     </form>
   </Overlay>

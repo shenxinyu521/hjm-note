@@ -4,6 +4,25 @@ const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'] as const
 const date = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
 })
+const thousands = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
+const millions = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+const yuan = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const subYuan = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+
+export function formatTokens(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return '—'
+  // Promote values that would round up to 1,000 of the smaller unit.
+  if (n >= 999_995_000) return `${millions.format(n / 1_000_000_000)}B`
+  if (n >= 999_950) return `${millions.format(n / 1_000_000)}M`
+  if (n >= 1_000) return `${thousands.format(n / 1_000)}K`
+  return String(Math.round(n))
+}
+
+export function formatCny(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return '—'
+  if (n > 0 && n < 0.0001) return '<¥0.0001'
+  return `¥${(n < 1 ? subYuan : yuan).format(n)}`
+}
 
 export function formatBytes(bytes: number | null): string {
   if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return '—'

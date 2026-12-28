@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useState, type ComponentProps, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Check, CircleAlert, Eye, EyeOff, RefreshCw } from 'lucide-react'
-import { formatPercent, quotaLevel, quotaRatio } from '../utils/format'
+import { formatPercent, formatTokens, quotaLevel, quotaRatio } from '../utils/format'
 
 export const SPRING_SNAPPY = { type: 'spring', stiffness: 520, damping: 36, mass: 0.7 } as const
 export const SPRING_PANEL = { type: 'spring', stiffness: 380, damping: 34, mass: 0.85 } as const
@@ -15,6 +15,33 @@ export function Button({ className = '', ...props }: ComponentProps<typeof motio
 
 export function IconButton({ label, className = '', ...props }: ComponentProps<typeof Button> & { label: string }) {
   return <Button className={`plain icon-button ${className}`} title={label} aria-label={label} {...props} />
+}
+
+export function Switch({ label, checked, onChange, disabled }: {
+  label: string
+  checked: boolean
+  onChange: (value: boolean) => void
+  disabled?: boolean
+}) {
+  const reduce = useReducedMotion()
+  return <Button role="switch" aria-checked={checked} aria-label={label} className="switch"
+    disabled={disabled} onClick={() => onChange(!checked)}>
+    <motion.span initial={false} animate={{ x: checked ? 16 : 0 }} transition={reduce ? { duration: 0 } : SPRING_SNAPPY} />
+  </Button>
+}
+
+export function TokenPresets({ options, value, onChange, bonus = false }: {
+  options: readonly number[]
+  value: string
+  onChange: (value: string) => void
+  bonus?: boolean
+}) {
+  return <div className="preset-list token-presets" role="group" aria-label={bonus ? '快捷发放加油包' : '每日 Token 额度预设'}>
+    {options.map(amount => <Button key={amount} className="secondary small"
+      aria-pressed={Number(value) === amount} onClick={() => onChange(String(amount))}>
+      {bonus && '+'}{formatTokens(amount)}
+    </Button>)}
+  </div>
 }
 
 export function Badge({ tone = 'neutral', dot, children }: {
