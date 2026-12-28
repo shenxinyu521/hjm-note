@@ -9,12 +9,13 @@ import type {
 } from '../../../shared/contracts/database'
 import { DatabaseQueryEngine } from '../../../shared/formula'
 import { SPRING_MODAL, SPRING_SNAPPY } from '../../motion'
+import type { CsvActions } from './CsvTransfer'
 import { DatabaseContext } from './context'
 import { DatabaseSession } from '../../../shared/formula/databaseSession'
 import { RowPeek } from './RowPeek'
 import { defaultConfig, Toolbar, type Panel } from './Toolbar'
 import { Button, Editable, Glyph, IconPicker } from './ui'
-import { TableView } from './views/TableView'
+import { TableView, type TableActions } from './views/TableView'
 import { BoardView } from './views/BoardView'
 import { CalendarView } from './views/CalendarView'
 import { GalleryView } from './views/GalleryView'
@@ -87,7 +88,9 @@ function useRelated(session: DatabaseSession, properties: DatabaseProperty[]) {
 
 function visibleFields(properties: DatabaseProperty[], view: DatabaseView) {
   const ids = view.config.visiblePropertyIds
-  return properties.filter(p => p.type === 'title' || !ids || ids.includes(p.id))
+  const title = properties.find(field => field.type === 'title')
+  const visible = properties.filter(field => field !== title && (!ids || ids.includes(field.id)))
+  return title ? [title, ...visible] : visible
 }
 
 function activeView(detail: DatabaseDetail, id?: string) {
@@ -128,6 +131,19 @@ function Commands({ commands, close }: { commands: DatabaseCommand[]; close: () 
   </Dialog.Root>
 }
 
+function historyKey(event: KeyboardEvent, session: DatabaseSession) {
+  const target = event.target
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey ||
+    !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' ||
+    !(target instanceof HTMLElement) || target.isContentEditable ||
+    target.closest('input,textarea,[role="textbox"],.db-body-slot')) return false
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.shiftKey) session.redo()
+  else session.undo()
+  return true
+}
+
 function Surface({ session, source, mode = 'standalone', initialViewId, renderRowDocument, onOpenDocument, onOpenFull,
   onOpenUrl, onViewChange, registerCommands }: DatabaseWorkspaceProps & { session: DatabaseSession; source: DatabaseDetail }) {
   const [active, setActive] = useState(initialViewId)
@@ -138,6 +154,9 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
   const [search, setSearch] = useState('')
   const [commandsOpen, setCommandsOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const csv = useRef<CsvActions>(null)
+  const table = useRef<TableActions>(null)
+  const [hasSelection, setHasSelection] = useState(false)
   const workspaceRef = useRef<HTMLElement>(null)
   const reduced = useReducedMotion()
   const related = useRelated(session, source.properties)
@@ -169,6 +188,10 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
     const entry = (id: string, label: string, run: () => void) => ({ id: `database.${session.id}.${id}`, label, run })
     return [
       entry('new', '新建记录', () => peek(session.createRow())),
+      entry('undo', '撤销数据库操作', () => session.undo()),
+      entry('redo', '重做数据库操作', () => session.redo()),
+      entry('export', '导出当前视图为 CSV', () => csv.current?.download()),
+      entry('import', '导入 CSV 记录…', () => csv.current?.choose()),
       entry('search', '搜索记录', () => searchRef.current?.focus()),
       entry('filter', '筛选记录', () => selectPanel('filter')),
       entry('sort', '设置排序', () => selectPanel('sort')),
@@ -178,6 +201,13 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
       entry('settings', '视图设置', () => selectPanel('settings')),
       entry('row-template', '设置默认行模板', () => selectPanel('template')),
       ...(view.type === 'table' ? [
+        entry('select-all', '全选当前视图记录', () => table.current?.selectAll()),
+        ...(hasSelection ? [
+          entry('set', '批量设置属性', () => table.current?.edit()),
+          entry('duplicate', '复制所选记录副本', () => table.current?.duplicate()),
+          entry('delete', '批量删除记录', () => table.current?.remove()),
+          entry('clear', '取消选择记录', () => table.current?.clear())
+        ] : []),
         entry('summary', '设置列汇总', () => workspaceRef.current?.querySelector<HTMLButtonElement>('.db-summary')?.focus()),
         entry('resize', '调整列宽', () => workspaceRef.current?.querySelector<HTMLElement>('.db-resizer')?.focus())
       ] : []),
@@ -187,15 +217,27 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
         view: { name: item.name, type: item.type, selected: item.id === view.id }
       }))
     ]
-  }, [session, detail.views, view.id, view.type, onViewChange, onOpenFull])
+  }, [session, detail.views, view.id, view.type, onViewChange, onOpenFull, hasSelection])
   useEffect(() => registerCommands?.(commands), [registerCommands, commands])
+  useEffect(() => {
+    // A disabled undo button or a filtered-out record can leave focus on body.
+    // Only the active standalone pane owns that case, never a sibling or embed.
+    if (!registerCommands || commandsOpen || row) return
+    const fallback = (event: KeyboardEvent) => {
+      if (event.target === document.body) historyKey(event, session)
+    }
+    window.addEventListener('keydown', fallback)
+    return () => window.removeEventListener('keydown', fallback)
+  }, [registerCommands, commandsOpen, row, session])
 
   return <DatabaseContext.Provider value={{ session, detail, view, result, visible, related, manage, peek, create,
     configure: patch => session.updateView(view.id, patch), openUrl: onOpenUrl }}>
     <section ref={workspaceRef} className="db-workspace" data-mode={mode} aria-label={database.title || '数据库'} tabIndex={-1}
       onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.defaultPrevented || row || commandsOpen ||
-          !(event.metaKey || event.ctrlKey)) return
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented || commandsOpen ||
+          !(event.metaKey || event.ctrlKey) || event.altKey) return
+        if (historyKey(event.nativeEvent, session)) return
+        if (row) return
         if (event.key.toLowerCase() === 'k' && !registerCommands) {
           event.preventDefault()
           selectPanel(null)
@@ -221,7 +263,7 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
         <Editable value={database.description ?? ''} label="数据库描述" multiline maxLength={10_000}
           className="db-description" placeholder="添加描述…" onCommit={description => session.update({ description })} />
       </header>}
-      <Toolbar panel={panel} selectPanel={selectPanel} property={property}
+      <Toolbar csv={csv} panel={panel} selectPanel={selectPanel} property={property}
         search={search} setSearch={setSearch} searchRef={searchRef} activate={activate} />
       <motion.div role="tabpanel" aria-label={view.name} className="db-viewport" key={view.id}
         initial={reduced ? false : { y: 3, opacity: .55 }} animate={{ y: 0, opacity: 1 }} transition={SPRING_SNAPPY}>
@@ -232,7 +274,7 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
             session.updateView(view.id, { filter: { conjunction: 'and', conditions: [] } })
           }}>清除筛选与搜索</Button>
         </div>}
-        <View />
+        {view.type === 'table' ? <TableView ref={table} onSelectionChange={setHasSelection} /> : <View />}
       </motion.div>
       <AnimatePresence>
         {row && <RowPeek key={row.id} row={row} renderRowDocument={renderRowDocument} onOpenDocument={onOpenDocument}
@@ -244,7 +286,8 @@ function Surface({ session, source, mode = 'standalone', initialViewId, renderRo
 }
 
 function Connected({ api, ...props }: DatabaseWorkspaceProps & { api: DatabaseApi }) {
-  const session = useMemo(() => new DatabaseSession(api, props.databaseId), [api, props.databaseId])
+  const session = useMemo(() => new DatabaseSession(api, props.databaseId,
+    api === window.hjmnote?.databases ? window.hjmnote.documents.restore : undefined), [api, props.databaseId])
   const { detail, error, loading } = useSyncExternalStore(session.subscribe, session.snapshot)
   useEffect(() => props.registerSession?.(session), [session, props.registerSession])
   useEffect(() => {

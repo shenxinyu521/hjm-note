@@ -1,18 +1,19 @@
 import {
-  createContext, useContext, useId, useState, type ComponentProps, type KeyboardEvent, type ReactNode
+  createContext, useContext, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode
 } from 'react'
 import {
   FloatingFocusManager, FloatingNode, FloatingPortal, autoUpdate, flip, offset, shift, useClick, useDismiss,
   useFloating, useFloatingNodeId, useInteractions, useRole, type Placement
 } from '@floating-ui/react'
 import {
-  ALargeSmall, AlignLeft, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronDown, CircleDot, FileText,
+  ALargeSmall, AlignLeft, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronDown, CircleDot, FileText, Minus,
   GalleryHorizontalEnd, Hash, Kanban, Keyboard, Layers, Lightbulb, Link2, List, ListChecks, Mail, PenLine,
   Sigma, SquareCheck, Table2, Tags, Workflow, type LucideIcon
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import type { Aggregation, DatabaseViewType, PropertyType, SelectOption } from '../../../shared/contracts/database'
 import { SPRING_SNAPPY } from '../../motion'
+import { GridNavigation } from './views/gridNavigation'
 
 export const viewInfo: Record<DatabaseViewType, [string, LucideIcon]> = {
   table: ['表格', Table2], board: ['看板', Kanban], calendar: ['日历', CalendarDays],
@@ -44,24 +45,28 @@ export function Pill({ option }: { option: SelectOption }) {
   </span>
 }
 
-export function Button({ label, children, className = '', ...props }: ComponentProps<'button'> & { label?: string }) {
-  return <button type="button" className={`db-btn ${className}`} aria-label={label} title={label} {...props}>
+export function Button({ label, children, className = '', ...props }: ComponentProps<typeof motion.button> & { label?: string }) {
+  const reduced = useReducedMotion()
+  return <motion.button type="button" className={`db-btn ${className}`} aria-label={label} title={label}
+    whileTap={reduced || props.disabled ? undefined : { scale: .97 }} transition={SPRING_SNAPPY} {...props}>
     {children}
-  </button>
+  </motion.button>
 }
 
-export function Toggle({ label, checked, onChange }: {
-  label: string; checked: boolean; onChange: (checked: boolean) => void
+export function Toggle({ label, checked, onChange, disabled }: {
+  label: string; checked: boolean | 'mixed'; onChange: (checked: boolean, shift: boolean) => void; disabled?: boolean
 }) {
   const reduced = useReducedMotion()
+  const Icon = checked === 'mixed' ? Minus : Check
   return <motion.button type="button" className="db-check" aria-label={label} role="checkbox" aria-checked={checked}
-    onClick={() => onChange(!checked)} whileTap={reduced ? undefined : { scale: .9 }} transition={SPRING_SNAPPY}>
-    <motion.span animate={{ scale: reduced ? 1 : checked ? [1, 1.12, 1] : 1 }} transition={{ duration: .2 }}>
-      <AnimatePresence>{checked && <motion.span initial={{ opacity: 0, scale: reduced ? 1 : .5 }}
-        animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={SPRING_SNAPPY}>
-        <Check size={12} strokeWidth={3} />
+    disabled={disabled} onClick={event => onChange(checked !== true, event.shiftKey)}
+    whileTap={reduced || disabled ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}>
+    <span>
+      <AnimatePresence>{checked && <motion.span initial={reduced ? false : { opacity: 0, scale: .5 }}
+        animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
+        <Icon size={12} strokeWidth={3} />
       </motion.span>}</AnimatePresence>
-    </motion.span>
+    </span>
   </motion.button>
 }
 
@@ -72,7 +77,7 @@ export function Editable({ value, onCommit, className = '', label, placeholder, 
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   function keydown(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       event.currentTarget.blur()
@@ -80,7 +85,9 @@ export function Editable({ value, onCommit, className = '', label, placeholder, 
       event.preventDefault()
       event.stopPropagation()
       event.currentTarget.value = value
-      event.currentTarget.blur()
+      const cell = event.currentTarget.closest('td[data-col]')
+      if (cell instanceof HTMLElement) cell.focus({ preventScroll: true })
+      else event.currentTarget.blur()
     }
   }
   const props = {
@@ -115,6 +122,8 @@ export function Popover({ label, trigger, children, className = 'db-btn', panelC
   const [internal, setInternal] = useState(false)
   const open = controlled ?? internal
   const root = useContext(PopoverRoot)
+  const navigate = useContext(GridNavigation)
+  const confirm = useRef(false)
   const nodeId = useFloatingNodeId()
   const reduced = useReducedMotion()
   function setOpen(next: boolean) { setInternal(next); onOpenChange?.(next) }
@@ -122,12 +131,35 @@ export function Popover({ label, trigger, children, className = 'db-btn', panelC
     nodeId, open, onOpenChange: setOpen, placement, strategy: 'fixed',
     whileElementsMounted: autoUpdate, middleware: [offset(6), flip({ padding: 12 }), shift({ padding: 12 })]
   })
+  const { domReference, floating } = context.elements
+  const cell = navigate && domReference?.closest<HTMLElement>('td[data-col]')
+  useLayoutEffect(() => {
+    if (!open || !cell || !floating || floating.contains(document.activeElement)) return
+    // The default focus runs on the next animation frame. A quick Tab or Esc
+    // can already have moved to another cell by then.
+    const first = floating.querySelector<HTMLElement>('[data-picker-start]') ??
+      floating.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')
+    first?.focus({ preventScroll: true })
+  }, [cell, floating, open])
   const click = useClick(context)
   const dismiss = useDismiss(context, { bubbles: { escapeKey: false, outsidePress: true } })
   const role = useRole(context, { role: 'dialog' })
   const { getReferenceProps, getFloatingProps } = useInteractions([click, dismiss, role])
+  function closePicker(key = '', shift = false) {
+    setOpen(false)
+    if (cell) navigate?.(cell, key, shift)
+    confirm.current = false
+  }
+  function pickerKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (!cell || event.nativeEvent.isComposing || event.keyCode === 229) return
+    confirm.current = event.key === 'Enter'
+    if (event.key !== 'Tab' && event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    closePicker(event.key, event.shiftKey)
+  }
   function keys(event: KeyboardEvent<HTMLDivElement>) {
-    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || event.nativeEvent.isComposing ||
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || event.nativeEvent.isComposing || event.keyCode === 229 ||
       (event.target as Element).closest('input,textarea,[contenteditable]')) return
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)')]
     if (!items.length) return
@@ -139,18 +171,20 @@ export function Popover({ label, trigger, children, className = 'db-btn', panelC
     items[next]?.focus()
   }
   return <FloatingNode id={nodeId}>
-    <button ref={refs.setReference} type="button" className={className} aria-label={label} title={label}
-      disabled={disabled} {...getReferenceProps()}>{trigger}</button>
+    <motion.button ref={refs.setReference} type="button" className={className} aria-label={label} title={label}
+      disabled={disabled} whileTap={reduced || disabled ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}
+      {...getReferenceProps()}>{trigger}</motion.button>
     <AnimatePresence>
       {open && <FloatingPortal root={root}>
-        <FloatingFocusManager context={context} modal={false} closeOnFocusOut>
+        <FloatingFocusManager context={context} modal={false} initialFocus={cell ? -1 : 0} closeOnFocusOut>
           <div ref={refs.setFloating} className="db-float" style={floatingStyles}
+            onKeyDownCapture={pickerKey} onPointerDownCapture={() => { confirm.current = false }}
             {...getFloatingProps({ 'aria-label': label, onKeyDown: keys })}>
             <motion.div className={`db-pop ${panelClass}`} initial={reduced ? false : { opacity: 0, scale: .97, y: 4 }}
               animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: reduced ? 1 : .98,
                 transition: reduced ? { duration: 0 } : { ...SPRING_SNAPPY, restSpeed: 1, restDelta: .04 } }}
               transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
-              {children(() => setOpen(false))}
+              {children(() => closePicker(confirm.current ? 'Enter' : ''))}
             </motion.div>
           </div>
         </FloatingFocusManager>

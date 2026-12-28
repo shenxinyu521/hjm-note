@@ -5,6 +5,8 @@ export const canvasNodeKinds = [
 ] as const
 export const canvasTones = ['paper', 'terracotta', 'amber', 'sage', 'sky', 'lavender'] as const
 export const canvasShapes = ['rect', 'rounded', 'diamond', 'ellipse'] as const
+export const canvasRoutes = ['curve', 'orthogonal', 'straight'] as const
+export type CanvasRoute = typeof canvasRoutes[number]
 export const canvasAnchors = ['auto', 'top', 'right', 'bottom', 'left'] as const
 export const canvasToneSchema = z.enum(canvasTones)
 export const canvasNodeKindSchema = z.enum(canvasNodeKinds)
@@ -34,6 +36,7 @@ const metadata = z.strictObject({
   id, createdAt: z.int(), updatedAt: z.int(), deletedAt: z.int().nullable(), revision: z.int().positive()
 })
 export const canvasNodeDataSchema = z.strictObject({
+  locked: z.boolean().optional(),
   tone: canvasToneSchema.optional(),
   text: text.max(100_000).optional(),
   shape: z.enum(canvasShapes).optional(),
@@ -60,6 +63,7 @@ export const canvasNodeSchema = item.extend({
 }, '画布元素缺少内容或引用不匹配')
 export type CanvasNode = z.infer<typeof canvasNodeSchema>
 export const canvasEdgeStyleSchema = z.strictObject({
+  route: z.enum(canvasRoutes).optional(),
   dashed: z.boolean().optional(), arrowStart: z.boolean().optional(),
   arrowEnd: z.boolean().optional(), tone: canvasToneSchema.optional()
 })
@@ -225,9 +229,89 @@ export function anchorPoint(rect: CanvasRect, side: Side): CanvasPoint {
   return { x: rect.x + (normal.x + 1) * rect.width / 2, y: rect.y + (normal.y + 1) * rect.height / 2 }
 }
 
-/** A single Bézier with outward tangents. The label is on the curve even for mixed fixed anchors. */
+function midpoint(a: CanvasPoint, b: CanvasPoint): CanvasPoint {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+}
+
+function distance(a: CanvasPoint, b: CanvasPoint) {
+  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
+}
+
+function crosses(a: CanvasPoint, b: CanvasPoint, box: CanvasRect) {
+  return Math.max(a.x, b.x) > box.x && Math.min(a.x, b.x) < box.x + box.width &&
+    Math.max(a.y, b.y) > box.y && Math.min(a.y, b.y) < box.y + box.height
+}
+
+// Leave the ports along their normals. Prefer a centered segment between
+// facing ports. For fixed ports also consider elbows and exterior lanes.
+function orthogonalPoints(source: CanvasRect, target: CanvasRect, start: CanvasPoint, end: CanvasPoint,
+  from: Side, to: Side) {
+  const gap = 24
+  // Fixed ports may face away from each other. A route can still turn in
+  // the free strip between the boxes, even if it is narrower than a bend.
+  function corridor(a: number, sizeA: number, b: number, sizeB: number) {
+    if (a + sizeA < b) return (a + sizeA + b) / 2
+    if (b + sizeB < a) return (b + sizeB + a) / 2
+  }
+  const laneX = corridor(source.x, source.width, target.x, target.width)
+  const laneY = corridor(source.y, source.height, target.y, target.height)
+  function exit(point: CanvasPoint, side: Side, other: CanvasPoint) {
+    const dir = directions[side]
+    const space = (other.x - point.x) * dir.x + (other.y - point.y) * dir.y
+    const clearance = dir.x ? ((laneX ?? point.x) - point.x) * dir.x : ((laneY ?? point.y) - point.y) * dir.y
+    const step = Math.min(gap, space > 0 ? space / 2 : gap, clearance > 0 ? clearance : gap)
+    return { x: point.x + dir.x * step, y: point.y + dir.y * step }
+  }
+  const a = exit(start, from, end), b = exit(end, to, start)
+  const center = midpoint(a, b)
+  const viaX = (x: number) => [{ x, y: a.y }, { x, y: b.y }]
+  const viaY = (y: number) => [{ x: a.x, y }, { x: b.x, y }]
+  const candidates = [
+    viaX(center.x), viaY(center.y), [{ x: a.x, y: b.y }], [{ x: b.x, y: a.y }],
+    viaX(Math.min(source.x, target.x) - gap), viaX(Math.max(source.x + source.width, target.x + target.width) + gap),
+    viaY(Math.min(source.y, target.y) - gap), viaY(Math.max(source.y + source.height, target.y + target.height) + gap)
+  ]
+  if (laneX !== undefined) candidates.push(viaX(laneX))
+  if (laneY !== undefined) candidates.push(viaY(laneY))
+  let best: CanvasPoint[] = [], score = Infinity
+  for (const corners of candidates) {
+    const points = [start]
+    let cost = 0
+    for (const next of [a, ...corners, b, end]) {
+      const prev = points.at(-1)!, before = points.at(-2)
+      if (!distance(prev, next)) continue
+      if (before && ((before.x === prev.x && prev.x === next.x) || (before.y === prev.y && prev.y === next.y))) {
+        if (distance(before, next) < Math.max(distance(before, prev), distance(prev, next))) cost += 1e6
+        else points.pop()
+      }
+      if (crosses(prev, next, source) || crosses(prev, next, target)) cost += 1e6
+      cost += distance(prev, next)
+      points.push(next)
+    }
+    cost += points.length * 16
+    if (cost < score) { score = cost; best = points }
+  }
+  return best
+}
+
+function roundedPath(points: CanvasPoint[]) {
+  const start = points[0]!, end = points.at(-1)!
+  let path = `M ${start.x} ${start.y}`
+  let middle = Math.floor((points.length - 1) / 2)
+  if (points.length % 2 && distance(points[middle - 1]!, points[middle]!) > distance(points[middle]!, points[middle + 1]!)) middle--
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1]!, p = points[i]!, next = points[i + 1]!
+    const r = Math.min(8, distance(prev, p) / 2, distance(p, next) / 2)
+    const toward = (b: CanvasPoint) => ({ x: p.x + Math.sign(b.x - p.x) * r, y: p.y + Math.sign(b.y - p.y) * r })
+    const a = toward(prev), b = toward(next)
+    path += ` L ${a.x} ${a.y} Q ${p.x} ${p.y} ${b.x} ${b.y}`
+  }
+  return { path: path + ` L ${end.x} ${end.y}`, label: midpoint(points[middle]!, points[middle + 1]!) }
+}
+
+/** Geometry is shared by the live edge, selection toolbar and both export formats. */
 export function computeSmartAnchorPath(source: CanvasRect, target: CanvasRect,
-  sourceAnchor: CanvasAnchor = 'auto', targetAnchor: CanvasAnchor = 'auto') {
+  sourceAnchor: CanvasAnchor = 'auto', targetAnchor: CanvasAnchor = 'auto', route: CanvasRoute = 'curve') {
   const a = rectCenter(source), b = rectCenter(target)
   const dx = b.x - a.x, dy = b.y - a.y
   const horizontal = Math.abs(dx) - (source.width + target.width) / 2 >=
@@ -237,13 +321,21 @@ export function computeSmartAnchorPath(source: CanvasRect, target: CanvasRect,
   const to: Side = targetAnchor !== 'auto' ? targetAnchor : horizontal
     ? dx >= 0 ? 'left' : 'right' : dy >= 0 ? 'top' : 'bottom'
   const start = anchorPoint(source, from), end = anchorPoint(target, to)
+  if (route === 'straight') {
+    const path = `M ${start.x} ${start.y} L ${end.x} ${end.y}`
+    return { path, start, end, label: midpoint(start, end), from, to, controls: [] }
+  }
+  if (route === 'orthogonal') {
+    const points = orthogonalPoints(source, target, start, end, from, to)
+    return { ...roundedPath(points), start, end, from, to, controls: points.slice(1, -1) }
+  }
   const bend = Math.max(22, Math.min(240, Math.hypot(end.x - start.x, end.y - start.y) * 0.46))
   const c1 = { x: start.x + directions[from].x * bend, y: start.y + directions[from].y * bend }
   const c2 = { x: end.x + directions[to].x * bend, y: end.y + directions[to].y * bend }
   const label = { x: (start.x + 3 * c1.x + 3 * c2.x + end.x) / 8,
     y: (start.y + 3 * c1.y + 3 * c2.y + end.y) / 8 }
   const path = `M ${start.x} ${start.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end.x} ${end.y}`
-  return { path, start, end, label, from, to }
+  return { path, start, end, label, from, to, controls: [c1, c2] }
 }
 
 function segmentDistanceSquared(p: CanvasPoint, a: CanvasPoint, b: CanvasPoint) {

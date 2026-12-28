@@ -24,12 +24,12 @@ interface LinkProps extends EdgeActions {
 }
 
 const Link = memo(function Link({ edge, source, target, selected, editing, prefix, edit, finish, draft, focusEdge }: LinkProps) {
-  const { path, label } = computeSmartAnchorPath(source, target, edge.sourceAnchor, edge.targetAnchor)
+  const { path, label } = computeSmartAnchorPath(source, target, edge.sourceAnchor, edge.targetAnchor, edge.style.route)
   const { style, id } = edge
   const tone = style.tone ?? 'paper'
   const arrow = `url(#${prefix}-${selected ? 'active' : tone})`
   return <>
-    <svg className="cv-link" width="1" height="1" data-tone={tone} data-selected={selected}>
+    <svg className="cv-link" width="1" height="1" data-tone={tone} data-route={style.route ?? 'curve'} data-selected={selected}>
       <path d={path} stroke="transparent" strokeWidth={16} pointerEvents="stroke" data-cv-edge={id}
         tabIndex={0} role="button" aria-label={'连线 · ' + (edge.label || '未命名')}
         onFocus={() => focusEdge(id)} onDoubleClick={() => edit(id)} />

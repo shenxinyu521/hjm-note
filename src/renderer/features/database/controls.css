@@ -19,13 +19,13 @@
   color: var(--text-secondary);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  transition: color 120ms, background-color 120ms, opacity 120ms, scale 75ms;
+  transition: color 120ms, background-color 120ms, opacity 120ms;
 }
 .db-btn:not(:disabled):hover, .db-btn[aria-expanded='true'] {
   color: var(--text-primary);
   background: var(--bg-hover);
 }
-.db-btn:not(:disabled):active, .db-tabs > button:active, .db-list-row:active { scale: .97; }
+.db-list-row:active { scale: .97; }
 .db-btn.db-primary {
   color: var(--accent-foreground);
   background: var(--accent);
@@ -142,7 +142,7 @@
   transition: background 120ms, border-color 120ms;
 }
 .db-check:hover > span { border-color: var(--accent); }
-.db-check[aria-checked='true'] > span { background: var(--accent); border-color: var(--accent); }
+.db-check:is([aria-checked='true'], [aria-checked='mixed']) > span { background: var(--accent); border-color: var(--accent); }
 .db-check > span > span { display: flex; }
 
 .db-float { z-index: 72; max-width: calc(100vw - 24px); }

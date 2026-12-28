@@ -22,6 +22,7 @@ function DateGrid({ value, pick }: { value: string | null; pick: (day: string | 
       {weekdays.map(day => <span key={day}>{day}</span>)}
       {monthGrid(month).map(day =>
         <Button key={day.key} label={day.key} data-outside={day.outside} aria-pressed={day.key === value}
+          data-picker-start={(value ? day.key === value : day.today) || undefined}
           aria-current={day.today ? 'date' : undefined} onClick={() => pick(day.key)}>{day.day}</Button>)}
     </div>
     <div className="db-flex db-between">
@@ -37,6 +38,9 @@ export function DatePicker({ value, onChange, label }: {
   return <Popover label={label} className="db-cell-btn" trigger={value
     ? <span className="db-date"><CalendarDays size={13} />{shortDate(value)}</span>
     : <span className="db-empty-value">选择日期</span>}>
-    {close => <DateGrid value={value} pick={day => { onChange(day); close() }} />}
+    {close => <DateGrid value={value} pick={day => {
+      if (day !== value) onChange(day)
+      close()
+    }} />}
   </Popover>
 }

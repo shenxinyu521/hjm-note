@@ -66,13 +66,14 @@ export function tidyUp<T extends CanvasRect>(nodes: readonly T[], gap = 24, colu
 /** Freeze frame membership before moving anything. A frame and its contents
  * count as one layout target, even when the marquee selected both. */
 export function layoutTargets(nodes: CanvasNode[], ids: ReadonlySet<string>) {
-  const selected = nodes.filter(node => ids.has(node.id))
+  const selected = nodes.filter(node => ids.has(node.id) && !node.data.locked)
   const owners = new Map<string, string>()
   const frames = selected.filter(node => node.kind === 'frame')
     .sort((a, b) => b.width * b.height - a.width * a.height)
   for (const frame of frames) {
     if (owners.has(frame.id)) continue
     for (const member of getNodesInsideFrame(frame, nodes)) {
+      if (member.data.locked) continue
       if (member.kind === 'frame' && (member.width >= frame.width || member.height >= frame.height)) continue
       if (!owners.has(member.id)) owners.set(member.id, frame.id)
     }
@@ -92,6 +93,7 @@ export function layoutSelection(nodes: CanvasNode[], ids: ReadonlySet<string>, a
   }))
   if (!deltas.size) return nodes
   return nodes.map(node => {
+    if (node.data.locked) return node
     const delta = deltas.get(owners.get(node.id) ?? node.id)
     return delta ? { ...node, x: node.x + delta.x, y: node.y + delta.y } : node
   })

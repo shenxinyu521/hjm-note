@@ -3,7 +3,8 @@
   overflow: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 34px 38px;
-  padding-bottom: 16px;
+  isolation: isolate;
+  margin-bottom: 16px;
 }
 .db-table {
   table-layout: fixed;
@@ -37,9 +38,77 @@
   place-items: center;
 }
 .db-resizer::after { content: ''; width: 2px; height: 22px; border-radius: 1px; background: var(--accent); }
-.db-record td { height: 38px; border-bottom: 1px solid var(--border-subtle); transition: background 120ms; }
+.db-table :is(.db-row-check, .db-frozen) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-canvas);
+}
+.db-table .db-frozen { left: 36px; }
+.db-frozen::after {
+  content: '';
+  position: absolute;
+  inset: 0 -12px -1px auto;
+  width: 12px;
+  pointer-events: none;
+  background: linear-gradient(to right, color-mix(in oklch, var(--text-primary) 9%, transparent), transparent);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.db-table-scroll[data-scrolled='true'] .db-frozen::after { opacity: 1; }
+.db-table .db-row-check .db-check { margin: auto; }
+.db-record td { height: 38px; border-bottom: 1px solid var(--border-subtle); transition: background-color 120ms; }
 .db-record:is(:hover, :focus-within) td {
-  background: color-mix(in oklch, var(--bg-hover) 42%, transparent);
+  background: color-mix(in oklch, var(--bg-hover) 42%, var(--bg-canvas));
+}
+.db-record[data-selected='true'] td { background: color-mix(in oklch, var(--accent-soft) 72%, var(--bg-canvas)); }
+.db-record[data-selected='true']:hover td { background: var(--accent-soft); }
+.db-workspace .db-record td[data-col]:focus {
+  outline: 0;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+  border-radius: var(--radius-row);
+}
+.db-record .db-row-check .db-check, .db-record-actions { transition: opacity 120ms; }
+.db-record:not(:hover, :focus-within, [data-selected='true']) .db-row-check .db-check,
+.db-record:not(:hover, :focus-within) .db-record-actions:not([aria-expanded='true']) { opacity: 0; }
+.db-record .db-record-actions { padding: 4px; }
+/* Keep the scrollport and its sticky footer together above the floating bar. */
+.db-table-scroll[data-bulk='true'] { margin-bottom: 68px; }
+.db-bulk.db-flex {
+  position: absolute;
+  inset: auto 0 12px;
+  z-index: 4;
+  width: fit-content;
+  max-width: calc(100% - 12px);
+  margin-inline: auto;
+  padding: 6px;
+  gap: 2px;
+  border-radius: 100px;
+  background: color-mix(in oklch, var(--bg-elevated) 93%, transparent);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-popover), var(--shadow-highlight);
+}
+.db-bulk strong {
+  margin-inline: 8px 2px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border-subtle);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.db-bulk .db-btn { height: 30px; border-radius: 100px; }
+.db-bulk-form { width: min(264px, 85vw); }
+.db-bulk-form .db-segment .db-btn { flex: 1; }
+.db-bulk-options { max-height: min(28vh, 228px); overflow-y: auto; overscroll-behavior: contain; }
+@container database (width < 440px) {
+  .db-bulk .db-btn > span, .db-bulk .lucide-chevron-down { display: none; }
+  .db-bulk .db-btn { width: 30px; padding: 4px; }
+  .db-bulk strong { padding-right: 6px; margin-inline: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .db-frozen::after, .db-record td, .db-record .db-row-check .db-check, .db-record-actions { transition: none; }
 }
 .db-cell {
   position: relative;

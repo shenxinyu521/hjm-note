@@ -6,6 +6,7 @@ import { displayTitle } from '../../../shared/text'
 import { cardExcerpt, readCardSource } from './cardSource'
 import { escapeXml, exportFont, exportPalette, textBlock, textMeasure, warmPaper, type Measure, type Palette } from './exportStyle'
 import { dataUrl } from './images'
+import { lockPath } from './model'
 
 export type CanvasExportFormat = 'png' | 'svg'
 interface Card { title: string; excerpt?: string }
@@ -89,7 +90,7 @@ function nodeSvg(node: CanvasNode, options: RenderOptions, colors: Palette) {
 }
 
 function connector(edge: CanvasEdge, from: CanvasNode, to: CanvasNode, colors: Palette, measure?: Measure) {
-  const { start, end, path, label } = computeSmartAnchorPath(from, to, edge.sourceAnchor, edge.targetAnchor)
+  const { controls, path, label } = computeSmartAnchorPath(from, to, edge.sourceAnchor, edge.targetAnchor, edge.style.route)
   const { style } = edge
   const tone = style.tone ?? 'paper'
   const stroke = tone === 'paper' ? colors.secondary : colors.tones[tone].ink
@@ -97,16 +98,8 @@ function connector(edge: CanvasEdge, from: CanvasNode, to: CanvasNode, colors: P
   let svg = `<path d="${path}" fill="none" stroke="${stroke}" stroke-width="1.6"` +
     (style.arrowStart ? ` marker-start="${marker}"` : '') + (style.arrowEnd ? ` marker-end="${marker}"` : '') +
     (style.dashed ? ' stroke-dasharray="7 5"' : '') + '/>'
-  const bounds: CanvasRect[] = []
-  // A fixed port can curve beyond both nodes. The control polygon bounds
-  // the cubic, including outward-facing arrows on two same-side ports.
-  if (edge.sourceAnchor && edge.sourceAnchor !== 'auto' || edge.targetAnchor && edge.targetAnchor !== 'auto') {
-    const bend = Math.max(22, Math.min(240, Math.hypot(end.x - start.x, end.y - start.y) * .46))
-    for (const [point, anchor] of [[start, edge.sourceAnchor], [end, edge.targetAnchor]] as const) {
-      bounds.push({ x: point.x + (anchor === 'left' ? -bend : anchor === 'right' ? bend : 0),
-        y: point.y + (anchor === 'top' ? -bend : anchor === 'bottom' ? bend : 0), width: 0, height: 0 })
-    }
-  }
+  // Include off-board bends and the cubic control polygon in the exported viewport.
+  const bounds: CanvasRect[] = controls.map(point => ({ ...point, width: 0, height: 0 }))
   if (edge.label) {
     const width = Math.min(180, 20 + (measure?.(edge.label, 12, 500) ?? Array.from(edge.label).length * 12))
     const x = label.x - width / 2, y = label.y - 12
@@ -139,7 +132,10 @@ function render(graph: CanvasGraph, options: RenderOptions, scale: 1 | 2) {
   const frames: string[] = [], objects: string[] = []
   for (const node of [...nodes].sort((a, b) => a.zIndex - b.zIndex)) {
     const layer = node.kind === 'frame' ? frames : objects
-    layer.push(`<g transform="translate(${node.x} ${node.y})">${nodeSvg(node, options, colors)}</g>`)
+    const lock = node.data.locked ? `<g transform="translate(${node.width - 10} 10)">` +
+      `<circle r="9" fill="${colors.tones.paper.paper}" stroke="${colors.border}"/>` +
+      `<path d="${lockPath}" stroke="${colors.secondary}" stroke-width="1.4" fill="none"/></g>` : ''
+    layer.push(`<g transform="translate(${node.x} ${node.y})">${nodeSvg(node, options, colors)}${lock}</g>`)
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width * scale}" height="${height * scale}" viewBox="${x} ${y} ${width} ${height}" font-family="${exportFont}" stroke-linecap="round" stroke-linejoin="round">` +
     (frame ? `<title>${escapeXml(frame.data.text || '画框')}</title>` : '') +

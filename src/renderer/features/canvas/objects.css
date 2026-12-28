@@ -206,3 +206,20 @@
   pointer-events: auto;
   opacity: 1;
 }
+
+.cv-stage[data-tool='select'] .cv-node[data-locked='true'] { cursor: default; }
+.cv-lock {
+  position: absolute;
+  z-index: 2;
+  right: 1px;
+  top: 1px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  pointer-events: none;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-highlight);
+}

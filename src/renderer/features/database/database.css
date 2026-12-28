@@ -36,7 +36,7 @@
 .db-inline-heading .db-btn { flex: none; font-size: 12px; }
 [data-mode='inline'] .db-tools { min-height: 44px; }
 [data-mode='inline'] .db-tabs > button { height: 32px; }
-[data-mode='inline'] .db-table-scroll { padding-bottom: 0; }
+[data-mode='inline'] .db-table-scroll[data-bulk='false'] { margin-bottom: 0; }
 [data-mode='inline'] .db-template-trigger span { display: none; }
 .db-template-trigger { font-size: 12px; }
 .db-template-trigger i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
@@ -242,3 +242,28 @@
   .db-drawer-scroll { padding: 24px 20px; }
   .db-peek-field { grid-template-columns: 100px minmax(0,1fr); }
 }
+
+.db-viewbar .db-btn:disabled { color: var(--text-muted); opacity: .5; }
+.db-transfer-actions { padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+.db-csv.db-palette {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  max-height: 72vh;
+  overflow: auto;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.db-csv h2 { font-size: 15px; font-weight: 600; color: var(--text-primary); }
+.db-csv h2 svg { color: var(--accent); }
+.db-csv p { line-height: 1.65; min-width: 0; }
+.db-csv ol:not(:empty) {
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-row);
+  background: var(--bg-sidebar);
+  line-height: 2;
+  color: var(--text-primary);
+}
+.db-csv li span { margin-right: 12px; }
+.db-csv .db-primary:disabled { opacity: .55; }

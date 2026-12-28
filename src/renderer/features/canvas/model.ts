@@ -12,6 +12,8 @@ export type Size = Pick<CanvasRect, 'width' | 'height'>
 export interface Selection { ids: string[]; edge?: string }
 export interface Port { id: string; side: CanvasAnchor }
 export const none: Selection = { ids: [] }
+// Shared, centered 18 × 18 badge for the live node and vector/raster exports.
+export const lockPath = 'M-4 -1H4V5H-4Z M-2.5 -1V-3A2.5 2.5 0 0 1 2.5 -3V-1 M0 1V2.5'
 
 const defaults: Record<CanvasNodeKind, [number, number, CanvasNodeData]> = {
   sticky: [216, 176, { tone: 'amber', text: '' }],
@@ -102,43 +104,115 @@ export function magneticTarget(nodes: CanvasNode[], point: CanvasPoint, exclude:
   return nearest ?? inside
 }
 
-/** Freeze membership at gesture start so a frame cannot collect nodes along its path. */
-export function movingIds(nodes: CanvasNode[], selected: string[]) {
+/** A selected frame owns its contents once, even with nested selections. */
+function members(nodes: CanvasNode[], selected: readonly string[], moving: boolean) {
   const ids = new Set(selected)
-  for (const frame of nodes) {
-    if (frame.kind !== 'frame' || !selected.includes(frame.id)) continue
-    for (const child of getNodesInsideFrame(frame, nodes)) ids.add(child.id)
+  const frames = nodes.filter(node => node.kind === 'frame' && ids.has(node.id))
+  for (const frame of frames) {
+    if (moving && frame.data.locked) continue
+    for (const child of getNodesInsideFrame(frame, nodes)) {
+      if (ids.has(child.id)) continue
+      if (child.kind === 'frame') {
+        if (child.width >= frame.width || child.height >= frame.height) continue
+        frames.push(child)
+      }
+      ids.add(child.id)
+    }
   }
+  if (moving) for (const node of nodes) if (node.data.locked) ids.delete(node.id)
   return ids
 }
 
-export function translate(nodes: CanvasNode[], ids: Set<string>, delta: CanvasPoint) {
-  return nodes.map(node => ids.has(node.id) ? { ...node, x: node.x + delta.x, y: node.y + delta.y } : node)
+/** Freeze membership at gesture start so a frame cannot collect nodes along its path. */
+export function movingIds(nodes: CanvasNode[], selected: readonly string[]) {
+  return members(nodes, selected, true)
+}
+
+export function translate(nodes: CanvasNode[], ids: ReadonlySet<string>, delta: CanvasPoint) {
+  if ((!delta.x && !delta.y) || !ids.size) return nodes
+  let changed = false
+  const result = nodes.map(node => {
+    if (!ids.has(node.id) || node.data.locked) return node
+    changed = true
+    return { ...node, x: node.x + delta.x, y: node.y + delta.y }
+  })
+  return changed ? result : nodes
+}
+
+export function nudgeDelta(key: string, shift: boolean): CanvasPoint {
+  const step = shift ? 10 : 1
+  return { x: key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0,
+    y: key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0 }
+}
+
+export function toggleLock(nodes: CanvasNode[], ids: ReadonlySet<string>) {
+  const locked = nodes.some(node => ids.has(node.id) && !node.data.locked)
+  return nodes.map(node => !ids.has(node.id) || node.data.locked === locked ? node :
+    { ...node, data: { ...node.data, locked } })
+}
+
+export function copySelection(graph: CanvasGraph, selected: readonly string[]): CanvasGraph {
+  const ids = members(graph.nodes, selected, false)
+  return structuredClone({
+    nodes: graph.nodes.filter(node => ids.has(node.id)),
+    edges: graph.edges.filter(edge => ids.has(edge.sourceNodeId) && ids.has(edge.targetNodeId))
+  })
+}
+
+function pasteSnapshot(graph: CanvasGraph, snapshot: CanvasGraph, canvasId: string, offset: number) {
+  const copies = new Map<string, string>()
+  let zIndex = graph.nodes.reduce((z, node) => Math.max(z, node.zIndex), 0)
+  const updatedAt = Date.now()
+  const additions = snapshot.nodes.map(node => {
+    const id = uuidv7()
+    copies.set(node.id, id)
+    const { kind, width, height, refDocId, refBlockId, data } = node
+    return { id, canvasId, kind, width, height, refDocId, refBlockId, data,
+      x: node.x + offset, y: node.y + offset, zIndex: ++zIndex, updatedAt }
+  })
+  const edges = snapshot.edges.flatMap(edge => {
+    const sourceNodeId = copies.get(edge.sourceNodeId), targetNodeId = copies.get(edge.targetNodeId)
+    const { sourceAnchor, targetAnchor, label, style } = edge
+    return sourceNodeId && targetNodeId ? [{ id: uuidv7(), canvasId, sourceNodeId, targetNodeId,
+      sourceAnchor, targetAnchor, label, style, updatedAt }] : []
+  })
+  return { graph: { nodes: [...graph.nodes, ...additions], edges: [...graph.edges, ...edges] }, copies }
+}
+
+/** A private, serializable clipboard. No board content is written to the OS text clipboard. */
+export class CanvasClipboard {
+  private snapshot?: CanvasGraph
+  private count = 0
+
+  get available() { return !!this.snapshot }
+
+  clear = () => { this.snapshot = undefined; this.count = 0 }
+
+  copy(graph: CanvasGraph, selected: readonly string[]) {
+    const snapshot = copySelection(graph, selected)
+    if (!snapshot.nodes.length) return
+    this.snapshot = snapshot
+    this.count = 0
+  }
+
+  paste(graph: CanvasGraph, canvasId: string) {
+    if (!this.snapshot) return
+    const { graph: result, copies } = pasteSnapshot(graph, structuredClone(this.snapshot), canvasId, 28 * ++this.count)
+    return { graph: result, ids: [...copies.values()] }
+  }
 }
 
 export function duplicate(graph: CanvasGraph, selected: string[], offset: number) {
-  const members = movingIds(graph.nodes, selected)
-  const copies = new Map<string, string>()
-  let zIndex = graph.nodes.reduce((z, node) => Math.max(z, node.zIndex), 0)
-  const additions = graph.nodes.filter(node => members.has(node.id)).map(node => {
-    const id = uuidv7()
-    copies.set(node.id, id)
-    return { ...node, id, x: node.x + offset, y: node.y + offset, zIndex: ++zIndex, updatedAt: Date.now(),
-      revision: undefined, createdAt: undefined, deletedAt: undefined }
-  })
-  const edges = graph.edges.flatMap(edge => {
-    const from = copies.get(edge.sourceNodeId), to = copies.get(edge.targetNodeId)
-    return from && to ? [{ ...edge, id: uuidv7(), sourceNodeId: from, targetNodeId: to, updatedAt: Date.now(),
-      revision: undefined, createdAt: undefined, deletedAt: undefined }] : []
-  })
-  return {
-    graph: { nodes: [...graph.nodes, ...additions], edges: [...graph.edges, ...edges] },
-    ids: selected.flatMap(id => copies.get(id) ?? [])
-  }
+  const snapshot = copySelection(graph, selected)
+  if (!snapshot.nodes.length) return { graph, ids: [] }
+  const { graph: result, copies } = pasteSnapshot(graph, snapshot, snapshot.nodes[0]!.canvasId, offset)
+  return { graph: result, ids: selected.flatMap(id => copies.get(id) ?? []) }
 }
 
 export function removeSelection(graph: CanvasGraph, selection: Selection): CanvasGraph {
   const ids = new Set(selection.ids)
+  for (const node of graph.nodes) if (node.data.locked) ids.delete(node.id)
+  if (!ids.size && !selection.edge) return graph
   return {
     nodes: graph.nodes.filter(node => !ids.has(node.id)),
     edges: graph.edges.filter(edge => edge.id !== selection.edge &&
@@ -148,6 +222,8 @@ export function removeSelection(graph: CanvasGraph, selection: Selection): Canva
 
 export function reorder(nodes: CanvasNode[], ids: string[], front: boolean) {
   const selected = new Set(ids)
+  for (const node of nodes) if (node.data.locked) selected.delete(node.id)
+  if (!selected.size) return nodes
   const moved = nodes.filter(node => selected.has(node.id))
   const rest = nodes.filter(node => !selected.has(node.id))
   return (front ? [...rest, ...moved] : [...moved, ...rest])
@@ -169,6 +245,11 @@ export function fitViewport(nodes: CanvasNode[], size: Size): CanvasViewport {
   return { x: size.width / 2 - center.x * zoom, y: top + height / 2 - center.y * zoom, zoom }
 }
 
+export function fitSelection(nodes: CanvasNode[], ids: ReadonlySet<string>, size: Size) {
+  const selected = nodes.filter(node => ids.has(node.id))
+  return fitViewport(selected.length ? selected : nodes, size)
+}
+
 export function overview(nodes: CanvasRect[], view: CanvasViewport, size: Size, map: Size) {
   const visible = { ...screenToCanvas({ x: 0, y: 0 }, view), width: size.width / view.zoom, height: size.height / view.zoom }
   const bounds = computeBoundingBox([...nodes, visible])!
@@ -186,7 +267,7 @@ export function placeInView(node: CanvasNode, graph: CanvasGraph, view: CanvasVi
   for (const edge of graph.edges) {
     const a = byId.get(edge.sourceNodeId), b = byId.get(edge.targetNodeId)
     if (!edge.label || !a || !b) continue
-    const p = computeSmartAnchorPath(a, b, edge.sourceAnchor, edge.targetAnchor).label
+    const p = computeSmartAnchorPath(a, b, edge.sourceAnchor, edge.targetAnchor, edge.style.route).label
     const width = Math.min(180, edge.label.length * 12 + 18)
     blockers.push({ x: p.x - width / 2, y: p.y - 12, width, height: 24 })
   }
