@@ -1,0 +1,43 @@
+name: hjm-cloud
+services:
+  hjm-cloud:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: hjm-cloud:1.3.0
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "${WG_BIND_IP:-127.0.0.1}:${PORT:-18780}:18780"
+    volumes:
+      - "${DATA_DIR:-./data}:/app/data"
+    environment:
+      NODE_ENV: production
+      BIND_HOST: 0.0.0.0
+      PORT: "18780"
+      DATA_DIR: /app/data
+      JWT_SECRET: "${JWT_SECRET:?请在 deploy/.env 设置至少 32 字符的独立密钥}"
+      ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
+      ADMIN_PATH: "${ADMIN_PATH:-/admin}"
+      ADMIN_DIST_DIR: /app/dist/admin
+      DEFAULT_REGISTRATION_MODE: "${DEFAULT_REGISTRATION_MODE:-open}"
+      DEFAULT_STORAGE_QUOTA_BYTES: "${DEFAULT_STORAGE_QUOTA_BYTES:-524288000}"
+      DEFAULT_MAX_ASSET_SIZE_BYTES: "${DEFAULT_MAX_ASSET_SIZE_BYTES:-26214400}"
+      AI_PROXY_ENABLED: "${AI_PROXY_ENABLED:-false}"
+      AI_UPSTREAM_BASE_URL: "${AI_UPSTREAM_BASE_URL:-https://api.deepseek.com/v1}"
+      AI_UPSTREAM_MODEL: "${AI_UPSTREAM_MODEL:-deepseek-chat}"
+      AI_UPSTREAM_API_KEY: "${AI_UPSTREAM_API_KEY:-}"
+      AI_DEFAULT_DAILY_QUOTA: "${AI_DEFAULT_DAILY_QUOTA:-15}"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
