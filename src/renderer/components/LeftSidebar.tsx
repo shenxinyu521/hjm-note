@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
   ArrowUpCircle, ArrowUpRight, CalendarDays, CheckSquare, ChevronDown, ChevronRight, ChevronsUpDown,
-  CircleAlert, Ellipsis, FilePlus2, FolderPlus, FolderUp, Hash, LayoutTemplate, Network, PanelLeft,
+  CircleAlert, Ellipsis, Feather, FilePlus2, FolderPlus, FolderUp, Hash, LayoutTemplate, Network, PanelLeft,
   PanelsTopLeft, Plus, Search, Settings, SquarePen, Star, Table2, Trash2
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
@@ -10,6 +10,7 @@ import { DOCUMENT_MIME, FOLDER_MIME, MAX_FOLDER_CARDS } from '../features/canvas
 import { treeTitle, type CollectionItem } from '../features/workbench/treeModel'
 import type { DocumentSummary } from '../../shared/types'
 import { useDesktop } from '../features/desktop'
+import { shortcutKeys } from '../features/desktop/capture'
 import { DailyCalendarWidget, DraggableDocTree } from '../features/workbench'
 import { isTreePage } from '../stores/workspaceLayout'
 import { SPRING_PANEL, SPRING_SNAPPY } from '../motion'
@@ -105,7 +106,7 @@ export function LeftSidebar() {
   const status = useWorkspace(state => state.status)
   const databases = useWorkspace(state => state.databases)
   const canvases = useWorkspace(state => state.canvases)
-  const { openSettings, updateState } = useDesktop()
+  const { openCapture, openSettings, state: desktop, updateState } = useDesktop()
   const hasUpdate = updateState?.status === 'available' || updateState?.status === 'downloaded'
   const active = useWorkspace(state => state.activeTab)
   const activeId = useWorkspace(state => state.activeId)
@@ -144,6 +145,11 @@ export function LeftSidebar() {
     </button>
     <div className="sidebar-scroll">
       <nav aria-label="快捷访问" className="quick-nav">
+        <motion.button aria-label="闪念速记" onClick={openCapture}
+          whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}>
+          <Feather /><span className="grow">闪念速记</span>
+          <kbd>{shortcutKeys(desktop.preferences.quickCaptureShortcut, isMac).join(isMac ? '' : '+')}</kbd>
+        </motion.button>
         <div className="daily-shortcut">
           <button onClick={() => run('daily')}><CalendarDays />今日日记</button>
           <IconButton label={calendarOpen ? '收起日记日历' : '展开日记日历'} aria-expanded={calendarOpen}
