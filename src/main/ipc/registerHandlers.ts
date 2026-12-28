@@ -7,12 +7,17 @@ import type { DatabaseRowRecord } from '../../shared/contracts/database'
 import type { DocumentDetail } from '../../shared/types'
 import { createCanvasHandlers } from '../features/canvas'
 import { createDesktopHandlers, type installDesktopRuntime } from '../features/desktop'
-import { createPortabilityHandlers, renderHtmlToPdf, withAutomaticSnapshots } from '../features/portability'
+import { cleanOrphanedAssets, getStorageBreakdown } from '../features/desktop/healthService'
+import {
+  createPortabilityHandlers, deleteBackup, getAutoBackupConfig, listBackups, openBackupFolder,
+  renderHtmlToPdf, restoreBackup, runBackupNow, setAutoBackupConfig, withAutomaticSnapshots
+} from '../features/portability'
 import { createDatabaseHandlers } from '../features/database'
 import { createEditorHandlers } from '../features/editor'
 import { createKnowledgeHandlers, syncDocumentLinks } from '../features/knowledge'
 import { createTaskHandlers } from '../features/tasks'
 import { createWorkbenchHandlers } from '../features/workbench'
+import { getPinnedTagIds, setPinnedTagIds } from '../db/repositories/documentRepo'
 import type { VaultManager } from '../vault/vaultManager'
 
 type Handlers = { [C in Channel]: (...args: Args<C>) => Result<C> | Promise<Result<C>> }
@@ -20,10 +25,11 @@ type Handlers = { [C in Channel]: (...args: Args<C>) => Result<C> | Promise<Resu
 interface NativeServices {
   desktop?: ReturnType<typeof installDesktopRuntime>
   saveDialog?: (filename: string, format: ExportFormat) => Promise<string | null>
+  openExternal?: (url: string) => Promise<void> | void
 }
 
 export function createHandlers(manager: VaultManager, chooseDirectory: () => Promise<string | null>,
-  { desktop, saveDialog }: NativeServices = {}): Handlers {
+  { desktop, saveDialog, openExternal }: NativeServices = {}): Handlers {
   const editor = createEditorHandlers(manager)
   const databases = createDatabaseHandlers(manager)
   const workbench = createWorkbenchHandlers(manager)
@@ -58,6 +64,28 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
     'portability:openSaveDialog': saveDialog ?? (() => null),
     'window:openQuickCapture': () => desktop?.open(),
     'window:hideQuickCapture': () => desktop?.hide(),
+    'window:openExternal': async url => {
+      if (openExternal) await openExternal(url)
+      else await (await import('electron')).shell.openExternal(url)
+      return { ok: true } as const
+    },
+    'organization:duplicateDocument': input => manager.documents.duplicate(input.docId, { recursive: input.recursive }),
+    'organization:listTags': () => manager.documents.listTags(true),
+    'organization:renameTag': input => manager.documents.renameTag(input.tagId, input.name),
+    'organization:mergeTags': input => manager.documents.mergeTags(input.sourceTagId, input.targetTagId),
+    'organization:setTagColor': input => manager.documents.setTagColor(input.tagId, input.color),
+    'organization:deleteTag': input => manager.documents.deleteTag(input.tagId),
+    'organization:getPinnedTagIds': () => getPinnedTagIds(manager),
+    'organization:setPinnedTagIds': ids => setPinnedTagIds(manager, ids),
+    'organization:getAutoBackupConfig': () => getAutoBackupConfig(manager),
+    'organization:setAutoBackupConfig': config => setAutoBackupConfig(manager, config),
+    'organization:runBackupNow': () => runBackupNow(manager),
+    'organization:listBackups': () => listBackups(manager),
+    'organization:deleteBackup': filename => deleteBackup(manager, filename),
+    'organization:restoreBackup': filename => restoreBackup(manager, filename),
+    'organization:openBackupFolder': () => openBackupFolder(manager),
+    'organization:getStorageBreakdown': () => getStorageBreakdown(manager),
+    'organization:cleanOrphanedAssets': () => cleanOrphanedAssets(manager),
     'databases:createRow': (id, input) => writeDocument(() => databases['databases:createRow'](id, input)),
     'workbench:createFromTemplate': input => writeDocument(() => workbench['workbench:createFromTemplate'](input)),
     'workbench:saveAsTemplate': input => writeDocument(() => workbench['workbench:saveAsTemplate'](input)),
@@ -74,6 +102,7 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
     'documents:permanentDelete': id => manager.documents.permanentDelete(id),
     'tags:list': () => manager.documents.listTags(),
     'search:query': (q, options) => manager.search.query(q, options),
+    'search:queryUnified': (q, options) => manager.search.queryUnified(q, options),
     'settings:get': () => manager.getSettings(),
     'settings:update': patch => manager.updateSettings(patch),
     'window:getPlatform': () => ({ platform: process.platform, isMac: process.platform === 'darwin' })

@@ -47,6 +47,8 @@ export default defineConfig({
               // Keep static dependencies together, leaving diagram renderers lazy.
               { name: 'mermaid', test: /node_modules[\\/]mermaid[\\/]/ },
               { name: 'workspace-state', test: /src[\\/]renderer[\\/]stores[\\/]/ },
+              { name: 'editor-feature', test: /src[\\/]renderer[\\/]features[\\/]editor[\\/]/ },
+              { name: 'workbench-feature', test: /src[\\/]renderer[\\/]features[\\/]workbench[\\/]/ },
               { name: 'share-card', test: /features[\\/]desktop[\\/](shareCard|shareText|ShareCardModal)\.tsx?$/ },
               { name: 'database-feature', test: /(features[\\/]database|shared[\\/]formula)[\\/]/ },
               // The sidebar imports drop helpers eagerly. Keep the board itself lazy.

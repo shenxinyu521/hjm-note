@@ -15,8 +15,10 @@ import { CanvasSession } from '../features/canvas/session'
 import type { CanvasCommand } from '../features/canvas'
 import type { TaskCommand } from '../features/tasks'
 import { openFind } from '../features/editor/extensions/FindReplaceExtension'
+import { serializeDocToMarkdown } from '../features/editor/clipboard'
 import type { DatabaseCommand } from '../features/database'
 import { notifyKnowledgeChanged } from '../features/knowledge/client'
+import { useHistoryStore, type NavigationEntry } from '../features/workbench/historyStore'
 import { persistSplitLayout, useSplitStore } from '../features/workbench/splitStore'
 import { branchIds, draft, placeholder, toSummary } from './documentState'
 import { documentTab, isTreePage, reconcileLayout, selectedTab } from './workspaceLayout'
@@ -24,7 +26,7 @@ import { SaveQueue, type SaveState } from './saveQueue'
 
 export type PaletteMode = 'palette' | 'switcher' | 'all' | 'favorites' | 'tag' | 'boards'
 export type Modal = PaletteMode | 'cover' | 'search' | 'vault' | 'templates' | 'saveTemplate' | 'preferences'
-  | 'history' | 'checkpoint' | 'import' | 'document' | 'backup'
+  | 'history' | 'checkpoint' | 'import' | 'document' | 'backup' | 'tagManager'
 export type Panel = 'outline' | 'links' | 'info' | 'history'
 
 interface Workspace {
@@ -38,6 +40,7 @@ interface Workspace {
   canvasSaving: boolean
   canvasError: string | null
   tags: TagWithCount[]
+  pinnedTagIds: string[]
   details: Record<string, DocumentDetail>
   saves: Record<string, SaveState>
   /** Document IDs retained by the split layout, including background tabs. */
@@ -70,6 +73,11 @@ interface Workspace {
   scrollPosition: (tabId: string) => number
   rememberScroll: (tabId: string, top: number) => void
   createDoc: (input?: CreateDocumentInput) => Promise<void>
+  duplicateDoc: (id: string, recursive?: boolean) => Promise<void>
+  renameCollection: (entityType: 'database' | 'canvas', id: string, title: string) => Promise<void>
+  navigateHistory: (paneId: string, direction: 'back' | 'forward') => Promise<void>
+  setTagsState: (tags: TagWithCount[], pinnedTagIds: string[]) => void
+  togglePinTag: (tagId: string) => Promise<void>
   createLinkedPage: (title: string, id: string) => Promise<DocumentDetail>
   acceptPage: (doc: DocumentDetail, open?: boolean) => void
   selectDate: (key: string) => Promise<void>
@@ -123,7 +131,7 @@ function mergeCollections<T extends CanvasSummary | DatabaseSummary>(
 }
 
 const initial = {
-  status: null, isMac: true, settings: defaultSettings, docs: [], databases: [], tags: [], details: {}, saves: {},
+  status: null, isMac: true, settings: defaultSettings, docs: [], databases: [], tags: [], pinnedTagIds: [] as string[], details: {}, saves: {},
   canvases: [], canvasCommands: [], canvasSaving: false, canvasError: null,
   tabs: [], activeTab: undefined, activeId: null, editing: false, focus: false, panel: 'outline' as Panel,
   typewriterMode: false, tasksOverview: undefined, taskCommands: [],
@@ -186,8 +194,11 @@ export const useWorkspace = create<Workspace>((set, get) => {
   async function refreshMetadata() {
     const version = ++metadataRequest
     try {
-      const [status, tags] = await Promise.all([api.vault.getStatus(), api.tags.list()])
-      if (version === metadataRequest) set({ status, tags })
+      const [status, tags, pinnedTagIds] = await Promise.all([
+        api.vault.getStatus(), api.tags.list(),
+        api.organization ? api.organization.getPinnedTagIds() : Promise.resolve(get().pinnedTagIds)
+      ])
+      if (version === metadataRequest) set({ status, tags, pinnedTagIds })
     } catch (error) { report(error) }
   }
 
@@ -223,8 +234,30 @@ export const useWorkspace = create<Workspace>((set, get) => {
     }
   })
 
+  function historyEntry(tab: PaneTab): NavigationEntry | null {
+    if (tab.kind === 'templates') return null
+    return { kind: tab.kind, refId: tab.refId, title: tab.title }
+  }
+
   // Only the split store owns tabs. Publish a projection for the inspector and shell commands.
   useSplitStore.subscribe((layout, previous) => {
+    const prevLeaves = listLeaves(previous.layout)
+    const nextLeaves = listLeaves(layout.layout)
+    const prevById = new Map(prevLeaves.map(leaf => [leaf.id, leaf]))
+    const nextIds = new Set(nextLeaves.map(leaf => leaf.id))
+    const history = useHistoryStore.getState()
+    for (const prev of prevLeaves) if (!nextIds.has(prev.id)) history.removePane(prev.id)
+    for (const leaf of nextLeaves) {
+      if (!prevById.has(leaf.id) && previous.activePaneId && leaf.id !== previous.activePaneId) {
+        history.clonePane(previous.activePaneId, leaf.id)
+      }
+      const tab = leaf.tabs.find(item => item.id === leaf.activeTabId)
+      const prevTab = prevById.get(leaf.id)?.tabs.find(item => item.id === prevById.get(leaf.id)?.activeTabId)
+      if (tab && (!prevTab || prevTab.id !== tab.id || prevTab.refId !== tab.refId || prevTab.title !== tab.title)) {
+        const entry = historyEntry(tab)
+        if (entry) history.push(leaf.id, entry)
+      }
+    }
     const activeTab = selectedTab(layout)
     const activeId = activeTab?.kind === 'document' ? activeTab.refId : null
     const current = get()
@@ -233,7 +266,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
       navigation++
       if (current.activeId) void queue.flush(current.activeId)
     }
-    const documents = listLeaves(layout.layout).flatMap(pane => pane.tabs.filter(tab => tab.kind === 'document'))
+    const documents = nextLeaves.flatMap(pane => pane.tabs.filter(tab => tab.kind === 'document'))
     const tabIds = new Set(documents.map(tab => tab.id))
     for (const id of positions.keys()) if (!tabIds.has(id)) positions.delete(id)
     const tabs = [...new Set(documents.map(tab => tab.refId))]
@@ -252,13 +285,15 @@ export const useWorkspace = create<Workspace>((set, get) => {
     persistence = undefined
     positions.clear()
     boards.clear()
+    useHistoryStore.getState().reset()
     generation++
     navigation++
     metadataRequest++
     set({ ...initial, busy: true })
     try {
-      const [status, docs, databases, canvases, tags, settings, platform] = await Promise.all([
+      const [status, docs, databases, canvases, tags, pinnedTagIds, settings, platform] = await Promise.all([
         api.vault.getStatus(), api.documents.listTree(true), api.databases.list(), api.canvases.list(), api.tags.list(),
+        api.organization ? api.organization.getPinnedTagIds() : Promise.resolve([]),
         api.settings.get(), api.window.getPlatform()
       ])
       const vaultId = status.activeVault.id
@@ -266,7 +301,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
       const layout = reconcileLayout(preferences.layout, docs, databases, canvases)
       useSplitStore.setState(layout)
       persistence = persistSplitLayout(useSplitStore, vaultId, api.workbench, report, undefined, true)
-      set({ status, docs, databases, canvases, tags, settings, isMac: platform.isMac, busy: false })
+      set({ status, docs, databases, canvases, tags, pinnedTagIds, settings, isMac: platform.isMac, busy: false })
       void refreshTasks()
     } catch (error) {
       set({ busy: false })
@@ -346,6 +381,89 @@ export const useWorkspace = create<Workspace>((set, get) => {
     set({ editing: page.kind !== 'folder' })
     queue.enqueue(id, {})
     await queue.flush(id)
+  }
+
+  async function duplicateDoc(id: string, recursive = true) {
+    if (get().busy || !api.organization) return
+    if (!await queue.flush(id)) return
+    try {
+      const copy = await track(api.organization.duplicateDocument({ docId: id, recursive }))
+      const rows = await track(api.documents.listTree(true))
+      replaceTree(rows)
+      acceptPage(copy, true)
+    } catch (error) { report(error) }
+  }
+
+  async function renameCollection(entityType: 'database' | 'canvas', id: string, title: string) {
+    const trimmed = title.trim()
+    if (get().busy || !trimmed) return
+    if (entityType === 'database') {
+      const previous = get().databases
+      set({ databases: previous.map(db => db.id === id ? { ...db, title: trimmed } : db) })
+      try {
+        const updated = await track(api.databases.update(id, { title: trimmed }))
+        set(state => ({ databases: state.databases.map(db => db.id === id ? updated.database : db) }))
+      } catch (error) {
+        set({ databases: previous })
+        report(error)
+      }
+      return
+    }
+    const previous = get().canvases
+    set({ canvases: previous.map(board => board.id === id ? { ...board, title: trimmed } : board) })
+    try {
+      const updated = await track(api.canvases.update(id, { title: trimmed }))
+      set(state => ({ canvases: state.canvases.map(board => board.id === id ? updated.canvas : board) }))
+    } catch (error) {
+      set({ canvases: previous })
+      report(error)
+    }
+  }
+
+  async function openHistoryEntry(paneId: string, entry: NavigationEntry) {
+    split().focusPane(paneId)
+    if (entry.kind === 'document') {
+      await open(entry.refId, false, entry.blockId ?? undefined)
+    } else if (entry.kind === 'database') {
+      openDatabase(entry.refId)
+    } else if (entry.kind === 'canvas') {
+      openCanvas(entry.refId)
+    } else if (entry.kind === 'graph') {
+      select({ kind: 'graph', id: 'graph', refId: entry.refId, title: '知识图谱' })
+    } else if (entry.kind === 'tasks') {
+      select({ kind: 'tasks', id: 'tasks', refId: 'tasks', title: '今日与待办' })
+    } else if (entry.kind === 'trash') {
+      select({ kind: 'trash', id: 'trash', refId: 'trash', title: '回收站' })
+    }
+  }
+
+  async function navigateHistory(paneId: string, direction: 'back' | 'forward') {
+    if (get().busy) return
+    const history = useHistoryStore.getState()
+    const move = direction === 'back' ? history.goBack : history.goForward
+    try {
+      await move(paneId, entry => openHistoryEntry(paneId, entry))
+    } catch (error) { report(error) }
+  }
+
+  function setTagsState(tags: TagWithCount[], pinnedTagIds: string[]) {
+    const used = tags.filter(tag => tag.count > 0)
+    set({ tags: used, pinnedTagIds })
+    void refreshLibrary()
+  }
+
+  async function togglePinTag(tagId: string) {
+    if (!api.organization) return
+    const current = get().pinnedTagIds
+    const next = current.includes(tagId) ? current.filter(id => id !== tagId) : [...current, tagId]
+    set({ pinnedTagIds: next })
+    try {
+      const saved = await track(api.organization.setPinnedTagIds(next))
+      set({ pinnedTagIds: saved })
+    } catch (error) {
+      set({ pinnedTagIds: current })
+      report(error)
+    }
   }
 
   function refreshRows() {
@@ -893,6 +1011,23 @@ export const useWorkspace = create<Workspace>((set, get) => {
         updateSettings({ theme: themes[(themes.indexOf(settings.theme) + 1) % themes.length]! })
         break
       case 'focus': set({ focus: !focus }); break
+      case 'navigateBack': void navigateHistory(state.activePaneId, 'back'); break
+      case 'navigateForward': void navigateHistory(state.activePaneId, 'forward'); break
+      case 'duplicateDoc': if (active && isTreePage(active)) void duplicateDoc(active.id); break
+      case 'manageTags': showModal('tagManager'); break
+      case 'copyMarkdown': {
+        if (!activeId) break
+        const detail = get().details[activeId]
+        const editor = get().editor
+        const doc = editor && !editor.isDestroyed
+          ? (editor.getJSON() as { type: 'doc'; content?: ProseMirrorNode[] })
+          : detail?.content
+        if (doc) {
+          const md = serializeDocToMarkdown(doc)
+          void navigator.clipboard.writeText(md).catch(() => report(new Error('复制 Markdown 失败')))
+        }
+        break
+      }
     }
   }
 
@@ -900,7 +1035,8 @@ export const useWorkspace = create<Workspace>((set, get) => {
     ...initial, initialize, open, openInRightSplit, load, navigate: (id, blockId) => { void open(id, false, blockId) },
     scrollPosition: id => positions.get(id) ?? 0,
     rememberScroll: (id, top) => { positions.set(id, top) },
-    closeTab, createDoc, acceptPage, createLinkedPage, selectDate, move, replaceTree, openDatabase, selectDatabaseView,
+    closeTab, createDoc, duplicateDoc, renameCollection, navigateHistory, setTagsState, togglePinTag,
+    acceptPage, createLinkedPage, selectDate, move, replaceTree, openDatabase, selectDatabaseView,
     createDatabase, moveDatabase, deleteDatabase, createCanvas, moveCanvas, deleteCanvas,
     refreshLibrary, refreshTasks, registerTaskCommands, openCanvas, canvasSession, registerCanvas, registerCanvasCommands,
     registerCommands, registerDatabase, patch, saveRich, savePage: id => { void queue.flush(id) },
@@ -914,6 +1050,18 @@ useWorkspace.subscribe((current, previous) => {
   const before = useSplitStore.getState()
   const snapshot = reconcileLayout(before, current.docs, current.databases, current.canvases)
   if (snapshot.layout !== before.layout) useSplitStore.setState(snapshot)
+  const activeDocs = new Set(current.docs.filter(d => d.deletedAt === null).map(d => d.id))
+  const activeDbs = new Set(current.databases.filter(d => d.deletedAt === null).map(d => d.id))
+  const activeBoards = new Set(current.canvases.filter(c => c.deletedAt === null).map(c => c.id))
+  const history = useHistoryStore.getState()
+  for (const pane of listLeaves(snapshot.layout)) {
+    history.prune(pane.id, entry =>
+      entry.kind === 'document' ? activeDocs.has(entry.refId)
+        : entry.kind === 'database' ? activeDbs.has(entry.refId)
+          : entry.kind === 'canvas' ? activeBoards.has(entry.refId)
+            : true
+    )
+  }
 })
 
 export function usePage() {

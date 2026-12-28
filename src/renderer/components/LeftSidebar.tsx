@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
-  ArrowUpCircle, ArrowUpRight, CalendarDays, CheckSquare, ChevronDown, ChevronRight, ChevronsUpDown,
-  CircleAlert, Ellipsis, Feather, FilePlus2, FolderPlus, FolderUp, Hash, LayoutTemplate, Network, PanelLeft,
-  PanelsTopLeft, Plus, Search, Settings, SquarePen, Star, Table2, Trash2
+  ArrowUpCircle, ArrowUpDown, ArrowUpRight, CalendarDays, CheckSquare, ChevronDown, ChevronRight, ChevronsUpDown,
+  CircleAlert, Copy, Ellipsis, Feather, FilePlus2, FoldVertical, FolderPlus, FolderUp, Hash, LayoutTemplate, Network, PanelLeft,
+  PanelsTopLeft, Pencil, Pin, Plus, Search, Settings, Settings2, SquarePen, Star, Table2, Trash2, UnfoldVertical
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { DOCUMENT_MIME, FOLDER_MIME, MAX_FOLDER_CARDS } from '../features/canvas/drops'
 import { shortDayTag } from '../features/workbench/calendar'
-import { filterKnowledgeTreeDocs, listRecentDailyDocs, treeTitle, type CollectionItem } from '../features/workbench/treeModel'
+import {
+  filterKnowledgeTreeDocs, listRecentDailyDocs, treeTitle, type CollectionItem, type UnifiedTreeItem
+} from '../features/workbench/treeModel'
 import { localDateKey } from '../../shared/text'
-import type { DocumentSummary } from '../../shared/types'
+import type { DocumentSummary, TagWithCount } from '../../shared/types'
 import { useDesktop } from '../features/desktop'
 import { shortcutKeys } from '../features/desktop/capture'
 import { DailyCalendarWidget, DraggableDocTree } from '../features/workbench'
@@ -43,11 +45,12 @@ function CreateItems({ parentId, onCreate }: { parentId?: string; onCreate?: () 
     }} />)
 }
 
-function CollectionMenu({ item }: { item: CollectionItem }) {
+function CollectionMenu({ item, onRename }: { item: CollectionItem; onRename?: () => void }) {
   const { openDatabase, openCanvas, moveDatabase, moveCanvas, deleteDatabase, deleteCanvas } = useWorkspace.getState()
   const database = item.entityType === 'database'
   return <>
     <MenuAction icon={ArrowUpRight} label="打开" onSelect={() => (database ? openDatabase : openCanvas)(item.id)} />
+    {onRename && <MenuAction icon={Pencil} label="重命名" onSelect={onRename} />}
     {item.parentId !== null && <MenuAction icon={FolderUp} label="移出到根目录"
       onSelect={() => void (database ? moveDatabase : moveCanvas)(item.id, null)} />}
     <MenuSeparator />
@@ -56,11 +59,13 @@ function CollectionMenu({ item }: { item: CollectionItem }) {
   </>
 }
 
-function TreeMenu({ page }: { page: DocumentSummary }) {
-  const { patch, trash, showModal } = useWorkspace.getState()
+function TreeMenu({ page, onRename }: { page: DocumentSummary; onRename?: () => void }) {
+  const { patch, trash, showModal, duplicateDoc } = useWorkspace.getState()
   return <>
     <CreateItems parentId={page.id} />
     <MenuSeparator />
+    {onRename && <MenuAction icon={Pencil} label="重命名" onSelect={onRename} />}
+    <MenuAction icon={Copy} label="创建副本" onSelect={() => void duplicateDoc(page.id)} />
     <MenuAction icon={Star} label={page.isFavorite ? '取消收藏' : '加入收藏'} onSelect={() =>
       patch(page.id, { isFavorite: !page.isFavorite }, true)} />
     {page.kind !== 'folder' && <MenuAction icon={LayoutTemplate} label="存为模板"
@@ -70,12 +75,12 @@ function TreeMenu({ page }: { page: DocumentSummary }) {
   </>
 }
 
-function TreeActions({ page }: { page: DocumentSummary }) {
+function TreeActions({ page, onRename }: { page: DocumentSummary; onRename: () => void }) {
   const { createDoc } = useWorkspace.getState()
   const title = treeTitle(page)
   return <>
     <Popup label="文档选项" trigger={<IconButton label={'更多操作 ' + title}><Ellipsis size={15} /></IconButton>}>
-      <TreeMenu page={page} />
+      <TreeMenu page={page} onRename={onRename} />
     </Popup>
     <IconButton label={'在 ' + title + ' 下新建子页面'} onClick={() => void createDoc({ parentId: page.id })}>
       <Plus size={15} />
@@ -104,24 +109,46 @@ export function LeftSidebar() {
   const isMac = useWorkspace(state => state.isMac)
   const docs = useWorkspace(state => state.docs)
   const tags = useWorkspace(state => state.tags)
+  const pinnedTagIds = useWorkspace(state => state.pinnedTagIds)
   const status = useWorkspace(state => state.status)
   const databases = useWorkspace(state => state.databases)
   const canvases = useWorkspace(state => state.canvases)
   const { openCapture, openSettings, state: desktop, updateState } = useDesktop()
   const hasUpdate = updateState?.status === 'available' || updateState?.status === 'downloaded'
   const active = useWorkspace(state => state.activeTab)
-  const { run, showModal, selectDate, open, move, openDatabase, openCanvas, moveDatabase, moveCanvas } = useWorkspace.getState()
+  const {
+    run, showModal, selectDate, open, move, patch, renameCollection, togglePinTag,
+    openDatabase, openCanvas, moveDatabase, moveCanvas
+  } = useWorkspace.getState()
   const activeItem = active && (active.kind === 'document' || active.kind === 'database' || active.kind === 'canvas')
     ? { kind: active.kind, id: active.refId } : null
   const openTasks = useWorkspace(state => state.tasksOverview?.totalOpen)
   const [context, setContext] = useState<{
     x: number; y: number
-  } & ({ page: DocumentSummary } | { collection: CollectionItem })>()
+  } & ({ page: DocumentSummary } | { collection: CollectionItem } | { tag: TagWithCount })>()
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [showAllDaily, setShowAllDaily] = useState(false)
   const [documentsOpen, setDocumentsOpen] = useState(true)
   const [tagsOpen, setTagsOpen] = useState(true)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [sortMode, setSortMode] = useState<'manual' | 'updated' | 'title'>('manual')
+  const [expandSignal, setExpandSignal] = useState<{ mode: 'expand' | 'collapse'; token: number }>()
   const tree = useMemo(() => filterKnowledgeTreeDocs(docs, databases, canvases), [docs, databases, canvases])
+  const sortedTags = useMemo(() => {
+    const pinned = new Set(pinnedTagIds)
+    return [...tags].sort((a, b) => {
+      const pa = pinned.has(a.id) ? pinnedTagIds.indexOf(a.id) : Number.MAX_SAFE_INTEGER
+      const pb = pinned.has(b.id) ? pinnedTagIds.indexOf(b.id) : Number.MAX_SAFE_INTEGER
+      if (pa !== pb) return pa - pb
+      return b.count - a.count || (a.id < b.id ? -1 : 1)
+    })
+  }, [tags, pinnedTagIds])
+
+  async function commitRename(item: UnifiedTreeItem, nextTitle: string) {
+    setRenamingId(null)
+    if (item.entityType === 'document') patch(item.id, { title: nextTitle }, true)
+    else await renameCollection(item.entityType, item.id, nextTitle)
+  }
   const dailyDocs = useMemo(() => listRecentDailyDocs(docs), [docs])
   const activeDaily = active?.kind === 'document'
     ? dailyDocs.find(page => page.id === active.refId)
@@ -221,17 +248,32 @@ export function LeftSidebar() {
           <button className="label" aria-expanded={documentsOpen} onClick={() => setDocumentsOpen(!documentsOpen)}>
             知识目录<ChevronDown size={12} />
           </button>
-          <Popup label="新建内容" trigger={<IconButton label="新建内容"><Plus size={16} /></IconButton>}>
-            <CreateItems onCreate={() => setDocumentsOpen(true)} />
-          </Popup>
+          <div className="section-actions">
+            <Popup label="目录排序与展开" trigger={<IconButton label="目录排序与展开"><ArrowUpDown size={14} /></IconButton>}>
+              <MenuAction label="手动排序" checked={sortMode === 'manual'} onSelect={() => setSortMode('manual')} />
+              <MenuAction label="最近更新" checked={sortMode === 'updated'} onSelect={() => setSortMode('updated')} />
+              <MenuAction label="按名称排序" checked={sortMode === 'title'} onSelect={() => setSortMode('title')} />
+              <MenuSeparator />
+              <MenuAction icon={UnfoldVertical} label="全部展开"
+                onSelect={() => { setDocumentsOpen(true); setExpandSignal(s => ({ mode: 'expand', token: (s?.token ?? 0) + 1 })) }} />
+              <MenuAction icon={FoldVertical} label="全部折叠"
+                onSelect={() => { setDocumentsOpen(true); setExpandSignal(s => ({ mode: 'collapse', token: (s?.token ?? 0) + 1 })) }} />
+            </Popup>
+            <Popup label="新建内容" trigger={<IconButton label="新建内容"><Plus size={16} /></IconButton>}>
+              <CreateItems onCreate={() => setDocumentsOpen(true)} />
+            </Popup>
+          </div>
         </div>
         {documentsOpen && <DraggableDocTree documents={tree} databases={databases} canvases={canvases}
           activeItem={activeItem} onOpen={open} onOpenDatabase={openDatabase} onOpenCanvas={openCanvas}
           onMove={move} onMoveDatabase={moveDatabase} onMoveCanvas={moveCanvas}
-          renderActions={page => <TreeActions page={page} />}
+          renamingId={renamingId} onStartRename={item => setRenamingId(item.id)}
+          onCommitRename={commitRename} onCancelRename={() => setRenamingId(null)}
+          sortMode={sortMode} expandSignal={expandSignal}
+          renderActions={page => <TreeActions page={page} onRename={() => setRenamingId(page.id)} />}
           renderCollectionActions={item => <Popup label={item.entityType === 'database' ? '数据库选项' : '白板选项'}
             trigger={<IconButton label={'更多操作 ' + item.title}><Ellipsis size={15} /></IconButton>}>
-            <CollectionMenu item={item} />
+            <CollectionMenu item={item} onRename={() => setRenamingId(item.id)} />
           </Popup>}
           onCollectionContextMenu={(collection, event) => {
             event.preventDefault()
@@ -250,26 +292,45 @@ export function LeftSidebar() {
         {context && <Menu.Root open modal={false} onOpenChange={open => { if (!open) setContext(undefined) }}>
           <Menu.Trigger className="wb-menu-anchor" tabIndex={-1} aria-hidden style={{ left: context.x, top: context.y }} />
           <Menu.Portal>
-            <Menu.Content aria-label={'page' in context ? '文档选项' : '项目选项'} align="start" collisionPadding={10} asChild
+            <Menu.Content aria-label={'page' in context ? '文档选项' : 'tag' in context ? '标签选项' : '项目选项'} align="start" collisionPadding={10} asChild
               onCloseAutoFocus={event => event.preventDefault()}>
               <motion.div className="popup" initial={reduced ? false : { scale: .97, y: 4, opacity: 0 }}
                 animate={{ scale: 1, y: 0, opacity: 1 }} transition={SPRING_SNAPPY}>
-                {'page' in context ? <TreeMenu page={context.page} /> : <CollectionMenu item={context.collection} />}
+                {'page' in context
+                  ? <TreeMenu page={context.page} onRename={context.page.kind !== 'daily' ? () => setRenamingId(context.page.id) : undefined} />
+                  : 'tag' in context
+                    ? <>
+                      <MenuAction icon={Pin} label={pinnedTagIds.includes(context.tag.id) ? '取消置顶' : '置顶标签'}
+                        onSelect={() => void togglePinTag(context.tag.id)} />
+                      <MenuAction icon={Settings2} label="管理全部标签…" onSelect={() => showModal('tagManager')} />
+                    </>
+                    : <CollectionMenu item={context.collection} onRename={() => setRenamingId(context.collection.id)} />}
               </motion.div>
             </Menu.Content>
           </Menu.Portal>
         </Menu.Root>}
       </section>
-      {tags.length > 0 && <section>
+      {sortedTags.length > 0 && <section>
         <div className="section-head">
           <button className="label" aria-expanded={tagsOpen} onClick={() => setTagsOpen(!tagsOpen)}>
             标签<ChevronDown size={12} />
           </button>
+          <IconButton label="管理全部标签" onClick={() => showModal('tagManager')}><Settings2 size={14} /></IconButton>
         </div>
-        {tagsOpen && <nav aria-label="标签" className="tag-nav">{tags.map(tag =>
-          <button key={tag.id} onClick={() => showModal('tag', tag.id)}>
-            <Hash size={14} /><span className="truncate">{tag.name}</span><span className="count ml-auto">{tag.count}</span>
-          </button>)}</nav>}
+        {tagsOpen && <nav aria-label="标签" className="tag-nav">{sortedTags.map(tag => {
+          const pinned = pinnedTagIds.includes(tag.id)
+          return <button key={tag.id} className="wb-tag-tone" data-color={tag.color || undefined}
+            onClick={() => showModal('tag', tag.id)}
+            onContextMenu={event => {
+              event.preventDefault()
+              setContext({ tag, x: event.clientX, y: event.clientY })
+            }}>
+            {tag.color ? <span className="wb-tag-dot sidebar-tag-dot" aria-hidden /> : <Hash size={14} />}
+            <span className="truncate">{tag.name}</span>
+            {pinned && <Pin size={11} className="sidebar-tag-pin" aria-label="已置顶" />}
+            <span className="count ml-auto">{tag.count}</span>
+          </button>
+        })}</nav>}
       </section>}
       <nav className="secondary-nav" aria-label="知识库工具">
         <button onClick={() => run('templates')}><LayoutTemplate size={15} />模板库</button>

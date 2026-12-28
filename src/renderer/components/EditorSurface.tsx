@@ -78,6 +78,7 @@ export function StudioEditor({ page, active = false, embedded = false, typewrite
       onRequestEdit={active && !embedded ? requestEdit : undefined}
       fallbackMarkdown={page.plainText} extraExtensions={extensions}
       onSaveRichContent={saveRich} onFlush={savePage} onUploadAsset={window.hjmnote.assets.save}
+      onOpenExternalUrl={url => void window.hjmnote.window.openExternal(url)}
       onGuideAction={run} scrollToBlockId={jump?.blockId} navigationKey={jump ?? undefined}
       onEditorReady={instance => {
         const previous = editor.current

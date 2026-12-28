@@ -6,6 +6,8 @@ import type { EditorIpcContract } from './contracts/editor'
 import type { WorkbenchIpcContract } from './contracts/workbench'
 import type { KnowledgeIpcContract } from './contracts/knowledge'
 import type { DatabaseIpcContract } from './contracts/database'
+import type { UnifiedSearchIpcContract } from './contracts/search'
+import type { OrganizationIpcContract } from './contracts/organization'
 import type {
   AppSettings, CreateDocumentInput, DocumentDetail, DocumentSummary, SearchHit, SearchOptions,
   TagWithCount, UpdateDocumentInput, VaultStatus
@@ -17,12 +19,15 @@ export type MenuCommand =
   | 'splitRight' | 'splitDown' | 'graph' | 'templates' | 'saveTemplate' | 'newDatabase' | 'trashView'
   | 'newFolder' | 'tasks' | 'find' | 'typewriter'
   | 'newCanvas' | 'history' | 'transfer' | 'quickCapture' | 'preferences'
+  | 'navigateBack' | 'navigateForward' | 'copyMarkdown' | 'duplicateDoc' | 'manageTags'
 
 export interface IpcContract extends EditorIpcContract, WorkbenchIpcContract, KnowledgeIpcContract,
-  TasksIpcContract, DatabaseIpcContract, CanvasIpcContract, PortabilityIpcContract, DesktopIpcContract {
+  TasksIpcContract, DatabaseIpcContract, CanvasIpcContract, PortabilityIpcContract, DesktopIpcContract,
+  UnifiedSearchIpcContract, OrganizationIpcContract {
   'portability:openSaveDialog': (filename: string, format: ExportFormat) => string | null
   'window:openQuickCapture': () => void
   'window:hideQuickCapture': () => void
+  'window:openExternal': (url: string) => { ok: true }
   'vault:getStatus': () => VaultStatus
   'vault:openDirectoryDialog': () => string | null
   'vault:switchVault': (vaultPath: string) => VaultStatus
@@ -61,6 +66,7 @@ export const appEvents = {
 
 export interface HjmNoteApi {
   tasks: ApiGroup<'tasks'>
+  organization: ApiGroup<'organization'>
   canvases: ApiGroup<'canvases'>
   history: ApiGroup<'history'>
   portability: ApiGroup<'portability'>

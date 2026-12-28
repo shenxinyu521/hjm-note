@@ -33,7 +33,12 @@ export const commands = {
   templates: ['打开模板库', '⇧T'],
   saveTemplate: ['将当前文档存为模板', '⇧M'],
   newDatabase: ['新建数据库', '⇧U'],
-  trashView: ['打开回收站', '⇧Y']
+  trashView: ['打开回收站', '⇧Y'],
+  navigateBack: ['后退', '['],
+  navigateForward: ['前进', ']'],
+  copyMarkdown: ['复制为 Markdown', '⌥⇧C'],
+  duplicateDoc: ['创建文档副本', '⌥⇧D'],
+  manageTags: ['管理标签…', '⌥⇧G']
 } as const satisfies Record<MenuCommand, readonly [string, string]>
 
 export const commandIds = Object.keys(commands) as MenuCommand[]

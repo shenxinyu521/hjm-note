@@ -1,8 +1,8 @@
 import { Command } from 'cmdk'
 import {
-  PanelsTopLeft, Table2, Check, CheckSquare, Focus, Folder, ChevronsLeftRight, Command as CommandIcon, FilePlus2, Files, FolderOpen,
+  ArrowLeft, ArrowRight, PanelsTopLeft, Table2, Check, CheckSquare, Copy, Focus, Folder, ChevronsLeftRight, Command as CommandIcon, FilePlus2, Files, FolderOpen,
   Hash, Image, ImageOff, ListTree, Maximize, Moon, PanelLeft, PanelRight, PenLine, Plus, Save, Search, Star,
-  StretchHorizontal, Trash2, Type, X, type LucideIcon
+  StretchHorizontal, Tags, Trash2, Type, X, type LucideIcon
 } from 'lucide-react'
 import { commands } from '../../shared/commands'
 import type { MenuCommand } from '../../shared/ipc'
@@ -31,6 +31,8 @@ const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [Men
     ['newCanvas', PanelsTopLeft, 'new canvas whiteboard']
   ] },
   { label: '工作区', entries: [
+    ['navigateBack', ArrowLeft, 'back history 后退'], ['navigateForward', ArrowRight, 'forward history 前进'],
+    ['manageTags', Tags, 'tags color merge 管理标签'],
     ['sidebar', PanelLeft, 'sidebar'], ['inspector', PanelRight, 'inspector'], ['focus', Maximize, 'focus'],
     ['vault', FolderOpen, 'vault'], ['theme', Moon, 'theme'],
     ['previousTab', ChevronsLeftRight, 'previous tab'], ['nextTab', ChevronsLeftRight, 'next tab'],
@@ -38,6 +40,7 @@ const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [Men
   ] },
   { label: '当前文档', requiresPage: true, entries: [
     ['find', Search, 'find search'], ['typewriter', Focus, 'typewriter spotlight'],
+    ['copyMarkdown', Copy, 'copy markdown 复制'], ['duplicateDoc', Copy, 'duplicate clone 副本'],
     ['edit', PenLine, 'edit preview'], ['favorite', Star, 'favorite'], ['save', Save, 'save']
   ] }
 ]
@@ -51,8 +54,8 @@ function Actions() {
   return <>
     {actionGroups.map(group => <Command.Group heading={group.label} key={group.label}>
       {group.entries.map(([id, Icon, english]) => {
-        if ((!page && group.requiresPage) || (id === 'child' && (!page || !isTreePage(page)))) return null
-        if (['edit', 'find', 'typewriter'].includes(id) && !article) return null
+        if ((!page && group.requiresPage) || ((id === 'child' || id === 'duplicateDoc') && (!page || !isTreePage(page)))) return null
+        if (['edit', 'find', 'typewriter', 'copyMarkdown'].includes(id) && !article) return null
         const label = commands[id][0]
         return <Command.Item key={id} value={label} keywords={english.split(' ')} onSelect={() => run(id)}>
           <Icon size={16} /><span className="grow">{label}</span><Kbd id={id} />

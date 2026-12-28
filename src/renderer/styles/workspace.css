@@ -102,6 +102,7 @@
   margin: 0 4px 4px 10px;
   height: 24px;
 }
+.section-actions { display: flex; align-items: center; gap: 2px; }
 .section-head button.label { gap: 3px; height: 24px; }
 .section-head .label[aria-expanded='false'] svg { transform: rotate(-90deg); }
 .section-head .icon-button { width: 24px; height: 24px; opacity: .78; transition: opacity 120ms; }
@@ -228,6 +229,8 @@
 .wb-tree-actions .icon-button:hover { background: color-mix(in oklch, var(--text-secondary) 12%, transparent); }
 .tag-nav button { color: var(--text-secondary); gap: 8px; min-height: 28px; }
 .tag-nav svg { color: var(--text-muted); }
+.sidebar-tag-dot { flex: none; margin-inline: 2px; }
+.sidebar-tag-pin { flex: none; opacity: .7; color: var(--accent); }
 .sidebar-foot {
   display: flex;
   flex: none;

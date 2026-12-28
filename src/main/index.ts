@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, shell, type MenuItemConstructorOptions } from 'electron'
 import { accelerator, commands } from '../shared/commands'
 import { appEvents, type MenuCommand } from '../shared/ipc'
 import { installDesktopRuntime } from './features/desktop'
 import { serveAsset } from './features/editor/assetProtocol'
+import { maybeRunAutoBackup } from './features/portability'
 import { createHandlers, registerHandlers } from './ipc/registerHandlers'
 import { VaultManager } from './vault/vaultManager'
 
@@ -140,7 +141,7 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
     { label: '文件', submenu: [
       action('new'), action('newFolder'), action('child'), action('daily'), action('quickCapture'), separator,
       action('newDatabase'), action('newCanvas'), separator,
-      action('save'), action('favorite'), action('templates'), action('saveTemplate'),
+      action('save'), action('duplicateDoc'), action('copyMarkdown'), action('favorite'), action('templates'), action('saveTemplate'),
       action('history'), separator, action('transfer'), action('vault'),
       ...(!isMac ? [action('preferences')] : []), separator, action('closeTab'), { role: 'close', accelerator: 'CmdOrCtrl+Shift+W' }
     ] },
@@ -151,8 +152,8 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
     { label: '视图', submenu: [
       action('palette'), action('switcher'), separator, action('sidebar'), action('inspector'),
       action('focus'), action('typewriter', '打字机聚焦模式'), action('theme'), separator,
-      action('tasks', '今日与待办'), action('graph'), action('trashView'),
-      separator, action('splitRight'), action('splitDown'), action('previousTab'), action('nextTab'),
+      action('tasks', '今日与待办'), action('graph'), action('manageTags'), action('trashView'),
+      separator, action('navigateBack'), action('navigateForward'), separator, action('splitRight'), action('splitDown'), action('previousTab'), action('nextTab'),
       separator, { role: 'togglefullscreen' }
     ] },
     { role: 'windowMenu' }
@@ -226,7 +227,8 @@ async function start() {
         filters: [{ name: format === 'markdown' ? 'Markdown' : format.toUpperCase(), extensions: [extension] }]
       })
       return result.canceled ? null : result.filePath ?? null
-    }
+    },
+    openExternal: url => shell.openExternal(url)
   })
   // DesktopProvider reads update state after subscribing to both native events.
   // Opening an item repeatedly during launch should show just the last panel.
@@ -242,6 +244,13 @@ async function start() {
   }
   const unregister = registerHandlers(ipcMain, () => window?.webContents, handlers, desktop.captureContents)
   app.once('will-quit', unregister)
+  if (!override) {
+    const autoBackupTimer = setTimeout(() => {
+      void maybeRunAutoBackup(manager).catch(() => {})
+    }, 15_000)
+    autoBackupTimer.unref()
+    app.once('will-quit', () => clearTimeout(autoBackupTimer))
+  }
   installMenu(toggleCapture, captureShortcut)
   createWindow()
 }

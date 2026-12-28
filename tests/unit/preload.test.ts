@@ -6,6 +6,8 @@ import { portabilityArgValidators } from '../../src/shared/contracts/portability
 import { editorArgValidators } from '../../src/shared/contracts/editor'
 import { databaseArgValidators } from '../../src/shared/contracts/database'
 import { knowledgeArgValidators } from '../../src/shared/contracts/knowledge'
+import { organizationArgValidators } from '../../src/shared/contracts/organization'
+import { unifiedSearchArgValidators } from '../../src/shared/contracts/search'
 import { workbenchArgValidators } from '../../src/shared/contracts/workbench'
 import type { HjmNoteApi } from '../../src/shared/ipc'
 
@@ -25,9 +27,10 @@ it('exposes every validated feature method under its own name without a generic 
   expect(name).toBe('hjmnote')
   expect(api).not.toHaveProperty('invoke')
   const routes = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
-    ...taskArgValidators, ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators, 'portability:openSaveDialog': true }
+    ...taskArgValidators, ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators,
+    ...organizationArgValidators, 'portability:openSaveDialog': true }
   const actual = []
-  for (const group of ['tasks', 'editor', 'assets', 'workbench', 'knowledge', 'databases', 'canvases', 'history', 'portability', 'desktop'] as const) {
+  for (const group of ['tasks', 'organization', 'editor', 'assets', 'workbench', 'knowledge', 'databases', 'canvases', 'history', 'portability', 'desktop'] as const) {
     for (const [method, fn] of Object.entries(api[group])) {
       const channel = group + ':' + method
       actual.push(channel)
@@ -39,13 +42,20 @@ it('exposes every validated feature method under its own name without a generic 
       expect(bridge.invoke).toHaveBeenLastCalledWith(channel, ...args)
     }
   }
-  expect(actual).toHaveLength(67)
+  expect(actual).toHaveLength(84)
   expect(actual.sort()).toEqual(Object.keys(routes).sort())
+  expect(unifiedSearchArgValidators).toHaveProperty('search:queryUnified')
+  bridge.invoke.mockResolvedValueOnce({ ok: true, value: [] })
+  await api.search.queryUnified('测试', { entityType: 'all' })
+  expect(bridge.invoke).toHaveBeenLastCalledWith('search:queryUnified', '测试', { entityType: 'all' })
   for (const key of ['openQuickCapture', 'hideQuickCapture'] as const) {
     bridge.invoke.mockResolvedValueOnce({ ok: true, value: undefined })
     await api.window[key]()
     expect(bridge.invoke).toHaveBeenLastCalledWith('window:' + key)
   }
+  bridge.invoke.mockResolvedValueOnce({ ok: true, value: { ok: true } })
+  await api.window.openExternal('https://example.com')
+  expect(bridge.invoke).toHaveBeenLastCalledWith('window:openExternal', 'https://example.com')
   bridge.invoke.mockResolvedValueOnce({ ok: false, message: '请求参数无效' })
   await expect(api.assets.get('bad-id')).rejects.toThrow('请求参数无效')
 })

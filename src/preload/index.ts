@@ -20,6 +20,25 @@ const api: HjmNoteApi = {
     quickAdd: method('tasks:quickAdd'),
     rolloverYesterday: method('tasks:rolloverYesterday')
   },
+  organization: {
+    duplicateDocument: method('organization:duplicateDocument'),
+    listTags: method('organization:listTags'),
+    renameTag: method('organization:renameTag'),
+    mergeTags: method('organization:mergeTags'),
+    setTagColor: method('organization:setTagColor'),
+    deleteTag: method('organization:deleteTag'),
+    getPinnedTagIds: method('organization:getPinnedTagIds'),
+    setPinnedTagIds: method('organization:setPinnedTagIds'),
+    getAutoBackupConfig: method('organization:getAutoBackupConfig'),
+    setAutoBackupConfig: method('organization:setAutoBackupConfig'),
+    runBackupNow: method('organization:runBackupNow'),
+    listBackups: method('organization:listBackups'),
+    deleteBackup: method('organization:deleteBackup'),
+    restoreBackup: method('organization:restoreBackup'),
+    openBackupFolder: method('organization:openBackupFolder'),
+    getStorageBreakdown: method('organization:getStorageBreakdown'),
+    cleanOrphanedAssets: method('organization:cleanOrphanedAssets')
+  },
   canvases: {
     list: method('canvases:list'),
     get: method('canvases:get'),
@@ -117,7 +136,10 @@ const api: HjmNoteApi = {
     permanentDelete: id => invoke('documents:permanentDelete', id)
   },
   tags: { list: () => invoke('tags:list') },
-  search: { query: (q, options) => invoke('search:query', q, options) },
+  search: {
+    query: (q, options) => invoke('search:query', q, options),
+    queryUnified: method('search:queryUnified')
+  },
   settings: {
     get: () => invoke('settings:get'),
     update: patch => invoke('settings:update', patch)
@@ -125,6 +147,7 @@ const api: HjmNoteApi = {
   window: {
     openQuickCapture: method('window:openQuickCapture'),
     hideQuickCapture: method('window:hideQuickCapture'),
+    openExternal: method('window:openExternal'),
     getPlatform: () => invoke('window:getPlatform'),
     onCommand(callback) {
       const listener = (_event: Electron.IpcRendererEvent, command: MenuCommand) => callback(command)

@@ -61,7 +61,7 @@ const duplicateHandlers = new WeakMap<EventTarget, (event: KeyboardEvent) => boo
 function captureDuplicate(event: KeyboardEvent) {
   if (event.target && !event.defaultPrevented) duplicateHandlers.get(event.target)?.(event)
 }
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('keydown', captureDuplicate, true)
   if (import.meta.hot) import.meta.hot.dispose(() => window.removeEventListener('keydown', captureDuplicate, true))
 }

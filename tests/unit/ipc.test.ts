@@ -13,6 +13,8 @@ import { portabilityArgValidators } from '../../src/shared/contracts/portability
 import { editorArgValidators, markdownToRichDoc } from '../../src/shared/contracts/editor'
 import { workbenchArgValidators } from '../../src/shared/contracts/workbench'
 import { knowledgeArgValidators } from '../../src/shared/contracts/knowledge'
+import { organizationArgValidators } from '../../src/shared/contracts/organization'
+import { unifiedSearchArgValidators } from '../../src/shared/contracts/search'
 import { databaseArgValidators } from '../../src/shared/contracts/database'
 import type { Channel } from '../../src/shared/ipc'
 
@@ -47,8 +49,9 @@ it('accepts only the active main frame, validates arguments, and routes operatio
     expect([...calls.keys()]).toEqual(Object.keys(handlers))
     const invoke = (channel: Channel, ...args: unknown[]) => calls.get(channel)!(event, ...args)
     const features = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
-      ...taskArgValidators, ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators }
-    expect(Object.keys(features)).toHaveLength(66)
+      ...taskArgValidators, ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators,
+      ...organizationArgValidators, ...unifiedSearchArgValidators }
+    expect(Object.keys(features)).toHaveLength(84)
     for (const route of Object.keys(features) as Channel[]) {
       expect(calls.has(route)).toBe(true)
       expect(await invoke(route, null, null, 'extra')).toEqual({ ok: false, message: '请求参数无效' })
@@ -56,6 +59,8 @@ it('accepts only the active main frame, validates arguments, and routes operatio
     for (const route of ['window:openQuickCapture', 'window:hideQuickCapture'] as const) {
       expect(await invoke(route, 'extra')).toEqual({ ok: false, message: '请求参数无效' })
     }
+    expect(await invoke('window:openExternal', 'javascript:alert(1)')).toEqual({ ok: false, message: '请求参数无效' })
+    expect(await invoke('window:openExternal', 'file:///etc/passwd')).toEqual({ ok: false, message: '请求参数无效' })
     expect(await invoke('portability:openSaveDialog', '../x.pdf', 'pdf')).toMatchObject({ ok: false })
     expect(await invoke('portability:openSaveDialog', '笔记', 'exe')).toMatchObject({ ok: false })
     expect(saveDialog).not.toHaveBeenCalled()

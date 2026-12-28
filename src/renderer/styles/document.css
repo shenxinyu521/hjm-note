@@ -193,6 +193,7 @@
   font-weight: 500;
 }
 .page-tag:first-child { background: var(--accent-soft); color: var(--accent); }
+.page-tag[data-color] { background: var(--tag-paper); color: var(--tag-ink); }
 .page-tag:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .icon-button.tag-add { width: 22px; height: 22px; margin-left: -4px; border-radius: var(--radius-chip); }
 .meta-divider { height: 12px; width: 1px; margin-right: 4px; background: var(--border-strong); }

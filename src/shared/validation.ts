@@ -7,6 +7,8 @@ import { editorArgValidators } from './contracts/editor'
 import { workbenchArgValidators } from './contracts/workbench'
 import { knowledgeArgValidators } from './contracts/knowledge'
 import { databaseArgValidators } from './contracts/database'
+import { unifiedSearchArgValidators } from './contracts/search'
+import { organizationArgValidators } from './contracts/organization'
 import type { Args, Channel } from './ipc'
 import { documentKinds, fontFamilies, fontSizes, lineHeights, themes } from './types'
 
@@ -48,6 +50,7 @@ export const vaultSchema = z.object({
 
 const noArgs = z.tuple([])
 const byId = z.tuple([id])
+const externalUrl = text.max(4096).refine(value => /^(?:https?:\/\/[^\s<>]+|mailto:[^\s<>]+)$/i.test(value), '仅支持打开网页或邮件链接')
 const validators: { [C in Channel]: z.ZodType<Args<C>> } = {
   ...taskArgValidators,
   ...editorArgValidators,
@@ -57,6 +60,8 @@ const validators: { [C in Channel]: z.ZodType<Args<C>> } = {
   ...canvasArgValidators,
   ...desktopArgValidators,
   ...portabilityArgValidators,
+  ...unifiedSearchArgValidators,
+  ...organizationArgValidators,
   'portability:openSaveDialog': z.tuple([
     text.trim().min(1).max(255).regex(/^[^\\/:*?"<>|\u0000-\u001f\u007f]+$/)
       .refine(value => value !== '.' && value !== '..'),
@@ -64,6 +69,7 @@ const validators: { [C in Channel]: z.ZodType<Args<C>> } = {
   ]),
   'window:openQuickCapture': noArgs,
   'window:hideQuickCapture': noArgs,
+  'window:openExternal': z.tuple([externalUrl]),
   'vault:getStatus': noArgs,
   'vault:openDirectoryDialog': noArgs,
   'vault:switchVault': z.tuple([path]),

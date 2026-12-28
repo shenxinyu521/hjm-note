@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { BookOpen, Check, ChevronRight, Clock3, Ellipsis, FileOutput, FilePlus2, Focus, FolderOpen, Hash, History, Image, ImageOff,
+import { BookOpen, Check, ChevronRight, Clock3, Copy, Ellipsis, FileOutput, FilePlus2, Focus, FolderOpen, Hash, History, Image, ImageOff,
   LayoutTemplate, NotebookPen, PencilLine, Plus, Search, Share, Star, StretchHorizontal, Tags, Trash2 } from 'lucide-react'
 import { displayTitle } from '../../shared/text'
 import { fontFamilies, type DocumentDetail } from '../../shared/types'
@@ -73,6 +73,8 @@ function PageToolbar({ page, active, onCover }: {
       <IconButton label="生成精美分享卡片" onClick={() => shareDocument(page)}><Share size={16} /></IconButton>
       <Popup label="页面操作" trigger={<IconButton ref={more} label="更多页面操作"><Ellipsis size={18} /></IconButton>}>
         {isTreePage(page) && <MenuAction label="新建子页面" hotkey="child" icon={FilePlus2} onSelect={() => run('child')} />}
+        {isTreePage(page) && <MenuAction label="创建副本" hotkey="duplicateDoc" icon={Copy} onSelect={() => run('duplicateDoc')} />}
+        <MenuAction label="复制为 Markdown" hotkey="copyMarkdown" icon={Copy} onSelect={() => run('copyMarkdown')} />
         <MenuAction label="存为模板" hotkey="saveTemplate" icon={LayoutTemplate} onSelect={() => run('saveTemplate')} />
         <MenuAction label="页内查找" icon={Search} hotkey="find" onSelect={() => run('find')} />
         <MenuAction label="封面工作室…" icon={Image}
@@ -124,7 +126,8 @@ function PageTags({ page }: { page: DocumentDetail }) {
   }
 
   return <>
-    {page.tags.map(tag => <button key={tag.id} className="page-tag" onClick={() => showModal('tag', tag.id)}>
+    {page.tags.map(tag => <button key={tag.id} className="page-tag wb-tag-tone" data-color={tag.color || undefined}
+      onClick={() => showModal('tag', tag.id)}>
       <Hash size={12} /><span className="truncate">{tag.name}</span>
     </button>)}
     <Popup label="管理标签" align="start" trigger={<IconButton label="管理标签" className="tag-add">
@@ -238,10 +241,10 @@ function FolderStage({ folder }: { folder: DocumentDetail }) {
   const docs = useWorkspace(state => state.docs)
   const databases = useWorkspace(state => state.databases)
   const canvases = useWorkspace(state => state.canvases)
-  const { patch, open, createDoc, openDatabase, openCanvas, createDatabase, createCanvas } = useWorkspace.getState()
+  const { patch, open, createDoc, duplicateDoc, openDatabase, openCanvas, createDatabase, createCanvas } = useWorkspace.getState()
   return <FolderOverviewView folder={folder} allDocs={docs} childrenDocs={docs} databases={databases} canvases={canvases}
     onOpenDatabase={openDatabase} onOpenCanvas={openCanvas} onCreateDatabase={createDatabase} onCreateCanvas={createCanvas}
-    onRename={(id, title) => patch(id, { title }, true)} onOpen={open}
+    onRename={(id, title) => patch(id, { title }, true)} onDuplicate={id => void duplicateDoc(id)} onOpen={open}
     onCreatePage={parentId => void createDoc({ parentId })}
     onCreateFolder={parentId => void createDoc({ kind: 'folder', parentId })} />
 }

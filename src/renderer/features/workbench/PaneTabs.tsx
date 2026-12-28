@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
-  ArrowLeftToLine, ArrowRightToLine, CheckSquare, Columns2, Ellipsis, FileText, LayoutTemplate, MoveRight, Network,
+  ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, CheckSquare, Columns2, Ellipsis, FileText, LayoutTemplate, MoveRight, Network,
   PanelsTopLeft, Plus, Rows2, SquareSplitHorizontal, Table2, Trash2, X, type LucideIcon
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { listLeaves, type PaneLeaf, type PaneTab } from '../../../shared/contracts/workbench'
 import { SPRING_PANEL, SPRING_SNAPPY } from '../../motion'
+import { canGoBack, canGoForward, useHistoryStore } from './historyStore'
 import type { SplitStore } from './splitStore'
 
 const kinds: Record<PaneTab['kind'], [LucideIcon, string]> = {
@@ -27,6 +28,7 @@ interface PaneTabsProps {
   leading?: ReactNode
   trailing?: ReactNode
   onNewTab?: (paneId: string) => void
+  onNavigateHistory?: (paneId: string, direction: 'back' | 'forward') => void
 }
 
 interface MenuAt { x: number; y: number; tab?: PaneTab; trigger: HTMLElement }
@@ -82,12 +84,15 @@ function TabMenu({ at, onClose, pane, store, multiple, onNewTab }: Pick<PaneTabs
   </Menu.Root>
 }
 
-export function PaneTabs({ pane, panelId, store, drag, insert, multiple, trafficLightClearance, leading, trailing, onNewTab }: PaneTabsProps) {
+export function PaneTabs({ pane, panelId, store, drag, insert, multiple, trafficLightClearance, leading, trailing, onNewTab, onNavigateHistory }: PaneTabsProps) {
   const rail = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const reduced = useReducedMotion()
   const { closeTab, closePane, openTab, split } = store.getState()
   const current = pane.tabs.find(tab => tab.id === pane.activeTabId)
+  const history = useHistoryStore(state => state.panes[pane.id])
+  const back = !!history && canGoBack(history)
+  const forward = !!history && canGoForward(history)
 
   useLayoutEffect(() => {
     rail.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
@@ -101,6 +106,12 @@ export function PaneTabs({ pane, panelId, store, drag, insert, multiple, traffic
   return <motion.header className="wb-strip titlebar" initial={false}
     animate={{ paddingLeft: trafficLightClearance ? 78 : 4 }} transition={reduced ? { duration: 0 } : SPRING_PANEL}>
     {leading}
+    {onNavigateHistory && <div className="wb-history-nav flex shrink-0 items-center" role="group" aria-label="浏览历史">
+      <button type="button" className="wb-icon wb-history-button" aria-label="后退" title="后退"
+        disabled={!back} onClick={() => onNavigateHistory(pane.id, 'back')}><ArrowLeft size={14} /></button>
+      <button type="button" className="wb-icon wb-history-button" aria-label="前进" title="前进"
+        disabled={!forward} onClick={() => onNavigateHistory(pane.id, 'forward')}><ArrowRight size={14} /></button>
+    </div>}
     <div className="wb-tabs" role="tablist" aria-label="打开的标签页" ref={rail}
       onWheel={event => { if (rail.current && !event.deltaX) rail.current.scrollLeft += event.deltaY }}>
       {pane.tabs.map((tab, index) => {

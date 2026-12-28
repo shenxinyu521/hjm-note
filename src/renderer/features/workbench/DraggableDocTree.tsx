@@ -175,22 +175,10 @@ function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, inst
   const { reduced, spring } = motionSettings
   const folder = item.entityType === 'document' && item.doc.kind === 'folder'
   const { title } = item
-  const click = useRef<number | undefined>(undefined)
-  useLayoutEffect(() => () => window.clearTimeout(click.current), [item.id, events.editing])
   const treeItem = {
     'data-entity': item.entityType, 'data-tree-index': index, 'aria-level': depth + 1,
     'aria-selected': selected, 'aria-posinset': position, 'aria-setsize': count,
     'aria-expanded': hasChildren ? expanded : undefined, 'aria-describedby': instructions
-  }
-
-  function open(event: MouseEvent<HTMLButtonElement>) {
-    window.clearTimeout(click.current)
-    // Only defer editable title clicks. Icons, keyboard navigation and legacy
-    // callers still open immediately, and a double-click doesn't open a tab.
-    if (!events.onRename || !event.detail || !(event.target instanceof Element && event.target.closest('.wb-clip'))) {
-      return events.onOpen()
-    }
-    if (event.detail === 1) click.current = window.setTimeout(events.onOpen, 250)
   }
 
   return <div role="none" ref={drop.setNodeRef} className="wb-tree-row" data-zone={zone}
@@ -204,7 +192,7 @@ function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, inst
       <TreeIcon item={item} expanded={hasChildren && expanded} />
       <InlineRenameInput title={entity(item).title} label={'重命名 ' + title} onFinish={events.onFinish} />
     </div> : <button ref={setNodeRef} type="button" role="treeitem" tabIndex={tabbable ? 0 : -1}
-      {...treeItem} className="wb-tree-open" title={title} onClick={open}
+      {...treeItem} className="wb-tree-open" title={title} onClick={events.onOpen}
       onFocus={events.onFocus} onKeyDown={events.onKeyDown}
       draggable={!disabled && !!events.nativeDrag} onDragStart={disabled ? event => event.preventDefault() : events.nativeDrag}
       onPointerDown={event => {
@@ -217,7 +205,7 @@ function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, inst
       <TreeIcon item={item} expanded={hasChildren && expanded} />
       <span className="wb-clip" onDoubleClick={events.onRename && (event => {
         event.preventDefault()
-        window.clearTimeout(click.current)
+        event.stopPropagation()
         events.onRename?.()
       })}>{title}</span>
       {folder && <span className="wb-tree-count" aria-label={childCount + ' 个子项'}>{childCount}</span>}

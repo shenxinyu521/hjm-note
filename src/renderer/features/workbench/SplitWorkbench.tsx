@@ -12,6 +12,7 @@ export interface SplitWorkbenchProps {
   renderTabContent: (tab: PaneTab, isActivePane: boolean) => ReactNode
   renderEmptyPane?: (paneId: string) => ReactNode
   onNewTab?: (paneId: string) => void
+  onNavigateHistory?: (paneId: string, direction: 'back' | 'forward') => void
   store?: SplitStore
   /** Supplying the current vault enables SQLite-backed layout persistence. */
   vaultId?: string
@@ -28,7 +29,7 @@ interface BranchProps extends SplitWorkbenchProps {
 }
 
 const Leaf = memo(function Leaf({ pane, store, drag, multiple, renderTabContent, renderEmptyPane,
-  trafficLightClearance, leading, trailing, onNewTab }: BranchProps & { pane: PaneLeaf }) {
+  trafficLightClearance, leading, trailing, onNewTab, onNavigateHistory }: BranchProps & { pane: PaneLeaf }) {
   const active = store(state => state.activePaneId === pane.id)
   const selected = pane.tabs.find(tab => tab.id === pane.activeTabId)
   const [insert, setInsert] = useState<number | null>(null)
@@ -72,7 +73,8 @@ const Leaf = memo(function Leaf({ pane, store, drag, multiple, renderTabContent,
       store.getState().moveTab(source.paneId, pane.id, source.tabId, index - Number(adjust))
     }}>
     <PaneTabs pane={pane} panelId={panelId} store={store} drag={drag} insert={insert} multiple={multiple}
-      trafficLightClearance={trafficLightClearance} leading={leading} trailing={trailing} onNewTab={onNewTab} />
+      trafficLightClearance={trafficLightClearance} leading={leading} trailing={trailing}
+      onNewTab={onNewTab} onNavigateHistory={onNavigateHistory} />
     <div id={panelId} className="wb-content" role="tabpanel" aria-label={selected?.title || '页面内容'}
       tabIndex={0} key={selected?.id ?? pane.id}>
       {selected ? renderTabContent(selected, active) : renderEmptyPane?.(pane.id) ??

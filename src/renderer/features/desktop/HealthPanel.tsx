@@ -4,6 +4,7 @@ import {
   ArrowLeftRight, Blocks, Check, CircleAlert, Database, FileText, HardDrive, Link2, Paperclip, RefreshCw, ShieldCheck
 } from 'lucide-react'
 import type { DesktopApi, VaultHealthReport, VaultMaintenanceResult } from '../../../shared/contracts/desktop'
+import { AutoBackupPanel } from './AutoBackupPanel'
 import { errorText } from './client'
 import { useSnappy } from './controls'
 import './maintenance.css'
@@ -51,6 +52,7 @@ export function HealthPanel({ api, onOpenImportExport }: {
   api?: DesktopApi
   onOpenImportExport?: (tab: 'import' | 'backup') => void
 }) {
+  const organizationApi = typeof window !== 'undefined' ? window.hjmnote?.organization : undefined
   const [health, setHealth] = useState<VaultHealthReport>()
   const [result, setResult] = useState<VaultMaintenanceResult>()
   const [error, setError] = useState('')
@@ -122,6 +124,8 @@ export function HealthPanel({ api, onOpenImportExport }: {
     </div>
     {error && <p className="ds-warning" role="alert">{error}</p>}
     {health && !health.integrityOk && <p role="alert" className="ds-warning">维护已暂停，请先检查备份并恢复数据库。</p>}
+    {organizationApi && <AutoBackupPanel api={organizationApi}
+      onStorageChange={() => { void run('check') }} />}
     {onOpenImportExport && <>
       <h3>数据导入与备份</h3>
       <div className="ds-group">

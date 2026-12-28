@@ -8,7 +8,6 @@ import { SidebarToggle, Titlebar } from './components/Titlebar'
 import { RightInspector } from './components/RightInspector'
 import { DocumentStage, EmptyStage } from './components/DocumentStage'
 import { CommandPalette } from './components/CommandPalette'
-import { SearchModal } from './components/SearchModal'
 import { VaultSwitcherModal } from './components/VaultSwitcherModal'
 import { IconButton } from './components/common'
 
@@ -18,7 +17,9 @@ import { ImportExportModal, VersionHistoryModal } from './features/portability'
 import { TasksView } from './features/tasks'
 import { DatabaseWorkspace } from './features/database'
 import { KnowledgeGraphView } from './features/knowledge'
-import { SplitWorkbench, TemplatesModal, TrashManagerView, useSplitStore } from './features/workbench'
+import {
+  SplitWorkbench, TagManagerModal, TemplatesModal, TrashManagerView, UnifiedSearchModal, useSplitStore
+} from './features/workbench'
 import { RowDocument } from './components/EditorSurface'
 
 const CanvasWorkspace = lazy(async () => ({
@@ -77,6 +78,42 @@ function onCaptured(id: string) {
   })
 }
 
+function UnifiedSearch() {
+  const modal = useWorkspace(state => state.modal)
+  const vaultId = useWorkspace(state => state.status?.activeVault.id)
+  const docs = useWorkspace(state => state.docs)
+  const databases = useWorkspace(state => state.databases)
+  const canvases = useWorkspace(state => state.canvases)
+  const tags = useWorkspace(state => state.tags)
+  const { flush, open, openDatabase, openCanvas } = useWorkspace.getState()
+  const folders = docs.filter(doc => doc.deletedAt === null && doc.kind === 'folder')
+  const recentItems = [
+    ...docs.filter(doc => doc.deletedAt === null && (doc.kind === 'page' || doc.kind === 'daily' || doc.kind === 'folder'))
+      .map(doc => ({ id: doc.id, entityType: doc.kind as 'page' | 'daily' | 'folder', title: doc.title, icon: doc.icon, updatedAt: doc.updatedAt })),
+    ...databases.filter(db => db.deletedAt === null)
+      .map(db => ({ id: db.id, entityType: 'database' as const, title: db.title || '未命名数据库', icon: db.icon, updatedAt: db.updatedAt })),
+    ...canvases.filter(board => board.deletedAt === null)
+      .map(board => ({ id: board.id, entityType: 'canvas' as const, title: board.title || '未命名白板', icon: board.icon, updatedAt: board.updatedAt }))
+  ].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6)
+
+  return <UnifiedSearchModal open={modal === 'search'} vaultId={vaultId}
+    onClose={closeModal} queryUnified={window.hjmnote.search.queryUnified}
+    onFlush={async () => { await flush() }} tags={tags} folders={folders} recentItems={recentItems}
+    onSelectHit={hit => {
+      if (hit.entityType === 'database') openDatabase(hit.id)
+      else if (hit.entityType === 'canvas') openCanvas(hit.id)
+      else void open(hit.id, true, hit.matchedBlockId ?? undefined)
+    }} />
+}
+
+function TagManager() {
+  const modal = useWorkspace(state => state.modal)
+  const vaultId = useWorkspace(state => state.status?.activeVault.id)
+  const { setTagsState } = useWorkspace.getState()
+  return <TagManagerModal open={modal === 'tagManager'} vaultId={vaultId}
+    api={window.hjmnote.organization} onClose={closeModal} onTagsChange={setTagsState} />
+}
+
 function LibraryDialogs() {
   const modal = useWorkspace(state => state.modal)
   const vaultName = useWorkspace(state => state.status?.activeVault.name)
@@ -114,7 +151,7 @@ export function App() {
   const error = useWorkspace(state => state.error)
   const focus = useWorkspace(state => state.focus)
   const modal = useWorkspace(state => state.modal)
-  const { initialize, updateSettings, flush } = useWorkspace.getState()
+  const { initialize, updateSettings, flush, navigateHistory } = useWorkspace.getState()
   const reduced = useReducedMotion()
   const showSidebar = settings.sidebarOpen && !focus
   const showInspector = settings.inspectorOpen && !focus
@@ -168,7 +205,7 @@ export function App() {
           onPointerCancel={() => setResizing(null)} />}
       </motion.div>
       <SplitWorkbench renderTabContent={renderTabContent} renderEmptyPane={() => <EmptyStage />}
-        trafficLightClearance={isMac && !showSidebar} onNewTab={newTab}
+        trafficLightClearance={isMac && !showSidebar} onNewTab={newTab} onNavigateHistory={navigateHistory}
         leading={!showSidebar && <SidebarToggle />} trailing={!showInspector && <Titlebar showInspector={false} />} />
       <motion.div className="inspector-frame" initial={false} animate={{ width: showInspector ? 280 : 0 }}
         transition={transition} inert={!showInspector} aria-hidden={!showInspector}>
@@ -177,7 +214,8 @@ export function App() {
       </motion.div>
       <Templates />
       <LibraryDialogs />
-      {modal === 'search' && <SearchModal />}
+      <UnifiedSearch />
+      <TagManager />
       {modal === 'vault' && <VaultSwitcherModal />}
       {(modal === 'palette' || modal === 'switcher' || modal === 'boards' || modal === 'all' ||
         modal === 'favorites' || modal === 'tag') && <CommandPalette key={modal} mode={modal} />}
