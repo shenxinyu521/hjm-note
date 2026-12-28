@@ -65,6 +65,8 @@ function collectTagDecorations(item: PMNode, itemPos: number, skipTo: number, ou
 export function buildTimelineDecorations(doc: PMNode): DecorationSet {
   const decorations: Decoration[] = []
   let attachFollowingImages = false
+  let afterHeading = false
+  let pendingSpacers: Array<{ from: number; to: number }> = []
 
   doc.forEach((node, pos) => {
     if (node.type.name === 'imageBlock' && attachFollowingImages) {
@@ -72,7 +74,21 @@ export function buildTimelineDecorations(doc: PMNode): DecorationSet {
       return
     }
     attachFollowingImages = false
-    if (node.type.name !== 'bulletList' || node.childCount === 0) return
+    if (node.type.name === 'heading') {
+      afterHeading = true
+      pendingSpacers = []
+      return
+    }
+    if (afterHeading && node.type.name === 'paragraph' && node.textContent.trim().length === 0 &&
+      (node.childCount === 0 || (node.childCount === 1 && node.firstChild?.isText))) {
+      pendingSpacers.push({ from: pos, to: pos + node.nodeSize })
+      return
+    }
+    if (node.type.name !== 'bulletList' || node.childCount === 0) {
+      afterHeading = false
+      pendingSpacers = []
+      return
+    }
 
     const entries: Array<{ item: PMNode; pos: number; time: TimeMatch | null; empty: boolean }> = []
     let stamped = 0
@@ -89,7 +105,17 @@ export function buildTimelineDecorations(doc: PMNode): DecorationSet {
       else if (!empty) invalid = true
       entries.push({ item, pos: itemPos, time, empty })
     })
-    if (invalid || stamped === 0) return
+    if (invalid || stamped === 0) {
+      afterHeading = false
+      pendingSpacers = []
+      return
+    }
+
+    for (const spacer of pendingSpacers) {
+      decorations.push(Decoration.node(spacer.from, spacer.to, { class: 'ed-timeline-spacer' }))
+    }
+    afterHeading = false
+    pendingSpacers = []
 
     decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'ed-timeline-list' }))
     for (const { item, pos: itemPos, time } of entries) {

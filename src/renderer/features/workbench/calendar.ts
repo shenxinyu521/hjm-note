@@ -37,3 +37,10 @@ export function dayLabel(key: string) {
   const date = dateOf(key)
   return monthLabel(key) + date.getUTCDate() + '日 周' + weekdays[mondayIndex(date)]
 }
+
+export function shortDayTag(key: string, today: string) {
+  if (key === today) return '今天'
+  if (key === dayOffset(today, -1)) return '昨天'
+  if (key === dayOffset(today, 1)) return '明天'
+  return '周' + weekdays[mondayIndex(dateOf(key))]
+}

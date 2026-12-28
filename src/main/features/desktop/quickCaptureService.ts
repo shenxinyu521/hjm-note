@@ -13,7 +13,7 @@ import type { VaultManager } from '../../vault/vaultManager'
 import { AssetService } from '../editor/assetService'
 import { saveRichContent } from '../editor/richDocumentService'
 import { syncDocumentLinks } from '../knowledge/linkRepo'
-import { dailySectionEnd, openOrCreateDaily } from '../workbench/dailyTemplateService'
+import { dailySectionEnd, dailySectionStart, isEmptyParagraph, openOrCreateDaily } from '../workbench/dailyTemplateService'
 
 export { createQuickCaptureWindow, registerQuickCaptureShortcut } from './quickCaptureWindow'
 
@@ -69,13 +69,23 @@ function append(manager: VaultManager, doc: DocumentDetail, entry: string, tags:
     type: 'imageBlock', attrs: { ...image, blockId: uuidv7(), caption: '', width: 100 }
   }))
   if (doc.kind === 'daily') {
+    const start = dailySectionStart(previous)
     const at = dailySectionEnd(previous)
     const before = previous.slice(0, at)
+    const floor = start >= 0 ? start + 1 : 0
+    while (before.length > floor && isEmptyParagraph(before.at(-1))) before.pop()
+    if (start >= 0 && before.length > floor && before.at(-1)?.type === 'bulletList') {
+      let firstNonEmpty = floor
+      while (firstNonEmpty < before.length - 1 && isEmptyParagraph(before[firstNonEmpty])) firstNonEmpty++
+      if (firstNonEmpty === before.length - 1 && firstNonEmpty > floor) {
+        before.splice(floor, firstNonEmpty - floor)
+      }
+    }
     const last = before.at(-1)
     const first = addition[0]
     if (last?.type === 'bulletList' && first?.type === 'bulletList') {
       // Retain the referenced block's identity, marks and existing list items.
-      before[at - 1] = { ...last, content: [...(last.content ?? []), ...(first.content ?? [])] }
+      before[before.length - 1] = { ...last, content: [...(last.content ?? []), ...(first.content ?? [])] }
       addition.shift()
     }
     const content = { type: 'doc' as const, content: [...before, ...addition, ...pictures, ...previous.slice(at)] }

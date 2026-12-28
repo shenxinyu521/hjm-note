@@ -88,8 +88,8 @@ describe('QuickCaptureService', () => {
     })
     expect(first).toMatchObject({ title: localDateKey(), target: 'daily', appendedAt: Date.now() })
     const day = manager.documents.get(first.docId)!
-    expect(day.plainText).toContain('## 今日记录')
-    expect(day.plainText).toContain('- **08:05** 开始 [[知行计划]] #学习 #思考\n## 想法与灵感')
+    expect(day.plainText).toContain('## 今日记录\n- **08:05** 开始 [[知行计划]] #学习 #思考\n## 想法与灵感')
+    expect(day.content.content.slice(0, 2).map(node => node.type)).toEqual(['heading', 'bulletList'])
     const list = day.content.content.find(node => node.type === 'bulletList')!
     expect(list.content).toHaveLength(1)
     expect(manager.documents.get(dest.id)!.backlinks.map(doc => doc.id)).toContain(first.docId)
@@ -136,6 +136,23 @@ describe('QuickCaptureService', () => {
     expect(result.plainText).toMatch(/## 自定义\n- 原条目\n- .*末尾速记$/)
     expect(result.content.content).toHaveLength(3)
     expect(result.content.content.at(-1)?.content).toHaveLength(2)
+  })
+
+  it('heals legacy blank spacer paragraphs between 今日记录 and a timeline list while keeping prose above it', () => {
+    const day = manager.documents.listTree().find(doc => doc.dailyKey === localDateKey())!
+    const legacy = markdownToRichDoc('## 今日记录\n\n\n- **10:00** 测试\n## 想法与灵感\n\n## 明日计划\n')
+    saveRichContent(manager, { docId: day.id, content: legacy, plainText: extractPlainTextFromDoc(legacy) })
+    submitQuickCapture(manager, { target: 'daily', content: '第二条' })
+    const healed = manager.documents.get(day.id)!
+    expect(healed.content.content.slice(0, 3).map(node => node.type)).toEqual(['heading', 'bulletList', 'heading'])
+    expect(healed.content.content[1]?.content).toHaveLength(2)
+
+    const withProse = markdownToRichDoc('## 今日记录\n晨间正文\n\n- **10:00** 测试\n## 想法与灵感\n')
+    saveRichContent(manager, { docId: day.id, content: withProse, plainText: extractPlainTextFromDoc(withProse) })
+    submitQuickCapture(manager, { target: 'daily', content: '第三条' })
+    const preserved = manager.documents.get(day.id)!
+    expect(preserved.content.content.slice(0, 4).map(node => node.type)).toEqual(['heading', 'paragraph', 'paragraph', 'bulletList'])
+    expect(preserved.plainText).toContain('晨间正文')
   })
 
   it('reuses the active inbox and creates a replacement without reviving a trashed one', () => {

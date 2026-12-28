@@ -159,13 +159,23 @@ export function openOrCreateDaily(manager: VaultManager, dailyKey: string): Docu
 
 // Only top-level headings delimit a section. A nested heading or a heading in
 // a quote must not divert an entry. Custom journals can omit this section.
+export function dailySectionStart(nodes: readonly ProseMirrorNode[]) {
+  return nodes.findIndex(node => node.type === 'heading' && extractNodeText(node).trim() === '今日记录')
+}
+
 export function dailySectionEnd(nodes: readonly ProseMirrorNode[]) {
-  const start = nodes.findIndex(node => node.type === 'heading' && extractNodeText(node).trim() === '今日记录')
+  const start = dailySectionStart(nodes)
   if (start < 0) return nodes.length
   const level = Number(nodes[start]!.attrs?.level ?? 1)
   const next = nodes.findIndex((node, index) => index > start && node.type === 'heading' &&
     Number(node.attrs?.level ?? 1) <= level)
   return next < 0 ? nodes.length : next
+}
+
+export function isEmptyParagraph(node: ProseMirrorNode | undefined): boolean {
+  if (node?.type !== 'paragraph') return false
+  if (!node.content?.length) return true
+  return node.content.every(child => child.type === 'text' && !(child.text ?? '').trim())
 }
 
 export function createFromTemplate(manager: VaultManager, input: CreateFromTemplateInput): DocumentDetail {

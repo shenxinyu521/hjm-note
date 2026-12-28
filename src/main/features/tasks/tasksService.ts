@@ -14,7 +14,7 @@ import type { VaultManager } from '../../vault/vaultManager'
 import { saveRichContent } from '../editor/richDocumentService'
 import { syncDocumentLinks } from '../knowledge/linkRepo'
 import { decode } from '../knowledge/source'
-import { dailySectionEnd, openOrCreateDaily } from '../workbench/dailyTemplateService'
+import { dailySectionEnd, dailySectionStart, isEmptyParagraph, openOrCreateDaily } from '../workbench/dailyTemplateService'
 import { getPreferences } from '../workbench/preferences'
 
 type Source = Pick<DocumentDetail, 'id' | 'title' | 'kind' | 'dailyKey' | 'updatedAt'>
@@ -175,7 +175,16 @@ export class TasksService {
   private append(doc: DocumentDetail, content: RichBlockDoc, tasks: ProseMirrorNode[]) {
     const list = { type: 'taskList', attrs: { blockId: uuidv7() }, content: tasks }
     const nodes = [...(content.content ?? [])]
-    nodes.splice(doc.kind === 'daily' ? dailySectionEnd(nodes) : nodes.length, 0, list)
+    if (doc.kind === 'daily') {
+      const start = dailySectionStart(nodes)
+      const at = dailySectionEnd(nodes)
+      const floor = start >= 0 ? start + 1 : 0
+      let insertAt = at
+      while (insertAt > floor && isEmptyParagraph(nodes[insertAt - 1])) insertAt--
+      nodes.splice(insertAt, at - insertAt, list)
+    } else {
+      nodes.push(list)
+    }
     const saved = this.save(doc.id, { type: 'doc', content: nodes })
     return locate(saved, { type: 'doc', content: [list] })[0]!.record
   }

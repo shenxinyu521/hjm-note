@@ -134,7 +134,15 @@
 .ed-content ul.ed-timeline-list {
   list-style: none;
   padding-left: 0;
-  margin: 10px 0 14px;
+  margin: 6px 0 14px;
+}
+/* Retroactively collapse legacy template blank lines between a heading and a timeline list */
+.ed-content p.ed-timeline-spacer:not([data-placeholder]) {
+  min-height: 0;
+  height: 0;
+  line-height: 0;
+  margin: 0;
+  overflow: hidden;
 }
 .ed-content ul.ed-timeline-list + ul.ed-timeline-list { margin-top: -10px; }
 .ed-content ul.ed-timeline-list + p:has(> br:only-child):not([data-placeholder]):has(+ ul.ed-timeline-list) {

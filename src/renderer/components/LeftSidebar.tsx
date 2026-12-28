@@ -7,12 +7,13 @@ import {
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { DOCUMENT_MIME, FOLDER_MIME, MAX_FOLDER_CARDS } from '../features/canvas/drops'
-import { treeTitle, type CollectionItem } from '../features/workbench/treeModel'
+import { shortDayTag } from '../features/workbench/calendar'
+import { filterKnowledgeTreeDocs, listRecentDailyDocs, treeTitle, type CollectionItem } from '../features/workbench/treeModel'
+import { localDateKey } from '../../shared/text'
 import type { DocumentSummary } from '../../shared/types'
 import { useDesktop } from '../features/desktop'
 import { shortcutKeys } from '../features/desktop/capture'
 import { DailyCalendarWidget, DraggableDocTree } from '../features/workbench'
-import { isTreePage } from '../stores/workspaceLayout'
 import { SPRING_PANEL, SPRING_SNAPPY } from '../motion'
 import { useWorkspace } from '../stores/workspaceStore'
 import { IconButton, Kbd, MenuAction, MenuSeparator, Popup } from './common'
@@ -109,7 +110,6 @@ export function LeftSidebar() {
   const { openCapture, openSettings, state: desktop, updateState } = useDesktop()
   const hasUpdate = updateState?.status === 'available' || updateState?.status === 'downloaded'
   const active = useWorkspace(state => state.activeTab)
-  const activeId = useWorkspace(state => state.activeId)
   const { run, showModal, selectDate, open, move, openDatabase, openCanvas, moveDatabase, moveCanvas } = useWorkspace.getState()
   const activeItem = active && (active.kind === 'document' || active.kind === 'database' || active.kind === 'canvas')
     ? { kind: active.kind, id: active.refId } : null
@@ -118,12 +118,19 @@ export function LeftSidebar() {
     x: number; y: number
   } & ({ page: DocumentSummary } | { collection: CollectionItem })>()
   const [calendarOpen, setCalendarOpen] = useState(false)
+  const [showAllDaily, setShowAllDaily] = useState(false)
   const [documentsOpen, setDocumentsOpen] = useState(true)
   const [tagsOpen, setTagsOpen] = useState(true)
-  const tree = useMemo(() => docs.filter(isTreePage), [docs])
-  const dailyKey = tree.find(page => page.id === activeId)?.dailyKey
-  const dates = useMemo(() => tree.flatMap(page => page.dailyKey ?
-    [{ docId: page.id, dailyKey: page.dailyKey, wordCount: page.wordCount }] : []), [tree])
+  const tree = useMemo(() => filterKnowledgeTreeDocs(docs, databases, canvases), [docs, databases, canvases])
+  const dailyDocs = useMemo(() => listRecentDailyDocs(docs), [docs])
+  const activeDaily = active?.kind === 'document'
+    ? dailyDocs.find(page => page.id === active.refId)
+    : undefined
+  const dailyKey = activeDaily?.dailyKey
+  const todayKey = localDateKey()
+  const visibleDailyDocs = showAllDaily ? dailyDocs : dailyDocs.slice(0, 6)
+  const dates = useMemo(() => dailyDocs.flatMap(page => page.dailyKey ?
+    [{ docId: page.id, dailyKey: page.dailyKey, wordCount: page.wordCount }] : []), [dailyDocs])
   const trashCount = docs.filter(doc => doc.deletedAt !== null).length
   const vault = status?.activeVault
 
@@ -150,19 +157,54 @@ export function LeftSidebar() {
           <Feather /><span className="grow">闪念速记</span>
           <kbd>{shortcutKeys(desktop.preferences.quickCaptureShortcut, isMac).join(isMac ? '' : '+')}</kbd>
         </motion.button>
-        <div className="daily-shortcut">
-          <button onClick={() => run('daily')}><CalendarDays />今日日记</button>
-          <IconButton label={calendarOpen ? '收起日记日历' : '展开日记日历'} aria-expanded={calendarOpen}
-            onClick={() => setCalendarOpen(!calendarOpen)}>
-            <motion.span initial={false} animate={{ rotate: calendarOpen ? 90 : 0 }}
+        <div className="daily-shortcut" data-active={activeDaily ? 'true' : undefined}>
+          <button aria-label="今日日记" aria-current={activeDaily ? 'page' : undefined} onClick={() => run('daily')}>
+            <CalendarDays /><span className="grow">今日日记</span>
+          </button>
+          <button type="button" className="daily-toggle"
+            aria-label={calendarOpen ? '收起日记日历' : '展开日记日历'}
+            title={calendarOpen ? '收起日记日历' : `展开日记日历${dailyDocs.length ? `（共 ${dailyDocs.length} 篇）` : ''}`}
+            aria-expanded={calendarOpen} onClick={() => setCalendarOpen(!calendarOpen)}>
+            {dailyDocs.length > 0 && <span className="count">{dailyDocs.length}</span>}
+            <motion.span className="daily-chevron" initial={false} animate={{ rotate: calendarOpen ? 90 : 0 }}
               transition={reduced ? { duration: 0 } : SPRING_SNAPPY}><ChevronRight size={14} /></motion.span>
-          </IconButton>
+          </button>
         </div>
         <AnimatePresence initial={false}>
           {calendarOpen && <motion.div className="calendar-wrap"
             initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_PANEL}>
-            <DailyCalendarWidget dailyKey={dailyKey} dates={dates} onSelectDate={selectDate} />
+            <div className="daily-drawer">
+              <DailyCalendarWidget dailyKey={dailyKey} dates={dates} onSelectDate={selectDate} />
+              {dailyDocs.length > 0 && <div className="daily-recent" role="region" aria-label="近期日记">
+                <div className="daily-recent-head">
+                  <span>近期日记</span>
+                  {dailyDocs.length > 6 && <button type="button" className="daily-recent-more"
+                    onClick={() => setShowAllDaily(value => !value)}>
+                    {showAllDaily ? '收起' : `全部 (${dailyDocs.length})`}
+                  </button>}
+                </div>
+                <div className="daily-recent-list" data-expanded={showAllDaily || undefined}>
+                  {visibleDailyDocs.map(doc => {
+                    const key = doc.dailyKey ?? doc.title
+                    const tag = doc.dailyKey ? shortDayTag(doc.dailyKey, todayKey) : ''
+                    const current = active?.kind === 'document' && active.refId === doc.id
+                    return <button key={doc.id} type="button" className="daily-recent-item"
+                      aria-current={current ? 'page' : undefined}
+                      onClick={() => open(doc.id)}
+                      onContextMenu={event => {
+                        event.preventDefault()
+                        setContext({ page: doc, x: event.clientX, y: event.clientY })
+                      }}>
+                      <span className="daily-recent-dot" aria-hidden />
+                      <span className="daily-recent-key">{key}</span>
+                      {tag && <span className="daily-recent-tag" data-today={tag === '今天' || undefined}>{tag}</span>}
+                      <span className="daily-recent-words">{doc.wordCount} 字</span>
+                    </button>
+                  })}
+                </div>
+              </div>}
+            </div>
           </motion.div>}
         </AnimatePresence>
         <motion.button aria-label="今日与待办" aria-current={active?.kind === 'tasks' ? 'page' : undefined}

@@ -14,14 +14,22 @@ import type { DocumentSummary } from '../../src/shared/types'
 type Item = { id: string; parentId: string | null; title: string; entityType: 'document' | 'database' | 'canvas' }
 type Tree = { byId: Map<string, Item>; groups: Map<string | null, Item[]> }
 type Row = { item: Item; depth: number; position: number; count: number; childCount: number; hasChildren: boolean }
-const { indexUnifiedTree, visibleUnifiedRows, folderItemCounts, unifiedCollectionParentForDrop } =
+const {
+  filterKnowledgeTreeDocs, indexUnifiedTree, listRecentDailyDocs, visibleUnifiedRows, folderItemCounts,
+  unifiedCollectionParentForDrop
+} =
   await vi.importActual<{
+    filterKnowledgeTreeDocs(docs: DocumentSummary[], dbs?: DatabaseSummary[], boards?: CanvasSummary[]): DocumentSummary[]
+    listRecentDailyDocs(docs: DocumentSummary[]): DocumentSummary[]
     indexUnifiedTree(docs: DocumentSummary[], dbs?: DatabaseSummary[], boards?: CanvasSummary[], move?: MoveDocumentInput): Tree
     visibleUnifiedRows(tree: Tree, collapsed?: Set<string>): Row[]
     folderItemCounts(docs: DocumentSummary[], dbs: DatabaseSummary[], boards: CanvasSummary[]): Map<string, number>
     unifiedCollectionParentForDrop(tree: Tree, target: Item, zone: 'inside' | 'before' | 'after',
       source?: Item): { parentId: string | null } | null
   }>('../../src/renderer/features/workbench/treeModel')
+const { shortDayTag } = await vi.importActual<{
+  shortDayTag(key: string, today: string): string
+}>('../../src/renderer/features/workbench/calendar')
 
 let db: Connection
 let docs: DocumentRepo
@@ -360,5 +368,33 @@ describe('workspace collection operations', () => {
     expect(state().error).toBe('无法刷新')
     expect(state().busy).toBe(false)
     expect(canvases.list()).toEqual([])
+  })
+
+  it('keeps auto-created root daily notes out of the knowledge directory while listing them newest-first in the daily hub', () => {
+    const folder = docs.create({ kind: 'folder', title: '年度复盘' })
+    const regular = docs.create({ title: '产品笔记' })
+    const rootDailyA = docs.create({ kind: 'daily', dailyKey: '2026-12-25', title: '2026-12-25' })
+    const rootDailyB = docs.create({ kind: 'daily', dailyKey: '2026-12-28', title: '2026-12-28' })
+    const filedDaily = docs.create({ kind: 'daily', dailyKey: '2026-12-26', title: '2026-12-26', parentId: folder.id })
+    const parentDaily = docs.create({ kind: 'daily', dailyKey: '2026-12-27', title: '2026-12-27' })
+    const childCanvas = canvases.create({ title: '复盘白板', parentId: parentDaily.id }).canvas
+    const trashedDaily = docs.create({ kind: 'daily', dailyKey: '2026-12-24', title: '2026-12-24' })
+    docs.softDelete(trashedDaily.id)
+
+    const allDocs = docs.listTree(true)
+    const knowledgeIds = filterKnowledgeTreeDocs(allDocs, databases.list(), [childCanvas]).map(doc => doc.id)
+    expect(knowledgeIds).toContain(folder.id)
+    expect(knowledgeIds).toContain(regular.id)
+    expect(knowledgeIds).toContain(filedDaily.id)
+    expect(knowledgeIds).toContain(parentDaily.id)
+    expect(knowledgeIds).not.toContain(rootDailyA.id)
+    expect(knowledgeIds).not.toContain(rootDailyB.id)
+    expect(knowledgeIds).not.toContain(trashedDaily.id)
+
+    const recentKeys = listRecentDailyDocs(allDocs).map(doc => doc.dailyKey)
+    expect(recentKeys).toEqual(['2026-12-28', '2026-12-27', '2026-12-26', '2026-12-25'])
+    expect(shortDayTag('2026-12-28', '2026-12-28')).toBe('今天')
+    expect(shortDayTag('2026-12-27', '2026-12-28')).toBe('昨天')
+    expect(shortDayTag('2026-12-25', '2026-12-28')).toBe('周五')
   })
 })

@@ -8,6 +8,35 @@ export function isTreeKind(kind: DocumentKind) {
   return kind === 'page' || kind === 'daily' || kind === 'folder'
 }
 
+/**
+ * Auto-created root daily notes live in the dedicated Daily Hub (calendar + recent list)
+ * rather than cluttering the root of the Knowledge Directory. Daily notes explicitly filed
+ * inside a folder/page, or ones that own nested children, stay visible in the tree.
+ */
+export function filterKnowledgeTreeDocs(
+  docs: DocumentSummary[],
+  databases: DatabaseSummary[] = [],
+  canvases: CanvasSummary[] = []
+): DocumentSummary[] {
+  const active = docs.filter(doc => doc.deletedAt === null && isTreeKind(doc.kind))
+  const withChildren = new Set<string>()
+  for (const doc of active) if (doc.parentId) withChildren.add(doc.parentId)
+  for (const db of databases) if (db.deletedAt === null && db.docId) withChildren.add(db.docId)
+  for (const canvas of canvases) if (canvas.deletedAt === null && canvas.parentId) withChildren.add(canvas.parentId)
+  return active.filter(doc => doc.kind !== 'daily' || doc.parentId !== null || withChildren.has(doc.id))
+}
+
+export function listRecentDailyDocs(docs: DocumentSummary[]): DocumentSummary[] {
+  return docs
+    .filter(doc => doc.deletedAt === null && doc.kind === 'daily')
+    .sort((a, b) => {
+      const keyA = a.dailyKey ?? a.title
+      const keyB = b.dailyKey ?? b.title
+      if (keyA !== keyB) return keyA < keyB ? 1 : -1
+      return b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+    })
+}
+
 export function treeTitle(doc: Pick<DocumentSummary, 'kind' | 'title'>) {
   return doc.kind === 'folder' ? doc.title.trim() || '未命名文件夹' : displayTitle(doc.title)
 }

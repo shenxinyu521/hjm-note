@@ -348,6 +348,7 @@ describe('writing focus', () => {
     expect(specs.length).toBeGreaterThanOrEqual(6)
     const serialized = buildTimelineDecorations(daily.doc).find().map(item =>
       JSON.stringify((item as unknown as { type?: { attrs?: Record<string, string> } }).type?.attrs))
+    expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-spacer' }))
     expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-list' }))
     expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-item' }))
     expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-item', 'data-card': 'true' }))
