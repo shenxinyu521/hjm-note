@@ -1,7 +1,10 @@
 import { memo, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { Frame, ImageOff } from 'lucide-react'
 import { canvasAnchors, smoothStrokePath, type CanvasNode, type CanvasNodeKind } from '../../../shared/contracts/canvas'
 import type { DraftChange } from './session'
+import { lockPath } from './model'
+import { usePop } from './ui'
 import type { Camera } from './camera'
 import { LiveCard, type CardOptions } from './LiveCard'
 
@@ -100,17 +103,18 @@ export const NodeView = memo(function NodeView({
 }: NodeProps) {
   const { id, kind, x, y, width, height, data } = node
   const title = labels[kind]
+  const pop = usePop()
   const text = editing ?
     <InlineText id={id} initial={data.text ?? ''} label={title + '文字'} finish={finish} draft={draft} single={kind === 'frame'} /> :
     <NodeText node={node} />
 
   return <div className="cv-node" ref={selected || magnet ? camera.trackScale : undefined} data-cv-node={id} data-kind={kind} data-tone={data.tone ?? 'paper'}
-    data-shape={data.shape} data-selected={selected} data-magnet={magnet} data-editing={editing}
+    data-locked={data.locked || undefined} data-shape={data.shape} data-selected={selected} data-magnet={magnet} data-editing={editing}
     style={{ width, height, transform: `translate3d(${x}px,${y}px,0)` }}
     onPointerEnter={event => {
       if (!selected && !magnet) event.currentTarget.style.setProperty('--cv-inverse', String(1 / camera.view.zoom))
     }}
-    tabIndex={0} role="group" aria-label={title + (data.text ? ' · ' + data.text.slice(0, 64) : '')}
+    tabIndex={0} role="group" aria-label={title + (data.text ? ' · ' + data.text.slice(0, 64) : '') + (data.locked ? ' · 已锁定' : '')}
     onFocus={event => { if (event.target === event.currentTarget) focusNode(id) }}
     onDoubleClick={event => {
       if (event.target instanceof Element && !event.target.closest('[data-cv-input]')) edit(id)
@@ -124,7 +128,14 @@ export const NodeView = memo(function NodeView({
           {kind === 'shape' && <Shape node={node} />}
           <div className="cv-text">{text}</div>
         </>}
-    {single && !editing && (['nw', 'ne', 'sw', 'se'] as const).map(corner =>
+    <AnimatePresence>
+      {data.locked && <motion.span className="cv-lock" aria-hidden {...pop}>
+        <svg viewBox="-9 -9 18 18" width="18" height="18">
+          <path d={lockPath} stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      </motion.span>}
+    </AnimatePresence>
+    {single && !editing && !data.locked && (['nw', 'ne', 'sw', 'se'] as const).map(corner =>
       <span key={corner} data-cv-corner={corner} aria-hidden />)}
     {!editing && canvasAnchors.map(side => side !== 'auto' &&
       <span key={side} data-cv-port={side} aria-hidden />)}

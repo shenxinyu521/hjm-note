@@ -1,25 +1,32 @@
+import './lockShortcut'
 import type { CanvasApi, CanvasDetail, CanvasGraph, CanvasSummary, CanvasViewport } from '../../../shared/contracts/canvas'
 
 /** Snapshots share unchanged nodes, edges and stroke arrays. The camera is not an edit. */
 export class CanvasHistory {
   private readonly past: CanvasGraph[] = []
   private readonly future: CanvasGraph[] = []
+  private group?: { key: string; time: number }
 
   constructor(public current: CanvasGraph, private readonly limit = 100) {}
 
   get canUndo() { return this.past.length > 0 }
   get canRedo() { return this.future.length > 0 }
 
-  commit(next: CanvasGraph) {
+  commit(next: CanvasGraph, group?: string) {
     if (next.nodes === this.current.nodes && next.edges === this.current.edges) return false
-    this.past.push(this.current)
-    if (this.past.length > this.limit) this.past.shift()
+    const time = Date.now()
+    if (!group || this.group?.key !== group || time - this.group.time > 350) {
+      this.past.push(this.current)
+      if (this.past.length > this.limit) this.past.shift()
+    }
+    this.group = group ? { key: group, time } : undefined
     this.future.length = 0
     this.current = next
     return true
   }
 
   undo() {
+    this.group = undefined
     const before = this.past.pop()
     if (!before) return false
     this.future.push(this.current)
@@ -28,6 +35,7 @@ export class CanvasHistory {
   }
 
   redo() {
+    this.group = undefined
     const after = this.future.pop()
     if (!after) return false
     this.past.push(this.current)
@@ -124,19 +132,19 @@ export class CanvasSession {
     else if (dirty) this.schedule(0) // Escape may need to restore an autosaved draft.
   }
 
-  commit(graph: CanvasGraph) {
-    if (this.history?.commit(graph)) this.changed()
+  commit(graph: CanvasGraph, group?: string) {
+    if (this.history?.commit(graph, group)) this.changed(group ? 350 : 100)
   }
 
   undo = () => { if (this.history?.undo()) this.changed() }
   redo = () => { if (this.history?.redo()) this.changed() }
 
-  private changed() {
+  private changed(delay = 100) {
     const history = this.history!
     this.publish({
       detail: { canvas: this.canvas!, ...history.current }, canUndo: history.canUndo, canRedo: history.canRedo
     })
-    this.schedule(100)
+    this.schedule(delay)
   }
 
   rename(title: string) {

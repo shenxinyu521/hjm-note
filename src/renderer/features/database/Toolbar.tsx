@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type RefObject } from 'react'
-import { ArrowDownUp, BookTemplate, Check, ChevronDown, Columns3, Ellipsis, File, ListFilter, Plus, Search, Trash2, X } from 'lucide-react'
+import { ArrowDownUp, BookTemplate, Check, ChevronDown, Columns3, Download, Ellipsis, File, ListFilter, Plus, Redo2, Search, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import {
   viewTypes, type DatabaseProperty, type DatabaseViewType, type ViewConfig
@@ -8,6 +8,7 @@ import { SPRING_SNAPPY } from '../../motion'
 import type { DocumentSummary } from '../../../shared/types'
 import { displayTitle } from '../../../shared/text'
 import { useDatabase } from './context'
+import { CsvTransfer, type CsvActions } from './CsvTransfer'
 import { Properties } from './Properties'
 import { Filters, Sorts } from './QueryPanels'
 import { Button, Choice, Confirm, Editable, Glyph, Popover, viewInfo } from './ui'
@@ -20,6 +21,7 @@ export interface ToolbarProps {
   search: string
   setSearch: (text: string) => void
   searchRef: RefObject<HTMLInputElement | null>
+  csv: RefObject<CsvActions | null>
   activate: (id: string) => void
 }
 
@@ -57,7 +59,7 @@ function RowTemplates({ close }: { close: () => void }) {
   </div>
 }
 
-function Settings({ close, activate }: { close: () => void; activate: (id: string) => void }) {
+function Settings({ close, activate, csv }: Pick<ToolbarProps, 'activate' | 'csv'> & { close: () => void }) {
   const { session, view, detail, configure } = useDatabase()
   const groups = detail.properties.filter(p => p.type === 'status' || p.type === 'select')
   const dates = detail.properties.filter(p => p.type === 'date')
@@ -82,6 +84,14 @@ function Settings({ close, activate }: { close: () => void; activate: (id: strin
         <Button key={size} aria-pressed={(view.config.cardSize ?? 'md') === size}
           onClick={() => configure({ cardSize: size })}>{['小', '中', '大'][index]}</Button>)}</div>
     </>}
+    <div className="db-transfer-actions">
+      <Button className="db-menu-item" onClick={() => { close(); csv.current?.download() }}>
+        <Download size={15} />导出当前视图为 CSV
+      </Button>
+      <Button className="db-menu-item" onClick={() => { close(); csv.current?.choose() }}>
+        <Upload size={15} />导入 CSV 记录…
+      </Button>
+    </div>
     {!!alternatives.length && <Confirm label="删除视图" className="db-btn db-danger" trigger={<><Trash2 size={14} />删除视图</>}
       description="仅删除这个视图，所有记录都会保留。" onConfirm={() => {
         close()
@@ -103,7 +113,7 @@ export function defaultConfig(type: DatabaseViewType, fields: DatabaseProperty[]
   return {}
 }
 
-export function Toolbar({ panel, selectPanel, property, search, setSearch, searchRef, activate }: ToolbarProps) {
+export function Toolbar({ panel, selectPanel, property, search, setSearch, searchRef, activate, csv }: ToolbarProps) {
   const { session, detail, view, create, result } = useDatabase()
   const reduced = useReducedMotion()
   const layoutId = useId()
@@ -132,7 +142,8 @@ export function Toolbar({ panel, selectPanel, property, search, setSearch, searc
           {detail.views.map((item, index) => {
             const Icon = viewInfo[item.type][1]
             const active = item.id === view.id
-            return <button type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} key={item.id}
+            return <motion.button type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} key={item.id}
+              whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}
               onClick={() => activate(item.id)}
               onKeyDown={event => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -146,7 +157,7 @@ export function Toolbar({ panel, selectPanel, property, search, setSearch, searc
               <Icon size={15} /><span className="db-clip">{item.name}</span>
               {active && <motion.span className="db-indicator" layoutId="database-view"
                 transition={reduced ? { duration: 0 } : SPRING_SNAPPY} />}
-            </button>
+            </motion.button>
           })}
         </div>
       </LayoutGroup>
@@ -161,15 +172,22 @@ export function Toolbar({ panel, selectPanel, property, search, setSearch, searc
           })}
         </>}
       </Popover>
+      <Button label="撤销数据库操作" title="撤销 ⌘Z" disabled={!session.canUndo} onClick={() => session.undo()}>
+        <Undo2 size={15} />
+      </Button>
+      <Button label="重做数据库操作" title="重做 ⌘⇧Z" disabled={!session.canRedo} onClick={() => session.redo()}>
+        <Redo2 size={15} />
+      </Button>
       <Popover label="默认行模板" placement="bottom-end" {...trigger('template')}
         className="db-btn db-template-trigger" trigger={<><BookTemplate size={15} />
           <span>默认行模板</span>{detail.views.some(item => item.config.rowTemplateDocId) && <i />}</>}>
         {close => <RowTemplates close={close} />}
       </Popover>
       <Popover label="视图设置" placement="bottom-end" trigger={<Ellipsis size={17} />} {...trigger('settings')}>
-        {close => <Settings close={close} activate={activate} />}
+        {close => <Settings close={close} activate={activate} csv={csv} />}
       </Popover>
     </div>
+    <CsvTransfer ref={csv} />
     <div className="db-tools">
       <div className="db-flex db-tools-start">
         <Popover label="筛选" {...trigger('filter')} trigger={<><ListFilter size={15} /><span>筛选</span>

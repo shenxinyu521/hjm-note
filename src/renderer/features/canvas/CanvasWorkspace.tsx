@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore,
+  useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent, type ReactNode, type Ref
 } from 'react'
 import { AnimatePresence, LayoutGroup, motion, MotionConfig } from 'motion/react'
@@ -9,6 +9,7 @@ import {
 } from '../../../shared/contracts/canvas'
 import type { AssetRecord, SaveAssetInput } from '../../../shared/contracts/editor'
 import { SPRING_SNAPPY } from '../../motion'
+import { useWorkspace } from '../../stores/workspaceStore'
 import { imageTypes } from '../editor/uploads'
 import { useCamera } from './camera'
 import { downloadCanvas, type CanvasExportFormat } from './canvasExport'
@@ -19,10 +20,12 @@ import { Edges, Guides } from './Edges'
 import { ExportMenu } from './ExportMenu'
 import { useGestures } from './gestures'
 import { imageFiles, insertImages } from './images'
+import { bindLockShortcut } from './lockShortcut'
 import { layoutSelection, layoutTargets, type LayoutAction } from './layoutTools'
 import { ExpandedCard, openDocument } from './LiveCard'
 import {
-  duplicate, fitViewport, makeEdge, makeNode, minimumSize, movingIds, none, placeInView, removeSelection, reorder, resizeBounds, translate,
+  CanvasClipboard, duplicate, fitSelection, fitViewport, makeEdge, makeNode, minimumSize, movingIds, none, nudgeDelta,
+  placeInView, removeSelection, reorder, resizeBounds, toggleLock, translate,
   type Selection, type Tool
 } from './model'
 import { NodeView } from './Nodes'
@@ -30,6 +33,10 @@ import { Palette, Picker, type CanvasCommand, type Reference } from './Picker'
 import { CanvasSession } from './session'
 import { Button, usePop } from './ui'
 import './canvas.css'
+
+const clipboard = new CanvasClipboard()
+let clipboardVault: string | undefined
+const textTarget = '[data-cv-input],input,textarea,[contenteditable]'
 
 export interface CanvasWorkspaceProps {
   canvasId: string
@@ -65,6 +72,11 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
   const [exporting, setExporting] = useState(false)
   const [dots, setDots] = useState(true)
   const pop = usePop()
+  const vault = useWorkspace(state => state.status?.activeVault.id)
+  useLayoutEffect(() => {
+    if (clipboardVault !== vault) clipboard.clear()
+    clipboardVault = vault
+  }, [vault])
   const focusNode = useCallback((id: string) => select({ ids: [id] }), [])
   const focusEdge = useCallback((edge: string) => select({ ids: [], edge }), [])
   const focus = () => stage.current?.focus({ preventScroll: true })
@@ -84,7 +96,7 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
     if (node) {
       focusNode(id)
       if (node.kind.endsWith('_card')) expand(id)
-      else if (node.kind !== 'image' && node.kind !== 'drawing') setEditing(id)
+      else if (!node.data.locked && node.kind !== 'image' && node.kind !== 'drawing') setEditing(id)
     } else if (edges.some(edge => edge.id === id)) {
       focusEdge(id)
       setEditing(id)
@@ -114,6 +126,12 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
   const centerPoint = () => screenToCanvas(center, camera.view)
   const board = () => session.snapshot().detail!
   const fit = () => camera.set(fitViewport(board().nodes, size), true)
+
+  useLayoutEffect(() => {
+    const host = stage.current?.parentElement
+    if (!host || !selected.length || action || editing || popup || card) return
+    return bindLockShortcut(host, () => run('lock'))
+  })
 
   function arrange(action: LayoutAction) {
     const { nodes, edges } = board()
@@ -165,12 +183,13 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
   function update(data: CanvasNodeData) {
     const { nodes, edges } = board()
     session.commit({ edges, nodes: nodes.map(node =>
-      !ids.has(node.id) || node.kind === 'image' || (data.shape && node.kind !== 'shape') ? node :
+      !ids.has(node.id) || node.data.locked || node.kind === 'image' || (data.shape && node.kind !== 'shape') ? node :
         { ...node, data: { ...node.data, ...data } }) })
   }
 
   function styleEdge(style: CanvasEdge['style']) {
     const { nodes, edges } = board()
+    if (style.route && style.route === (edge?.style.route ?? 'curve')) return
     session.commit({ nodes, edges: edges.map(item =>
       item.id === edge?.id ? { ...item, style: { ...item.style, ...style } } : item) })
   }
@@ -243,6 +262,11 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
         focus()
         return
       case 'fit': return fit()
+      case 'fitSelection': return camera.set(fitSelection(nodes, ids, size), true)
+      case 'lock':
+        if (selected.length) session.commit({ nodes: toggleLock(nodes, ids), edges })
+        focus()
+        return
       case 'map': return toggleMap(open => !open)
       case 'open': {
         if (!reference) return
@@ -266,12 +290,22 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
       case 'edit': return enter()
       case 'remove':
         if (ids.size || edge) session.commit(removeSelection({ nodes, edges }, selection))
-        select(none)
+        select({ ids: selected.filter(node => node.data.locked).map(node => node.id) })
         focus()
         return
-      case 'copy': {
+      case 'copy':
         if (!ids.size) return
-        const result = duplicate({ nodes, edges }, selection.ids, 24 / camera.view.zoom)
+        clipboard.copy({ nodes, edges }, selection.ids)
+        // A later ordinary copy/cut in the studio supersedes the private snapshot.
+        document.addEventListener('copy', clipboard.clear, { once: true, capture: true })
+        document.addEventListener('cut', clipboard.clear, { once: true, capture: true })
+        return
+      case 'paste':
+      case 'duplicate': {
+        const result = command === 'paste' ? clipboard.paste({ nodes, edges }, session.id) :
+          duplicate({ nodes, edges }, selection.ids, 24 / camera.view.zoom)
+        if (!result?.ids.length) return
+        choose('select')
         session.commit(result.graph)
         select({ ids: result.ids })
         return
@@ -286,15 +320,16 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
 
   const commands = useCommands(session.id, {
     run, canOpen: !!reference, arrange, targetCount, download, hasFrame: !!selectedFrame,
-    tone: edge || selected.some(n => n.kind !== 'image') ?
+    tone: edge || selected.some(n => !n.data.locked && n.kind !== 'image') ?
       tone => edge ? styleEdge({ tone }) : update({ tone }) : undefined,
-    shape: selected.some(n => n.kind === 'shape') ? shape => update({ shape }) : undefined,
+    shape: selected.some(n => !n.data.locked && n.kind === 'shape') ? shape => update({ shape }) : undefined,
+    route: edge ? route => styleEdge({ route }) : undefined,
     line: edge ? property => styleEdge({ [property]: !edge.style[property] }) : undefined
   }, registerCommands)
   function keyDown(event: KeyboardEvent<HTMLElement>) {
     const el = event.target
     if (popup || card || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
-      !(el instanceof Element) || el.closest('[data-cv-input],input,textarea,[contenteditable]')) return
+      !(el instanceof Element) || el.closest(textTarget)) return
     const key = event.key
     if ((key === ' ' || key === 'Enter') && el.closest('button')) return
     if (key === 'Escape') {
@@ -306,24 +341,26 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
       if (registerCommands) return
       show('palette')
     } else if (key.startsWith('Arrow')) {
-      const step = event.shiftKey ? 10 : 1
-      const x = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0
-      const y = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0
+      if (event.metaKey || event.ctrlKey) return
+      const { x, y } = nudgeDelta(key, event.shiftKey)
       const { nodes, edges } = board()
       if (event.altKey && selected.length === 1 && tool === 'select') {
         const node = selected[0]!
-        const rect = resizeBounds(node, 'se', { x, y }, minimumSize(node.kind), node.kind === 'image')
-        session.commit({ nodes: nodes.map(n => n === node ? { ...node, ...rect } : n), edges })
+        if (!node.data.locked) {
+          const rect = resizeBounds(node, 'se', { x, y }, minimumSize(node.kind), node.kind === 'image')
+          session.commit({ nodes: nodes.map(n => n === node ? { ...node, ...rect } : n), edges }, 'resize:' + node.id)
+        }
       } else if (selection.ids.length && tool === 'select') {
-        session.commit({ nodes: translate(nodes, movingIds(nodes, selection.ids), { x, y }), edges })
+        const moved = translate(nodes, movingIds(nodes, selection.ids), { x, y })
+        session.commit({ nodes: moved, edges }, 'nudge:' + selection.ids.join(','))
       } else {
         const v = camera.view
         camera.set({ x: v.x - 32 * x, y: v.y - 32 * y, zoom: v.zoom })
       }
     } else {
       const command = keyAction(event)
-      if (!command) return
-      run(command)
+      if (!command || (command === 'paste' && !clipboard.available) || (command === 'copy' && !ids.size)) return
+      if (command !== 'lock' || !event.repeat) run(command)
     }
     event.preventDefault()
     event.stopPropagation()
@@ -332,11 +369,20 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
     tool === 'pen' ? '拖动画笔，按 Esc 结束绘制' :
       tool !== 'select' && tool !== 'hand' ? '点按放置，或拖动指定大小' : undefined
   return <section className="cv-board" aria-label={detail.canvas.title || '未命名白板'} onKeyDown={keyDown}
+    onCopy={event => {
+      if (!ids.size || popup || card || action || !(event.target instanceof Element) || event.target.closest(textTarget)) return
+      event.preventDefault()
+      run('copy')
+    }}
     onPaste={event => {
-      if (event.target instanceof Element && event.target.closest('[data-cv-input]')) return
+      if (popup || card || action || !(event.target instanceof Element) || event.target.closest(textTarget)) return
       if (event.clipboardData.files.length) {
         event.preventDefault()
+        clipboard.clear()
         void images(event.clipboardData.files)
+      } else if (clipboard.available) {
+        event.preventDefault()
+        run('paste')
       }
     }}>
     <div ref={stage} className="cv-stage" tabIndex={0} role="application" aria-label="无限画布"
@@ -399,8 +445,8 @@ function Board({ detail, session, onOpenDocument, renderDocumentCard, onUploadAs
     <AnimatePresence>
       {tool === 'select' && !action && !editing && !card && !popup && (!!selected.length || edge) &&
         <StyleBar key="styles" camera={camera} size={size} nodes={selected} edge={edge} all={byId}
-          arrange={arrange} targetCount={targetCount}
-          update={update} styleEdge={styleEdge} edit={enter} copy={() => run('copy')} remove={() => run('remove')}
+          arrange={arrange} targetCount={targetCount} toggleLock={() => run('lock')} fitSelection={() => run('fitSelection')}
+          update={update} styleEdge={styleEdge} edit={enter} copy={() => run('duplicate')} remove={() => run('remove')}
           order={front => run(front ? 'front' : 'back')} />}
       {toolHint && !action && !popup && <motion.div className="cv-hint" key="hint" {...pop}>{toolHint}</motion.div>}
     </AnimatePresence>

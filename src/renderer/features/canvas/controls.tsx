@@ -1,15 +1,15 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import {
   AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween,
   AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, AlignVerticalSpaceBetween,
   ArrowLeft, ArrowRight, BringToFront, Check, Circle, Copy, Diamond, Frame, Hand, ImagePlus,
-  LayoutGrid, LetterText, Map, Maximize, Minus, MousePointer2, MoveUpRight, NotepadText, PenLine, Pencil, SlidersHorizontal,
-  Plus, RectangleHorizontal, Redo2, SendToBack, Square, StickyNote, Trash2, Type, Undo2, type LucideIcon
+  LayoutGrid, LetterText, LockKeyhole, LockKeyholeOpen, Map, Maximize, Minus, MousePointer2, MoveUpRight, NotepadText, PenLine, Pencil, SlidersHorizontal,
+  Plus, RectangleHorizontal, Redo2, Scan, SendToBack, Square, StickyNote, Trash2, Type, Undo2, type LucideIcon
 } from 'lucide-react'
 import {
-  canvasShapes, canvasToScreen, canvasTones, computeBoundingBox, computeSmartAnchorPath, screenToCanvas,
-  type CanvasEdge, type CanvasNode, type CanvasNodeData, type CanvasShape, type CanvasTone, type CanvasViewport
+  canvasRoutes, canvasShapes, canvasToScreen, canvasTones, computeBoundingBox, computeSmartAnchorPath, screenToCanvas,
+  type CanvasEdge, type CanvasNode, type CanvasNodeData, type CanvasRoute, type CanvasShape, type CanvasTone, type CanvasViewport
 } from '../../../shared/contracts/canvas'
 import { SPRING_SNAPPY } from '../../motion'
 import type { Camera } from './camera'
@@ -73,6 +73,26 @@ export const layoutOptions: { action: LayoutAction; label: string; Icon: LucideI
   { action: 'tidy', label: 'Tidy Up · 网格整理', Icon: LayoutGrid, minimum: 2 }
 ]
 
+export const routeOptions: Record<CanvasRoute, { label: string; path: string }> = {
+  curve: { label: '曲线', path: 'M2 15 C12 15 8 5 18 5' },
+  orthogonal: { label: '折线', path: 'M2 15 H9 Q10 15 10 14 V6 Q10 5 11 5 H18' },
+  straight: { label: '直线', path: 'M2 15 L18 5' }
+}
+
+function Routes({ value, choose }: { value: CanvasRoute; choose: (route: CanvasRoute) => void }) {
+  const reduced = useReducedMotion()
+  return <div className="cv-routes" role="group" aria-label="连线路径">
+    {canvasRoutes.map(route => <Button label={routeOptions[route].label} key={route}
+      aria-pressed={route === value} onClick={() => choose(route)}>
+      {route === value && <motion.span className="cv-pill" layoutId={reduced ? undefined : 'cv-route'}
+        transition={reduced ? { duration: 0 } : SPRING_SNAPPY} />}
+      <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden>
+        <path d={routeOptions[route].path} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      </svg>
+    </Button>)}
+  </div>
+}
+
 interface StyleProps {
   camera: Camera
   size: Size
@@ -85,12 +105,14 @@ interface StyleProps {
   order: (front: boolean) => void
   copy: () => void
   remove: () => void
+  toggleLock: () => void
+  fitSelection: () => void
   arrange: (action: LayoutAction) => void
   targetCount: number
 }
 
 export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, edit, order, copy, remove,
-  arrange, targetCount }: StyleProps) {
+  arrange, targetCount, toggleLock, fitSelection }: StyleProps) {
   const view = useSyncExternalStore(camera.subscribe, camera.snapshot)
   const pop = usePop()
   const bar = useRef<HTMLDivElement>(null)
@@ -106,7 +128,7 @@ export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, ed
   }, [])
   const bounds = computeBoundingBox(nodes)
   const target = edge && computeSmartAnchorPath(all.get(edge.sourceNodeId)!, all.get(edge.targetNodeId)!,
-    edge.sourceAnchor, edge.targetAnchor).label
+    edge.sourceAnchor, edge.targetAnchor, edge.style.route).label
   if (!bounds && !target) return null
   const center = canvasToScreen(target ?? { x: bounds!.x + bounds!.width / 2, y: bounds!.y }, view)
   const left = Math.max(12, Math.min(size.width - width - 12, center.x - width / 2))
@@ -120,7 +142,15 @@ export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, ed
   const top = Math.max(12, Math.min(maxTop, Math.max(minTop, preferred)))
   const only = nodes.length === 1 ? nodes[0] : undefined
   const active = edge ? edge.style.tone ?? 'paper' : nodes[0]?.data.tone ?? 'paper'
-  const shape = nodes.find(node => node.kind === 'shape')
+  const unlocked = nodes.filter(node => !node.data.locked)
+  const shape = unlocked.find(node => node.kind === 'shape')
+  const locked = !edge && !unlocked.length
+  const actions = !edge && <>
+    <Button label={locked ? '解锁' : '锁定'} shortcut="⌘⇧L" onClick={toggleLock}>
+      {locked ? <LockKeyholeOpen size={15} /> : <LockKeyhole size={15} />}
+    </Button>
+    <Button label="缩放至所选内容" shortcut="⇧2" onClick={fitSelection}><Scan size={16} /></Button>
+  </>
   const multi = nodes.length >= 2
   if (multi && !styles) return <motion.div ref={bar} className="cv-style cv-glass cv-arrange" role="toolbar"
     aria-label="选区排版" style={{ left, top }} {...pop}>
@@ -129,12 +159,13 @@ export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, ed
       className={action === 'tidy' ? 'cv-tidy' : action === 'horizontal' ? 'cv-start-group' : ''}>
       <Icon size={16} />{action === 'tidy' && <span>Tidy Up</span>}
     </Button>)}
+    {actions}
     <Button label="更多样式与操作" onClick={() => setStyles(true)}><SlidersHorizontal size={15} /></Button>
   </motion.div>
   return <motion.div ref={bar} className="cv-style cv-glass" role="toolbar" aria-label="所选内容样式"
     style={{ left, top }} {...pop}>
     {multi && <Button label="返回选区排版" onClick={() => setStyles(false)}><ArrowLeft size={15} /></Button>}
-    {(edge || nodes.some(node => node.kind !== 'image')) && <div className="cv-tones">
+    {(edge || unlocked.some(node => node.kind !== 'image')) && <div className="cv-tones">
       {canvasTones.map(tone => <Button key={tone} label={toneNames[tone]} data-tone={tone}
         aria-pressed={tone === active && (edge !== undefined || nodes.every(node => (node.data.tone ?? 'paper') === tone))}
         onClick={() => edge ? styleEdge({ tone }) : update({ tone })}>
@@ -147,6 +178,7 @@ export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, ed
         onClick={() => update({ shape: kind })}><Icon size={15} /></Button>
     })}
     {edge ? <>
+      <Routes value={edge.style.route ?? 'curve'} choose={route => styleEdge({ route })} />
       <Button label="虚线" aria-pressed={!!edge.style.dashed} onClick={() => styleEdge({ dashed: !edge.style.dashed })}>
         <svg width="18" height="14" aria-hidden><path d="M1 7 H17" stroke="currentColor" strokeWidth={1.75} strokeDasharray="4 2" /></svg>
       </Button>
@@ -158,13 +190,14 @@ export function StyleBar({ camera, size, nodes, all, edge, update, styleEdge, ed
       </Button>
       <Button label="编辑连线文字" shortcut="↵" onClick={edit}><LetterText size={16} /></Button>
     </> : <>
-      {only && !['image', 'drawing'].includes(only.kind) &&
+      {actions}
+      {only && !locked && !['image', 'drawing'].includes(only.kind) &&
         <Button label={only.kind.endsWith('_card') ? '展开编辑' : '编辑文字'} shortcut="↵" onClick={edit}><Pencil size={15} /></Button>}
-      <Button label="置于顶层" onClick={() => order(true)}><BringToFront size={16} /></Button>
-      <Button label="置于底层" onClick={() => order(false)}><SendToBack size={16} /></Button>
+      <Button label="置于顶层" disabled={locked} onClick={() => order(true)}><BringToFront size={16} /></Button>
+      <Button label="置于底层" disabled={locked} onClick={() => order(false)}><SendToBack size={16} /></Button>
       <Button label="复制副本" shortcut="⌘D" onClick={copy}><Copy size={15} /></Button>
     </>}
-    <Button label="删除" className="cv-remove" shortcut="⌫" onClick={remove}><Trash2 size={15} /></Button>
+    <Button label="删除" disabled={locked} className="cv-remove" shortcut="⌫" onClick={remove}><Trash2 size={15} /></Button>
   </motion.div>
 }
 

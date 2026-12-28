@@ -173,7 +173,7 @@ export function useGestures({ stage, session, camera, tool, selection, select, a
       select({ ids: base })
       return begin({ kind: 'marquee', base })
     }
-    if (corner) return begin({ kind: 'resize', node, corner })
+    if (corner && !node.data.locked) return begin({ kind: 'resize', node, corner })
     const selected = selection.ids.includes(node.id)
     if (event.shiftKey && selected) {
       select({ ids: selection.ids.filter(id => id !== node.id) })
@@ -181,8 +181,9 @@ export function useGestures({ stage, session, camera, tool, selection, select, a
     }
     const ids = selected ? selection.ids : event.shiftKey ? [...selection.ids, node.id] : [node.id]
     select({ ids })
+    if (node.data.locked) return
     const members = movingIds(graph.nodes, ids)
-    const bounds = computeBoundingBox(graph.nodes.filter(n => ids.includes(n.id)))!
+    const bounds = computeBoundingBox(graph.nodes.filter(n => members.has(n.id)))!
     begin({ kind: 'move', ids: members, bounds, others: graph.nodes.filter(n => !members.has(n.id)) })
   }
 
@@ -258,7 +259,7 @@ export function useGestures({ stage, session, camera, tool, selection, select, a
     else if (moved && next.nodes) {
       // A local asset upload may have finished during a drag. Preserve unrelated additions.
       const changed = new Map(next.nodes.filter((item, i) => item !== active.graph.nodes[i]).map(item => [item.id, item]))
-      session.commit({ nodes: nodes.map(item => changed.get(item.id) ?? item), edges })
+      if (changed.size) session.commit({ nodes: nodes.map(item => item.data.locked ? item : changed.get(item.id) ?? item), edges })
     }
   }
 

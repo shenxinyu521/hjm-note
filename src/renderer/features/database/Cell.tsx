@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useContext, useRef, useState } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
+import { SPRING_SNAPPY } from '../../motion'
 import { ArrowUpRight, CalendarDays, Check, CircleAlert, FileText, Search, X } from 'lucide-react'
 import type { CellValue, DatabaseProperty, DatabaseRowRecord, SelectOption } from '../../../shared/contracts/database'
 import { cellValue, displayValue, isChoice, isEmpty } from '../../../shared/formula'
 import { useDatabase } from './context'
+import { GridNavigation } from './views/gridNavigation'
 import { DatePicker } from './DatePicker'
 import { shortDate } from '../../../shared/formula/calendar'
 import { Button, Editable, Glyph, Pill, Popover, Toggle } from './ui'
@@ -65,24 +68,43 @@ function Options({ items, value, update, multiple, relation, close }: {
   value: CellValue; update: (value: CellValue) => void; multiple: boolean; relation: boolean; close: () => void
 }) {
   const [query, setQuery] = useState('')
+  const inGrid = useContext(GridNavigation) !== null
   const chosen = Array.isArray(value) ? value : [value]
   const available = new Set(items.map(item => item.id))
   const matches = items.filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase()))
+  function choose(id: string, confirm = false) {
+    if (multiple) {
+      // A linked document may have been trashed outside this database.
+      const ids = chosen.filter((item): item is string => typeof item === 'string' && available.has(item))
+      update(ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id])
+    } else update(chosen.includes(id) ? null : id)
+    if (!multiple || confirm) close()
+  }
   return <div className="db-options">
     {(relation || items.length > 6) && <label className="db-search">
       <Search size={14} /><input aria-label="查找选项" placeholder="搜索…" value={query}
-        onChange={event => setQuery(event.target.value)} />
+        onChange={event => setQuery(event.target.value)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229 || !matches.length) return
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            event.currentTarget.closest('.db-options')?.querySelector<HTMLButtonElement>('button')?.focus()
+          } else if (event.key === 'Enter') {
+            event.preventDefault()
+            choose(matches[0]!.id, inGrid)
+          }
+        }} />
     </label>}
     {!matches.length && <p className="db-hint">{items.length ? '没有匹配的结果' : relation ? '暂无可关联的记录' : '请先在属性中添加选项'}</p>}
     {matches.map(({ id, label, option, icon }) => {
       const active = chosen.includes(id)
-      return <Button key={id} className="db-menu-item" aria-pressed={active} onClick={() => {
-        if (multiple) {
-          // A linked document may have been trashed outside this database.
-          const ids = chosen.filter((item): item is string => typeof item === 'string' && available.has(item))
-          update(active ? ids.filter(item => item !== id) : [...ids, id])
-        } else { update(active ? null : id); close() }
-      }}>
+      return <Button key={id} className="db-menu-item" aria-pressed={active} onClick={() => choose(id)}
+        onKeyDown={event => {
+          // Space toggles another tag. Enter commits and advances one row.
+          if (!inGrid || !multiple || event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
+          event.preventDefault()
+          choose(id, true)
+        }}>
         {option ? <Pill option={option} /> : <><Glyph name={icon ?? null} size={14} />
           <span className="db-clip">{label}</span></>}
         {active && <Check size={14} />}
@@ -118,16 +140,27 @@ function NumberEditor({ value, field, update }: {
   value: CellValue; field: DatabaseProperty; update: (value: number | null) => void
 }) {
   const [editing, setEditing] = useState(false)
+  const cancel = useRef(false)
   const { session } = useDatabase()
-  if (!editing) return <button type="button" className="db-cell-btn db-number" aria-label={field.name}
-    onFocus={() => setEditing(true)} onClick={() => setEditing(true)}>{valueText(value, field)}</button>
-  return <input autoFocus className="db-edit db-number" aria-label={field.name} inputMode="decimal"
+  const reduced = useReducedMotion()
+  if (!editing) return <motion.button type="button" className="db-cell-btn db-number" aria-label={field.name}
+    whileTap={reduced ? undefined : { scale: .97 }} transition={SPRING_SNAPPY}
+    onFocus={() => setEditing(true)} onClick={() => setEditing(true)}>{valueText(value, field)}</motion.button>
+  return <input autoFocus data-commit-on-blur="" className="db-edit db-number" aria-label={field.name} inputMode="decimal"
     defaultValue={value == null ? '' : String(value)} onFocus={event => event.currentTarget.select()}
     onKeyDown={event => {
-      if (event.nativeEvent.isComposing) return
-      if (event.key === 'Escape') { event.stopPropagation(); setEditing(false) }
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        cancel.current = true
+        const cell = event.currentTarget.closest('td[data-col]')
+        if (cell instanceof HTMLElement) cell.focus({ preventScroll: true })
+        else event.currentTarget.blur()
+      }
       if (event.key === 'Enter') event.currentTarget.blur()
     }} onBlur={event => {
+      if (cancel.current) { cancel.current = false; setEditing(false); return }
       const text = event.target.value.trim().replaceAll(',', '')
       const n = text ? Number(text) : null
       if (n !== null && !Number.isFinite(n)) session.report(new Error('请输入有效的数字'))

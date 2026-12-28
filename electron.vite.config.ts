@@ -29,16 +29,28 @@ export default defineConfig({
         output: {
           codeSplitting: {
             groups: [
+              { name: 'preload-helper', test: /vite[\\/]preload-helper/ },
               { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
-              // Keep the standalone quick-capture entry independent of TipTap and the studio controls.
-              { name: 'capture-controls', test: /node_modules[\\/](@radix-ui[\\/]react-dialog|lucide-react)[\\/]/ },
+              { name: 'motion', test: /node_modules[\\/](framer-motion|motion|motion-dom|motion-utils)[\\/]/ },
+              { name: 'validation', test: /node_modules[\\/]zod[\\/]/ },
+              // Quick capture uses both Radix dialogs and dropdowns. Claim their shared
+              // primitives before TipTap can pull Floating UI into the editor chunk.
+              { name: 'capture-controls', tags: ['$initial'], test: /node_modules[\\/](@radix-ui|@floating-ui|lucide-react)[\\/]/ },
+              { name: 'capture', tags: ['$initial'], test: /src[\\/](shared|renderer[\\/]features[\\/]desktop)[\\/]/ },
               { name: 'prosemirror', test: /node_modules[\\/](prosemirror-[^\\/]+|orderedmap|w3c-keyname|rope-sequence)[\\/]/ },
               { name: 'editor', test: /node_modules[\\/]@tiptap[\\/]/ },
               { name: 'math', test: /node_modules[\\/]katex[\\/]/ },
               { name: 'highlight', test: /node_modules[\\/](lowlight|highlight\.js)[\\/]/ },
-              { name: 'motion', test: /node_modules[\\/](framer-motion|motion|motion-dom|motion-utils)[\\/]/ },
               { name: 'controls', test: /node_modules[\\/](@dnd-kit|@floating-ui|@radix-ui|@tanstack|cmdk|lucide-react)[\\/]/ },
-              { name: 'validation', test: /node_modules[\\/]zod[\\/]/ }
+              { name: 'd3', test: /node_modules[\\/]d3-[^\\/]+[\\/]/ },
+              // Mermaid's entry calls its core factory at module evaluation time.
+              // Keep static dependencies together, leaving diagram renderers lazy.
+              { name: 'mermaid', test: /node_modules[\\/]mermaid[\\/]/ },
+              { name: 'workspace-state', test: /src[\\/]renderer[\\/]stores[\\/]/ },
+              { name: 'share-card', test: /features[\\/]desktop[\\/](shareCard|shareText|ShareCardModal)\.tsx?$/ },
+              { name: 'database-feature', test: /(features[\\/]database|shared[\\/]formula)[\\/]/ },
+              // The sidebar imports drop helpers eagerly. Keep the board itself lazy.
+              { name: 'canvas-feature', test: /features[\\/]canvas[\\/]/, entriesAware: true, includeDependenciesRecursively: false }
             ]
           }
         }

@@ -1,16 +1,20 @@
 import type {
   CellValue, CreatePropertyInput, CreateViewInput, DatabaseApi, DatabaseDetail, DatabaseProperty,
-  DatabaseRowRecord, DatabaseView, MoveRowInput, UpdateDatabaseInput, UpdatePropertyInput, UpdateRowInput, ViewConfig
+  DatabaseView, MoveRowInput, UpdateDatabaseInput, UpdatePropertyInput, UpdateRowInput, ViewConfig
 } from '../contracts/database'
 import { isChoice } from './calculation'
 import { renamePropertyReferences } from './parser'
-import { rankForMove, retainedOptions, withoutProperty } from './mutations'
+import { retainedOptions, withoutProperty } from './mutations'
+import { BatchWriteError, planRows, type RestoreDocument, type RowHistory, type RowOperation, type RowRequest } from './rowCommands'
 import { rankBetween, uuidv7 } from '../ids'
 
 type Change = {
   apply: (detail: DatabaseDetail) => DatabaseDetail
   save: (detail: DatabaseDetail) => Promise<DatabaseDetail>
 }
+type Request = Change | RowRequest
+type Pending = { request: Request; history: RowHistory; save: Change['save'] }
+type RowSeed = { title?: string; icon?: string | null; values?: Record<string, CellValue> }
 type State = { detail: DatabaseDetail | null; error: string | null; loading: boolean; saving: boolean }
 
 // Standalone and inline instances share an API, but keep their own view, selection and drafts.
@@ -20,29 +24,49 @@ const observers = new WeakMap<DatabaseApi, Set<(writer: DatabaseSession) => void
 function replace<T extends { id: string }>(items: T[], item: T) {
   return items.map(current => current.id === item.id ? item : current)
 }
+// Match the repository's two accepted title representations before computing
+// optimistic values and inverses. Detach caller-owned arrays from queued edits.
+function rowPatch(input: UpdateRowInput, titleId?: string): UpdateRowInput {
+  if (!input.values) return { ...input }
+  const values: Record<string, CellValue> = {}
+  for (const [key, value] of Object.entries(input.values)) values[key] = Array.isArray(value) ? [...value] : value
+  if (!titleId || typeof values[titleId] !== 'string') return { ...input, values }
+  const title = input.title ?? values[titleId]
+  delete values[titleId]
+  return { ...input, title, values }
+}
+
 function entity(databaseId: string, items: { rank: string }[]) {
   const now = Date.now()
   return { id: uuidv7(), databaseId, rank: rankBetween(items.at(-1)?.rank ?? null),
     createdAt: now, updatedAt: now, deletedAt: null, revision: 1 }
-}
-function withRows(detail: DatabaseDetail, rows: DatabaseRowRecord[]): DatabaseDetail {
-  return { ...detail, rows, database: { ...detail.database, rowCount: rows.length } }
-}
-function reordered(rows: DatabaseRowRecord[]) {
-  return rows.sort((a, b) => a.rank === b.rank ? 0 : a.rank < b.rank ? -1 : 1)
 }
 
 /** Serialize writes and reapply outstanding edits to the last committed snapshot after every reply. */
 export class DatabaseSession {
   private base: DatabaseDetail | null = null
   private state: State = { detail: null, error: null, loading: true, saving: false }
-  private pending: Change[] = []
+  private pending: Pending[] = []
+  private committed: RowHistory = { undoStack: [], redoStack: [] }
   private listeners = new Set<() => void>()
   private stopObserving?: () => void
   private generation = 0
   private drain: Promise<void> = Promise.resolve()
 
-  constructor(readonly api: DatabaseApi, readonly id: string) {}
+  constructor(readonly api: DatabaseApi, readonly id: string, private readonly restoreDocument?: RestoreDocument) {}
+
+  private get history() { return this.pending.at(-1)?.history ?? this.committed }
+  get canUndo() { return this.history.undoStack.length > 0 }
+  get canRedo() { return this.history.redoStack.length > 0 }
+
+  undo() {
+    const step = this.history.undoStack.at(-1)
+    if (step) this.enqueue({ kind: 'undo', key: step.key })
+  }
+  redo() {
+    const step = this.history.redoStack.at(-1)
+    if (step) this.enqueue({ kind: 'redo', key: step.key })
+  }
 
   snapshot = () => this.state
   observeWrites(listener: (writer: DatabaseSession) => void) {
@@ -90,13 +114,21 @@ export class DatabaseSession {
     }
   }
 
-  private enqueue(change: Change) {
+  private stage(request: Request, detail: DatabaseDetail) {
+    const plan = 'kind' in request
+      ? planRows(request, detail, this.history, this.api, this.restoreDocument)
+      : { detail: request.apply(detail), history: this.history, save: request.save }
+    if (!plan) return detail
+    this.pending.push({ request, history: plan.history, save: plan.save })
+    return plan.detail
+  }
+
+  private enqueue(request: Request) {
     if (!this.state.detail) return
     let detail: DatabaseDetail
-    try { detail = change.apply(this.state.detail) }
+    try { detail = this.stage(request, this.state.detail) }
     catch (error) { this.report(error); return }
     this.generation++
-    this.pending.push(change)
     this.emit({ detail, saving: true })
     if (this.pending.length === 1) this.drain = this.commit()
   }
@@ -107,15 +139,26 @@ export class DatabaseSession {
       const change = this.pending[0]!
       try {
         this.base = await change.save(this.base!)
+        this.committed = change.history
         changed = true
-      } catch (error) { this.report(error) }
+      } catch (error) {
+        if (error instanceof BatchWriteError) {
+          // Compensating writes also advance revisions. Rebase against the
+          // authoritative rows, even when every original value was restored.
+          if (error.rollbackFailed) this.committed = { undoStack: [], redoStack: [] }
+          this.base = await this.api.get(this.id).catch(() => null) ?? this.base
+          changed = true
+        }
+        this.report(error)
+      }
       this.pending.shift()
       let detail = this.base!
-      // A rejected creation can invalidate a queued edit. Never send an invalid dependent change.
-      this.pending = this.pending.filter(next => {
-        try { detail = next.apply(detail); return true }
-        catch (error) { this.report(error); return false }
-      })
+      // Recompute inverse patches too: a rejected write cannot enter history or
+      // become the "previous value" of an unrelated, successfully rebased edit.
+      for (const { request } of this.pending.splice(0)) {
+        try { detail = this.stage(request, detail) }
+        catch (error) { this.report(error) }
+      }
       this.emit({ detail, saving: this.pending.length > 0 })
     }
     if (changed) observers.get(this.api)?.forEach(listener => listener(this))
@@ -128,44 +171,47 @@ export class DatabaseSession {
     })
   }
 
+  private edit(operations: RowOperation[]) {
+    if (operations.length) this.enqueue({ kind: 'edit', key: Symbol(), operations })
+  }
+
   createRow(values: Record<string, CellValue> = {}) {
-    const row: DatabaseRowRecord = { ...entity(this.id, this.state.detail!.rows),
-      title: '', icon: null, values, docId: uuidv7() }
-    this.enqueue({
-      apply: d => withRows(d, [...d.rows, row]),
-      save: async d => withRows(d, [...d.rows, await this.api.createRow(this.id, { id: row.id, docId: row.docId, values })])
-    })
-    return row.id
+    return this.createRows([{ values }])[0]!
   }
 
-  updateRow(id: string, patch: UpdateRowInput) {
-    this.enqueue({
-      apply: d => {
-        const row = d.rows.find(item => item.id === id)
-        if (!row) throw new Error('记录已不存在')
-        return { ...d, rows: replace(d.rows, { ...row, ...patch, values: { ...row.values, ...patch.values } }) }
-      },
-      save: async d => ({ ...d, rows: replace(d.rows, await this.api.updateRow(id, patch)) })
+  createRows(inputs: readonly RowSeed[]) {
+    const { properties, rows: current } = this.state.detail!
+    const rows = [...current]
+    const titleId = properties.find(field => field.type === 'title')?.id
+    const added = inputs.map(input => {
+      const { title = '', icon = null, values = {} } = rowPatch(input, titleId)
+      const row = { ...entity(this.id, rows), title, icon, values, docId: uuidv7() }
+      rows.push(row)
+      return row
     })
+    this.edit(added.map(row => ({ kind: 'create', row })))
+    return added.map(row => row.id)
   }
 
-  moveRow(id: string, move: MoveRowInput) {
-    this.enqueue({
-      apply: d => {
-        const rank = rankForMove(d.rows, id, move)
-        const row = d.rows.find(item => item.id === id)
-        if (!row) throw new Error('记录已不存在')
-        const values = move.groupPropertyId
-          ? { ...row.values, [move.groupPropertyId]: move.groupValue ?? null } : row.values
-        return { ...d, rows: reordered(replace(d.rows, { ...row, rank, values })) }
-      },
-      save: async d => ({ ...d, rows: reordered(replace(d.rows, await this.api.moveRow(id, move))) })
-    })
+  duplicateRows(ids: readonly string[]) {
+    const rows = new Map(this.state.detail?.rows.map(row => [row.id, row]))
+    return this.createRows([...new Set(ids)].flatMap(id => {
+      const row = rows.get(id)
+      if (!row) return []
+      return [{ title: row.title, icon: row.icon, values: row.values }]
+    }))
   }
 
-  deleteRow(id: string) {
-    const apply = (d: DatabaseDetail) => withRows(d, d.rows.filter(row => row.id !== id))
-    this.enqueue({ apply, save: async d => { await this.api.deleteRow(id); return apply(d) } })
+  updateRow(id: string, patch: UpdateRowInput) { this.updateRows([id], patch) }
+  updateRows(ids: readonly string[], input: UpdateRowInput) {
+    const patch = rowPatch(input, this.state.detail?.properties.find(field => field.type === 'title')?.id)
+    this.edit([...new Set(ids)].map(id => ({ kind: 'update', id, patch })))
+  }
+
+  moveRow(id: string, move: MoveRowInput) { this.edit([{ kind: 'move', id, move }]) }
+  deleteRow(id: string) { this.deleteRows([id]) }
+  deleteRows(ids: readonly string[]) {
+    this.edit([...new Set(ids)].map(id => ({ kind: 'delete', id })))
   }
 
   addView(input: CreateViewInput) {
