@@ -4,7 +4,7 @@ import {
   type AuthSessionResponse, type LoginRequest
 } from '../../../src/shared/contracts/sync.js'
 import { transaction } from '../db/schema.js'
-import { ApiError, jsonBody } from '../middleware/http.js'
+import { ApiError, jsonBody, legacyJson } from '../middleware/http.js'
 import { rateLimit } from '../middleware/rateLimit.js'
 import type { Services } from '../services.js'
 import type { CloudEnv, CloudOptions } from '../types.js'
@@ -34,7 +34,7 @@ export function authRoutes(api: Hono<CloudEnv>, s: Services, limits: CloudOption
 
   api.get('/health', c => {
     const { registrationMode, aiProxyEnabled } = runtime.read()
-    return c.json({ ok: true, version: '1.3.0', registrationMode, aiProxyEnabled })
+    return c.json({ ok: true, version: legacyJson(c) ? '1.3.0' : '1.4.0', registrationMode, aiProxyEnabled })
   })
 
   api.post('/auth/register', rateLimit('register', now, limits), async c => {
@@ -61,10 +61,10 @@ export function authRoutes(api: Hono<CloudEnv>, s: Services, limits: CloudOption
       const role = config.adminEmails.has(input.email) ? 'admin' : 'user'
       const name = input.displayName ?? input.email.split('@')[0]!.slice(0, 64)
       const user = db.prepare(`INSERT INTO users (email, password_hash, display_name, role,
-        storage_quota_bytes, ai_daily_quota, created_at, updated_at, last_active_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+        storage_quota_bytes, ai_daily_quota, ai_daily_token_quota, created_at, updated_at, last_active_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
         .get(input.email, passwordHash, name, role, settings.defaultStorageQuotaBytes,
-          settings.aiDefaultDailyQuota, time, time, time)!
+          settings.aiDefaultDailyQuota, settings.aiDefaultDailyTokenQuota, time, time, time)!
       return newDevice(s, String(user.id), input, time)
     })
     return c.json(result)

@@ -3,7 +3,8 @@ import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import {
   adminCreateInvitesSchema, adminResetPasswordSchema, adminUpdateRuntimeConfigSchema,
-  adminUpdateUserSchema, inviteCodeSchema, type AdminAuditEntry, type AdminInviteCode
+  adminUpdateUserSchema, inviteCodeSchema, type AdminAuditEntry, type AdminInviteCode,
+  type AdminUpdateUserInput, type AdminUserRow
 } from '../../../src/shared/contracts/sync.js'
 import { collectBlobs } from '../assets/gc.js'
 import { authenticate, listDevices, profile, revoke } from '../auth/accounts.js'
@@ -17,6 +18,20 @@ import { overview, userQuery, userRow, users } from './queries.js'
 
 function requireAdmin(actor: Principal): void {
   if (actor.role !== 'admin') throw new ApiError(403, '该账号没有管理员权限')
+}
+
+function userChanges(patch: AdminUpdateUserInput, result: Required<AdminUserRow>): string {
+  const { aiDailyTokenQuota, aiBonusTokens, aiBonusTokensDelta, aiUnlimited, ...other } = patch
+  const changes = []
+  if (aiDailyTokenQuota !== undefined) changes.push(`每日 Token 额度设为 ${aiDailyTokenQuota}`)
+  if (aiBonusTokens !== undefined) changes.push(`加油包设为 ${aiBonusTokens} Token`)
+  if (aiBonusTokensDelta !== undefined) {
+    const delta = aiBonusTokensDelta > 0 ? '+' + aiBonusTokensDelta : String(aiBonusTokensDelta)
+    changes.push(`加油包调整 ${delta} Token，余额 ${result.aiBonusTokens} Token`)
+  }
+  if (aiUnlimited !== undefined) changes.push(`${aiUnlimited ? '开启' : '关闭'} AI 无上限`)
+  if (Object.keys(other).length || !changes.length) changes.push(JSON.stringify(other))
+  return changes.join('，')
 }
 
 const inviteColumns = `code, created_by AS createdBy, max_uses AS maxUses, used_count AS usedCount,
@@ -36,13 +51,14 @@ export function adminRoutes(api: Hono<CloudEnv>, s: Services): void {
       VALUES (?, ?, ?, ?, ?, ?, ?)`).run(actor.email, action, type, id, detail, time, time)
   }
 
-  function write<T>(c: Context<CloudEnv>, action: string, type: string, id: string | null, detail: string,
+  function write<T>(c: Context<CloudEnv>, action: string, type: string, id: string | null,
+    detail: string | ((result: T) => string),
     mutation: (actor: Principal, time: number) => T): T {
     return transaction(db, () => {
       const actor = authenticate(c, s)
       requireAdmin(actor)
       const result = mutation(actor, now())
-      audit(actor, action, type, id, detail)
+      audit(actor, action, type, id, typeof detail === 'string' ? detail : detail(result))
       return result
     })
   }
@@ -53,12 +69,17 @@ export function adminRoutes(api: Hono<CloudEnv>, s: Services): void {
   admin.patch('/users/:userId', async c => {
     const id = parse(z.uuidv7(), c.req.param('userId'))
     const patch = await jsonBody(c, adminUpdateUserSchema)
-    return c.json(write(c, 'user.update', 'user', id, JSON.stringify(patch), (actor, time) => {
+    const detail = (row: Required<AdminUserRow>) => userChanges(patch, row)
+    return c.json(write(c, 'user.update', 'user', id, detail, (actor, time) => {
       if (id === actor.userId && patch.status === 'banned') throw new ApiError(400, '不能封禁当前管理员')
       const user = { ...profile(db, id, time), ...patch }
+      const bonus = Math.max(0, user.aiBonusTokens + (patch.aiBonusTokensDelta ?? 0))
+      if (!Number.isSafeInteger(bonus)) throw new ApiError(400, '加油包余额超出范围')
       db.prepare(`UPDATE users SET status = ?, storage_quota_bytes = ?, ai_daily_quota = ?,
+        ai_daily_token_quota = ?, ai_bonus_tokens = ?, ai_unlimited = ?,
         display_name = ?, role = ?, updated_at = ?, revision = revision + 1 WHERE id = ?`)
-        .run(user.status, user.storageQuotaBytes, user.aiDailyQuota, user.displayName, user.role, time, id)
+        .run(user.status, user.storageQuotaBytes, user.aiDailyQuota, user.aiDailyTokenQuota, bonus,
+          Number(user.aiUnlimited), user.displayName, user.role, time, id)
       if (user.status === 'banned') revoke(db, id, time)
       return userRow(db, time, id)
     }))

@@ -3,6 +3,13 @@ import type { ClientErrorStatusCode, ServerErrorStatusCode } from 'hono/utils/ht
 import type { z } from 'zod'
 import type { CloudEnv } from '../types.js'
 
+// v1.3 JSON clients can require the exact original response shape. A normal
+// fetch sends Accept (even */*), and Agent requests always negotiate v1.4.
+export function legacyJson(c: Context<CloudEnv>): boolean {
+  c.header('Vary', 'Accept, Content-Type')
+  return !c.req.header('Accept') && c.req.header('Content-Type') === 'application/json'
+}
+
 export class ApiError extends Error {
   constructor(readonly status: ClientErrorStatusCode | ServerErrorStatusCode, message: string) {
     super(message)

@@ -8,7 +8,7 @@ const server = serve({
   hostname: cloud.bindHost,
   port: cloud.port,
   serverOptions: { headersTimeout: 15_000, requestTimeout: 180_000 }
-}, info => console.log(`HJM·Cloud Server 1.3.0 listening on ${info.address}:${info.port}`))
+}, info => console.log(`HJM·Cloud Server 1.4.0 listening on ${info.address}:${info.port}`))
 
 function shutdown() {
   server.close(() => cloud.close())

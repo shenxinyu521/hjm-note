@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { CloudDevice, CloudUserProfile } from '../../../src/shared/contracts/sync.js'
 import { dayKey } from '../db/runtime.js'
@@ -10,13 +10,29 @@ import { verifyAccess } from './credentials.js'
 export const profileColumns = `u.id, u.email, u.display_name AS displayName, u.role, u.status,
   u.storage_quota_bytes AS storageQuotaBytes, u.ai_daily_quota AS aiDailyQuota, u.created_at AS createdAt,
   COALESCE((SELECT sum(size_bytes) FROM user_assets WHERE user_id = u.id), 0) AS storageUsedBytes,
-  COALESCE((SELECT request_count FROM ai_usage_daily WHERE user_id = u.id AND day_key = ?), 0) AS aiDailyUsed`
+  u.ai_daily_token_quota AS aiDailyTokenQuota, u.ai_bonus_tokens AS aiBonusTokens, u.ai_unlimited AS aiUnlimited,
+  COALESCE(today.request_count, 0) AS aiDailyUsed, COALESCE(today.billed_tokens, 0) AS aiDailyTokensUsed`
 
-export function profile(db: DatabaseSync, userId: string, now: number): CloudUserProfile {
-  const row = db.prepare(`SELECT ${profileColumns} FROM users u WHERE id = ? AND deleted_at IS NULL`)
+export const profileFrom = `FROM users u LEFT JOIN ai_usage_daily today
+  ON today.user_id = u.id AND today.day_key = ? WHERE u.deleted_at IS NULL`
+
+export function profileFromRow(row: Record<string, SQLOutputValue>): Required<CloudUserProfile> {
+  return {
+    id: String(row.id), email: String(row.email), displayName: String(row.displayName),
+    role: row.role as CloudUserProfile['role'], status: row.status as CloudUserProfile['status'],
+    storageQuotaBytes: Number(row.storageQuotaBytes), storageUsedBytes: Number(row.storageUsedBytes),
+    aiDailyQuota: Number(row.aiDailyQuota), aiDailyUsed: Number(row.aiDailyUsed),
+    aiDailyTokenQuota: Number(row.aiDailyTokenQuota), aiDailyTokensUsed: Number(row.aiDailyTokensUsed),
+    aiBonusTokens: Number(row.aiBonusTokens), aiUnlimited: Boolean(row.aiUnlimited),
+    createdAt: Number(row.createdAt)
+  }
+}
+
+export function profile(db: DatabaseSync, userId: string, now: number): Required<CloudUserProfile> {
+  const row = db.prepare(`SELECT ${profileColumns} ${profileFrom} AND u.id = ?`)
     .get(dayKey(now), userId)
   if (!row) throw new ApiError(404, '用户不存在')
-  return row as unknown as CloudUserProfile
+  return profileFromRow(row)
 }
 
 const deviceColumns = 'id, name, platform, last_seen_at AS lastSeenAt, created_at AS createdAt'

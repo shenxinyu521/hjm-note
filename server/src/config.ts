@@ -4,11 +4,19 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { byokPresetDefaults } from '../../src/shared/contracts/ai.js'
 import {
-  DEFAULT_AI_DAILY_QUOTA, DEFAULT_MAX_ASSET_SIZE_BYTES, DEFAULT_STORAGE_QUOTA_BYTES,
+  DEFAULT_AI_DAILY_QUOTA, DEFAULT_AI_DAILY_TOKEN_QUOTA, DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY,
+  DEFAULT_AI_MAX_STEPS_PER_RUN, DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY, DEFAULT_AI_OUTPUT_TOKEN_WEIGHT,
+  DEFAULT_MAX_ASSET_SIZE_BYTES, DEFAULT_STORAGE_QUOTA_BYTES, adminUpdateRuntimeConfigSchema,
   emailSchema, registrationModes, type AdminRuntimeConfig
 } from '../../src/shared/contracts/sync.js'
 
-export type InitialConfig = Omit<AdminRuntimeConfig, 'aiUpstreamApiKeyConfigured'> & { aiUpstreamApiKey: string }
+export type RuntimeSettings = Required<AdminRuntimeConfig>
+export type InitialConfig = Omit<RuntimeSettings, 'aiUpstreamApiKeyConfigured'> & { aiUpstreamApiKey: string }
+
+const meteringSchema = adminUpdateRuntimeConfigSchema.pick({
+  aiDefaultDailyTokenQuota: true, aiOutputTokenWeight: true, aiInputPricePerMillionCny: true,
+  aiOutputPricePerMillionCny: true, aiMaxStepsPerRun: true
+}).required()
 
 export interface ServerConfig {
   port: number
@@ -81,7 +89,14 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
       aiUpstreamModel: z.string().trim().max(128).parse(env.AI_UPSTREAM_MODEL || ai.model),
       aiUpstreamApiKey: z.string().trim().max(512).regex(/^[\x21-\x7e]*$/).parse(env.AI_UPSTREAM_API_KEY ?? ''),
       aiDefaultDailyQuota: z.coerce.number().int().min(0).max(10000)
-        .parse(env.AI_DEFAULT_DAILY_QUOTA || DEFAULT_AI_DAILY_QUOTA)
+        .parse(env.AI_DEFAULT_DAILY_QUOTA || DEFAULT_AI_DAILY_QUOTA),
+      ...meteringSchema.parse({
+        aiDefaultDailyTokenQuota: Number(env.AI_DEFAULT_DAILY_TOKEN_QUOTA || DEFAULT_AI_DAILY_TOKEN_QUOTA),
+        aiOutputTokenWeight: Number(env.AI_OUTPUT_TOKEN_WEIGHT || DEFAULT_AI_OUTPUT_TOKEN_WEIGHT),
+        aiInputPricePerMillionCny: Number(env.AI_INPUT_PRICE_PER_MILLION_CNY || DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY),
+        aiOutputPricePerMillionCny: Number(env.AI_OUTPUT_PRICE_PER_MILLION_CNY || DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY),
+        aiMaxStepsPerRun: Number(env.AI_MAX_STEPS_PER_RUN || DEFAULT_AI_MAX_STEPS_PER_RUN)
+      })
     }
   }
 }

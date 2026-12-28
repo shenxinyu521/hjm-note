@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AdminRuntimeConfig, AdminUpdateRuntimeConfigInput } from '../../../src/shared/contracts/sync.js'
-import { validUpstream, type ServerConfig } from '../config.js'
+import { validUpstream, type RuntimeSettings, type ServerConfig } from '../config.js'
 import { ApiError } from '../middleware/http.js'
 
 export class RuntimeConfig {
@@ -12,11 +12,14 @@ export class RuntimeConfig {
     const initial = config.initial
     db.prepare(`INSERT INTO runtime_config (singleton, registration_mode, default_storage_quota_bytes,
       max_asset_size_bytes, ai_proxy_enabled, ai_upstream_base_url, ai_upstream_model,
-      ai_key_encrypted, ai_default_daily_quota, created_at, updated_at)
-      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING`)
+      ai_key_encrypted, ai_default_daily_quota, ai_default_daily_token_quota, ai_output_token_weight,
+      ai_input_price_per_million_cny, ai_output_price_per_million_cny, ai_max_steps_per_run, created_at, updated_at)
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING`)
       .run(initial.registrationMode, initial.defaultStorageQuotaBytes, initial.maxAssetSizeBytes,
         Number(initial.aiProxyEnabled), initial.aiUpstreamBaseUrl, initial.aiUpstreamModel,
-        this.encrypt(initial.aiUpstreamApiKey), initial.aiDefaultDailyQuota, now, now)
+        this.encrypt(initial.aiUpstreamApiKey), initial.aiDefaultDailyQuota, initial.aiDefaultDailyTokenQuota,
+        initial.aiOutputTokenWeight, initial.aiInputPricePerMillionCny, initial.aiOutputPricePerMillionCny,
+        initial.aiMaxStepsPerRun, now, now)
   }
 
   private encrypt(value: string): string {
@@ -40,12 +43,15 @@ export class RuntimeConfig {
     }
   }
 
-  read(): AdminRuntimeConfig {
+  read(): RuntimeSettings {
     const row = this.db.prepare(`SELECT registration_mode AS registrationMode,
       default_storage_quota_bytes AS defaultStorageQuotaBytes, max_asset_size_bytes AS maxAssetSizeBytes,
       ai_proxy_enabled AS aiProxyEnabled, ai_upstream_base_url AS aiUpstreamBaseUrl,
       ai_upstream_model AS aiUpstreamModel, length(ai_key_encrypted) > 0 AS aiUpstreamApiKeyConfigured,
-      ai_default_daily_quota AS aiDefaultDailyQuota FROM runtime_config`).get()!
+      ai_default_daily_quota AS aiDefaultDailyQuota, ai_default_daily_token_quota AS aiDefaultDailyTokenQuota,
+      ai_output_token_weight AS aiOutputTokenWeight, ai_input_price_per_million_cny AS aiInputPricePerMillionCny,
+      ai_output_price_per_million_cny AS aiOutputPricePerMillionCny, ai_max_steps_per_run AS aiMaxStepsPerRun
+      FROM runtime_config`).get()!
     return {
       registrationMode: row.registrationMode as AdminRuntimeConfig['registrationMode'],
       defaultStorageQuotaBytes: Number(row.defaultStorageQuotaBytes),
@@ -54,11 +60,16 @@ export class RuntimeConfig {
       aiUpstreamBaseUrl: String(row.aiUpstreamBaseUrl),
       aiUpstreamModel: String(row.aiUpstreamModel),
       aiUpstreamApiKeyConfigured: Boolean(row.aiUpstreamApiKeyConfigured),
-      aiDefaultDailyQuota: Number(row.aiDefaultDailyQuota)
+      aiDefaultDailyQuota: Number(row.aiDefaultDailyQuota),
+      aiDefaultDailyTokenQuota: Number(row.aiDefaultDailyTokenQuota),
+      aiOutputTokenWeight: Number(row.aiOutputTokenWeight),
+      aiInputPricePerMillionCny: Number(row.aiInputPricePerMillionCny),
+      aiOutputPricePerMillionCny: Number(row.aiOutputPricePerMillionCny),
+      aiMaxStepsPerRun: Number(row.aiMaxStepsPerRun)
     }
   }
 
-  update(patch: AdminUpdateRuntimeConfigInput, now: number): AdminRuntimeConfig {
+  update(patch: AdminUpdateRuntimeConfigInput, now: number): RuntimeSettings {
     const previous = this.read()
     const value = { ...previous, ...patch }
     if (!validUpstream(value.aiUpstreamBaseUrl) || /[\0\r\n]/.test(value.aiUpstreamModel)) {
@@ -71,11 +82,14 @@ export class RuntimeConfig {
     const encrypted = key !== undefined ? this.encrypt(key) : changed ? '' : null
     this.db.prepare(`UPDATE runtime_config SET registration_mode = ?, default_storage_quota_bytes = ?,
       max_asset_size_bytes = ?, ai_proxy_enabled = ?, ai_upstream_base_url = ?, ai_upstream_model = ?,
-      ai_key_encrypted = COALESCE(?, ai_key_encrypted), ai_default_daily_quota = ?, updated_at = ?,
+      ai_key_encrypted = COALESCE(?, ai_key_encrypted), ai_default_daily_quota = ?,
+      ai_default_daily_token_quota = ?, ai_output_token_weight = ?, ai_input_price_per_million_cny = ?,
+      ai_output_price_per_million_cny = ?, ai_max_steps_per_run = ?, updated_at = ?,
       revision = revision + 1 WHERE singleton = 1`)
       .run(value.registrationMode, value.defaultStorageQuotaBytes, value.maxAssetSizeBytes,
         Number(value.aiProxyEnabled), value.aiUpstreamBaseUrl, value.aiUpstreamModel,
-        encrypted, value.aiDefaultDailyQuota, now)
+        encrypted, value.aiDefaultDailyQuota, value.aiDefaultDailyTokenQuota, value.aiOutputTokenWeight,
+        value.aiInputPricePerMillionCny, value.aiOutputPricePerMillionCny, value.aiMaxStepsPerRun, now)
     return this.read()
   }
 }
