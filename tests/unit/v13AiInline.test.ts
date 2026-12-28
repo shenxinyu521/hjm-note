@@ -12,11 +12,11 @@ import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state'
 import { markdownToRichDoc } from '../../src/shared/contracts/editor'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  aiInlineActions, byokPresetDefaults, cloudAiStreamRequestSchema, defaultAiSettings,
+  aiInlineActions, byokPresetDefaults, cloudAiStreamRequestSchema, defaultAgentAiPreferences, defaultAiSettings,
   type AiChatMessage, type AiInlineRequest, type AiStreamEvent
 } from '../../src/shared/contracts/ai'
 import {
-  AiRuntime, AiSettingsStore, apiKeyHint, buildInlineMessages, listOllamaModels, parseAiStream, parseSse,
+  AiRuntime, AiSettingsStore, apiKeyHint, buildInlineMessages, parseAiStream, parseSse,
   type AiRuntimeOptions, type AiTextStreamer, type SecretCipher, type StreamProtocol
 } from '../../src/main/features/ai/providers'
 
@@ -42,8 +42,7 @@ const streams = {
   anthropic: 'event: ping\rdata: {"type":"ping"}\r\revent: content_block_delta\r' +
     'data: {"type":"content_block_delta","delta":{"text":"你好"}}\r\r' +
     'event: content_block_delta\rdata: {"delta":{"text":"，世界🌍"}}\r\r' +
-    'event: message_stop\rdata: {"type":"message_stop"}\r\r',
-  ollama: '\n{"message":{"content":"你好"},"done":false}\r\n\n{"message":{"content":"，世界🌍"},"done":true}'
+    'event: message_stop\rdata: {"type":"message_stop"}\r\r'
 }
 
 function fragment(input: string, width = 1) {
@@ -57,7 +56,7 @@ function fragment(input: string, width = 1) {
 }
 
 describe('UTF-8 streaming protocols', () => {
-  it.each<StreamProtocol>(['openai', 'anthropic', 'cloud', 'ollama'])('reassembles %s at byte boundaries', async protocol => {
+  it.each<StreamProtocol>(['openai', 'anthropic', 'cloud'])('reassembles %s at byte boundaries', async protocol => {
     for (const width of [1, 7, 32, 1024]) {
       const stream = parseAiStream(fragment(streams[protocol], width).body!, protocol)
       expect(await stream.next()).toEqual({ value: '你好', done: false })
@@ -82,10 +81,10 @@ describe('UTF-8 streaming protocols', () => {
     for (const input of ['data: {"delta":invalid}', 'event: error\ndata: secret', 'data: {"error":"secret"}']) {
       await expect(parseAiStream(fragment(input).body!, 'openai').next()).rejects.toThrow(/格式异常|中断/)
     }
-    await expect(parseAiStream(new Response(new Uint8Array([0xe4])).body!, 'ollama').next()).rejects.toThrow('格式')
+    await expect(parseAiStream(new Response(new Uint8Array([0xe4])).body!, 'openai').next()).rejects.toThrow('格式')
   })
 
-  it.each<StreamProtocol>(['cloud', 'openai', 'anthropic', 'ollama'])('discards already buffered %s frames on abort', async protocol => {
+  it.each<StreamProtocol>(['cloud', 'openai', 'anthropic'])('discards already buffered %s frames on abort', async protocol => {
     const controller = new AbortController()
     const body = new Response(streams[protocol]).body!
     const stream = parseAiStream(body, protocol, controller.signal)
@@ -151,7 +150,7 @@ describe('per-vault AI settings and secrets', () => {
 
   it('persists validated preferences separately from the encrypted key, masks and clears it', async () => {
     const store = new AiSettingsStore(root, cipher)
-    expect(await store.getSettings()).toEqual(defaultAiSettings)
+    expect(await store.getSettings()).toEqual({ ...defaultAiSettings, ...defaultAgentAiPreferences })
     await store.updateSettings({ provider: 'byok', temperature: 0, customSystemPrompt: '行文简洁' })
     const result = await store.setByokApiKey('  ' + key + '  ')
     expect(result).toMatchObject({ byokApiKeyConfigured: true, byokApiKeyHint: 'sk-****3f9a' })
@@ -179,7 +178,6 @@ describe('per-vault AI settings and secrets', () => {
     await expect(store.updateSettings(badPatch)).rejects.toThrow('设置无效')
     await expect(store.updateSettings({ temperature: 2 })).rejects.toThrow('设置无效')
     await expect(store.updateSettings({ byokBaseUrl: 'https://user:pass@example.test' })).rejects.toThrow('凭据')
-    await expect(store.updateSettings({ ollamaBaseUrl: 'http://10.example.test' })).rejects.toThrow('局域网')
     expect(existsSync(metadata('ai-settings.json'))).toBe(false)
     writeFileSync(metadata('ai-settings.json'), '{"enabled":')
     await expect(store.getSettings()).rejects.toThrow('无法读取')
@@ -239,11 +237,10 @@ function body(init?: RequestInit): unknown {
 }
 
 describe('stream routing and reusable AiTextStreamer', () => {
-  it.each<StreamProtocol>(['cloud', 'openai', 'anthropic', 'ollama'])('streams %s and emits one terminal event', async protocol => {
+  it.each<StreamProtocol>(['cloud', 'openai', 'anthropic'])('streams %s and emits one terminal event', async protocol => {
     const fetchImpl = vi.fn<typeof fetch>(async () => fragment(streams[protocol]))
     const ai = runtime(fetchImpl)
-    if (protocol === 'ollama') await ai.updateSettings({ provider: 'ollama' })
-    else if (protocol !== 'cloud') {
+    if (protocol !== 'cloud') {
       await ai.updateSettings({ provider: 'byok', byokPreset: protocol })
       await ai.setByokApiKey(key)
     }
@@ -269,14 +266,10 @@ describe('stream routing and reusable AiTextStreamer', () => {
         stream: true, system: expect.stringContaining('润色'), max_tokens: 4096,
         messages: [{ role: 'user', content: expect.stringContaining('草稿') }]
       })
-    } else if (protocol === 'openai') {
+    } else {
       expect(url).toBe('https://api.openai.com/v1/chat/completions')
       expect(init?.headers).toMatchObject({ Authorization: 'Bearer ' + key })
       expect(body(init)).toMatchObject({ stream: true, model: byokPresetDefaults.openai.model })
-    } else {
-      expect(url).toBe('http://127.0.0.1:11434/api/chat')
-      expect(init?.headers).not.toHaveProperty('Authorization')
-      expect(body(init)).toMatchObject({ stream: true, options: { temperature: 0.4 }, model: 'qwen2.5:7b' })
     }
   })
 
@@ -390,7 +383,7 @@ describe('stream routing and reusable AiTextStreamer', () => {
     pendingAuth.resolve(auth)
     expect(await collect(ai)).toMatchObject([{ type: 'error', message: expect.stringContaining('已关闭') }])
     expect((await ai.testConnection()).ok).toBe(false)
-    await expect(ai.listOllamaModels()).rejects.toThrow('已关闭')
+    await expect(ai.listOllamaModels()).resolves.toEqual([])
     await expect(ai.getCloudQuota()).rejects.toThrow('已关闭')
     expect(fetchImpl).not.toHaveBeenCalled()
   })
@@ -401,7 +394,7 @@ describe('connection checks and error boundaries', () => {
     const fetchImpl = vi.fn<typeof fetch>()
     const ai = runtime(fetchImpl, { getCloudAuth: async () => null })
     expect(await collect(ai)).toMatchObject([{
-      type: 'error', message: '请先登录 HJM·Cloud 账号，或在设置中切换为自带 API Key / 本地 Ollama'
+      type: 'error', message: '请先登录 HJM·Cloud 账号，或在设置中切换为自带 API Key'
     }])
     await ai.updateSettings({ provider: 'byok' })
     expect((await ai.testConnection()).message).toContain('保存 API Key')
@@ -412,7 +405,7 @@ describe('connection checks and error boundaries', () => {
   })
 
   it.each([
-    [401, '登录已失效'], [429, '今日云端免费体验次数已用完，可明天继续或切换自带 API Key / 本地 Ollama'],
+    [401, '登录已失效'], [429, '今日云端 Token 额度已用完，可明天继续、联系管理员增加额度包或切换自带 API Key'],
     [503, '暂未开放'], [502, '暂时不可用'], [504, '连接超时']
   ] as const)('maps cloud HTTP %i to safe Chinese text', async (status, text) => {
     const ai = runtime(async () => new Response(key, { status }))
@@ -484,25 +477,23 @@ describe('connection checks and error boundaries', () => {
     expect(body(fetchImpl.mock.calls[2]?.[1])).toMatchObject({ max_tokens: 64, messages: [{ role: 'user', content: '仅回复 OK' }] })
   })
 
-  it('discovers local models without a cloud fallback or redirect to a public endpoint', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ models: [
-      { name: 'qwen2.5:7b', size: 123, modified_at: '2026-01-01' }, { name: 'remote:cloud' },
-      { name: 'bridge', remote_host: 'https://example.test' }
-    ] }))
-    const getCloudAuth = vi.fn()
-    const ai = runtime(fetchImpl, { getCloudAuth })
-    await ai.updateSettings({ provider: 'ollama', ollamaBaseUrl: 'http://localhost:11434/' })
-    expect(await ai.listOllamaModels()).toEqual([{ name: 'qwen2.5:7b', sizeBytes: 123, modifiedAt: '2026-01-01' }])
-    expect(fetchImpl).toHaveBeenCalledWith('http://localhost:11434/api/tags',
-      expect.objectContaining({ method: 'GET', redirect: 'error', headers: {} }))
-    expect((await ai.testConnection()).ok).toBe(true)
-    await ai.updateSettings({ ollamaModel: 'absent' })
-    expect((await ai.testConnection()).message).toContain('已安装')
-    await expect(listOllamaModels({ fetchImpl, baseUrl: 'http://192.168.1.1.example.test' })).rejects.toThrow('局域网')
-    await ai.updateSettings({ ollamaModel: 'remote:cloud' })
-    await expect(ai.completeChat(chat)).rejects.toThrow('本地')
-    expect(fetchImpl).toHaveBeenCalledTimes(3)
-    expect(getCloudAuth).not.toHaveBeenCalled()
+  it.each([false, true])('migrates retired Ollama settings using an endpoint-bound key (%s)', async configured => {
+    const fetchImpl = vi.fn<typeof fetch>()
+    const ai = runtime(fetchImpl)
+    await ai.updateSettings({ temperature: 0, enabled: false })
+    if (configured) await ai.setByokApiKey(key)
+    const file = metadata('ai-settings.json')
+    writeFileSync(file, JSON.stringify({
+      ...JSON.parse(readFileSync(file, 'utf8')), provider: 'ollama', ollamaModel: 'old-model', ollamaBaseUrl: 'not a URL'
+    }))
+    const provider = configured ? 'byok' : 'cloud'
+    expect(await ai.getSettings()).toMatchObject({ provider, enabled: false, temperature: 0, byokApiKeyConfigured: configured })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ provider })
+    expect(readFileSync(file, 'utf8')).not.toMatch(/ollama/i)
+    await expect(ai.updateSettings({ provider: 'ollama' }))
+      .rejects.toThrow('已取消本地 Ollama 支持，请选择 HJM·Cloud 或自带 API Key')
+    expect(await ai.listOllamaModels()).toEqual([])
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })
 

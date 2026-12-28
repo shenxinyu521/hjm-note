@@ -1,9 +1,8 @@
-import { z } from 'zod'
 import {
-  cloudAiStreamRequestSchema, type AiChatMessage, type AiCloudQuota, type ByokPreset, type OllamaModelInfo
+  cloudAiStreamRequestSchema, type AiChatMessage, type AiCloudQuota, type ByokPreset, type CloudAiStreamRequest
 } from '../../../../shared/contracts/ai'
 import { normalizeEndpoint } from './aiSettingsStore'
-import { AiStreamError, cloudQuotaSchema, parseAiStream, type StreamProtocol, type TextStream } from './sseParser'
+import { AiStreamError, cloudQuotaSchema, parseAiStream, isVisionError, visionUnsupported, type AiStream, type StreamProtocol, type TextStream } from './sseParser'
 
 export interface TransportOptions {
   fetchImpl?: typeof fetch
@@ -17,19 +16,17 @@ interface Byok extends Model { apiKey: string }
 export type ProviderOptions = TransportOptions & (
   | ({ provider: 'cloud' } & CloudAuth)
   | ({ provider: 'byok'; preset: ByokPreset } & Byok)
-  | ({ provider: 'ollama' } & Model)
 )
 
-export const loginRequired = '请先登录 HJM·Cloud 账号，或在设置中切换为自带 API Key / 本地 Ollama'
-const quotaReached = '今日云端免费体验次数已用完，可明天继续或切换自带 API Key / 本地 Ollama'
-const cloudDisabled = '云端 AI 体验暂未开放，请切换自带 API Key 或本地 Ollama'
+export const loginRequired = '请先登录 HJM·Cloud 账号，或在设置中切换为自带 API Key'
+const quotaReached = '今日云端 Token 额度已用完，可明天继续、联系管理员增加额度包或切换自带 API Key'
+const cloudDisabled = '云端 AI 体验暂未开放，请切换自带 API Key'
 const timeout = '连接超时，请检查网络或稍后重试'
 
 function httpError(status: number, protocol: StreamProtocol) {
   const cloud = protocol === 'cloud'
   if (status === 401 || status === 403) {
     if (cloud) return 'HJM·Cloud 登录已失效，请重新登录'
-    if (protocol === 'ollama') return 'Ollama 拒绝了访问，请检查本机服务权限'
     return 'API Key 无效或无权使用此模型，请在设置中检查密钥与模型权限'
   }
   if (status === 429) return cloud ? quotaReached : '模型请求过于频繁或额度不足，请稍后重试或检查服务额度'
@@ -48,17 +45,16 @@ function isTimeout(error: unknown) {
     (source.code === 'ETIMEDOUT' || (typeof source.code === 'string' && /^UND_ERR_\w+_TIMEOUT$/.test(source.code))))
 }
 
-export function safeAiError(error: unknown, local = false): string {
+export function safeAiError(error: unknown): string {
   if (error instanceof AiStreamError) return error.message
   if (isTimeout(error)) return timeout
-  return local ? '无法连接 Ollama，请确认服务已启动并检查地址' : '无法连接模型服务，请检查网络和接口地址'
+  if (isVisionError(error)) return visionUnsupported
+  return '无法连接模型服务，请检查网络和接口地址'
 }
 
-function endpoint(baseUrl: string, local = false) {
-  try { return normalizeEndpoint(baseUrl, local) }
-  catch {
-    throw new AiStreamError(local ? 'Ollama 地址需指向本机或局域网服务' : '接口地址无效，请检查设置')
-  }
+function endpoint(baseUrl: string) {
+  try { return normalizeEndpoint(baseUrl) }
+  catch { throw new AiStreamError('接口地址无效，请检查设置') }
 }
 
 function requireKey(key: string) {
@@ -86,9 +82,9 @@ function deadline(options: TransportOptions, duration: number) {
   return options.signal ? AbortSignal.any([options.signal, timer]) : timer
 }
 
-function failure(error: unknown, signal: AbortSignal, protocol: StreamProtocol) {
+function failure(error: unknown, signal: AbortSignal) {
   if (signal.aborted && signal.reason?.name !== 'TimeoutError') return signal.reason
-  return new AiStreamError(safeAiError(signal.aborted ? signal.reason : error, protocol === 'ollama'))
+  return new AiStreamError(safeAiError(signal.aborted ? signal.reason : error))
 }
 
 async function request(options: TransportOptions, signal: AbortSignal, protocol: StreamProtocol,
@@ -101,38 +97,49 @@ async function request(options: TransportOptions, signal: AbortSignal, protocol:
     redirect: 'error', signal
   }), signal)
   if (!response.ok) {
-    void response.body?.cancel().catch(() => {})
+    // Never forward the upstream response (it can echo credentials or the prompt).
+    if ([400, 422, 429].includes(response.status) && response.body) {
+      const reader = response.body.getReader()
+      try {
+        const chunk = await abortable(reader.read(), signal)
+        const hint = new TextDecoder().decode(chunk.value?.subarray(0, 4096))
+        if (isVisionError(hint)) throw new AiStreamError(visionUnsupported)
+        if (protocol === 'cloud' && /最大步数|step.limit/i.test(hint)) {
+          throw new AiStreamError('单次 Agent 任务已达到最大步数上限')
+        }
+      } finally { void reader.cancel().catch(() => {}) }
+    } else void response.body?.cancel().catch(() => {})
     throw new AiStreamError(httpError(response.status, protocol))
   }
   return response
 }
 
 async function* stream(options: TransportOptions, protocol: StreamProtocol,
-  url: string, headers: Record<string, string>, body: object): TextStream {
+  url: string, headers: Record<string, string>, body: object): AiStream {
   const signal = deadline(options, 180_000)
   try {
     const response = await request(options, signal, protocol, url, headers, body)
     if (!response.body) throw new AiStreamError('模型未返回内容，请重试')
     return yield* parseAiStream(response.body, protocol, signal)
-  } catch (error) { throw failure(error, signal, protocol) }
+  } catch (error) { throw failure(error, signal) }
 }
 
-export async function* streamCloudProxy(options: TransportOptions & ChatOptions & CloudAuth): TextStream {
-  const { messages, temperature, maxTokens, serverUrl, accessToken } = options
-  const input = cloudAiStreamRequestSchema.safeParse({ messages, temperature, maxTokens })
+export async function* streamCloudProxy(options: TransportOptions & CloudAiStreamRequest & CloudAuth): AiStream {
+  const { messages, temperature, maxTokens, serverUrl, accessToken, tools, tool_choice, runId, stepIndex } = options
+  const input = cloudAiStreamRequestSchema.safeParse({ messages, temperature, maxTokens, tools, tool_choice, runId, stepIndex })
   if (!input.success) throw new AiStreamError('云端请求超出限制，请缩短内容或检查生成参数')
   return yield* stream(options, 'cloud', endpoint(serverUrl) + '/api/v1/ai/chat/stream',
     cloudHeaders(accessToken), input.data)
 }
 
-export async function* streamOpenAiCompatible(options: TransportOptions & ChatOptions & Byok): TextStream {
+export async function* streamOpenAiCompatible(options: TransportOptions & ChatOptions & Byok): AiStream {
   const { messages, temperature, maxTokens, baseUrl, model, apiKey } = options
   return yield* stream(options, 'openai', endpoint(baseUrl) + '/chat/completions',
     { Authorization: 'Bearer ' + requireKey(apiKey) },
-    { messages, model, temperature, max_tokens: maxTokens, stream: true })
+    { messages, model, temperature, max_tokens: maxTokens, stream: true, stream_options: { include_usage: true } })
 }
 
-export async function* streamAnthropic(options: TransportOptions & ChatOptions & Byok): TextStream {
+export async function* streamAnthropic(options: TransportOptions & ChatOptions & Byok): AiStream {
   const { messages, temperature, maxTokens, baseUrl, model, apiKey } = options
   const system = messages.filter(message => message.role === 'system').map(message => message.content).join('\n\n')
   return yield* stream(options, 'anthropic', endpoint(baseUrl) + '/messages',
@@ -142,22 +149,17 @@ export async function* streamAnthropic(options: TransportOptions & ChatOptions &
     })
 }
 
-function remoteModel(name: string) {
-  return /(?:-|:)cloud(?::|$)/i.test(name.trim())
-}
-
-export async function* streamOllama(options: TransportOptions & ChatOptions & Model): TextStream {
-  const { messages, temperature, maxTokens, baseUrl, model } = options
-  if (remoteModel(model)) throw new AiStreamError('请在 Ollama 中选择已下载到本地的模型')
-  return yield* stream(options, 'ollama', endpoint(baseUrl, true) + '/api/chat', {}, {
-    messages, model, stream: true, options: { temperature, num_predict: maxTokens }
-  })
-}
-
-export function streamProvider(options: ProviderOptions & ChatOptions) {
-  if (options.provider === 'cloud') return streamCloudProxy(options)
-  if (options.provider === 'ollama') return streamOllama(options)
-  return options.preset === 'anthropic' ? streamAnthropic(options) : streamOpenAiCompatible(options)
+export async function* streamProvider(options: ProviderOptions & ChatOptions): TextStream {
+  const source = options.provider === 'cloud' ? streamCloudProxy(options)
+    : options.preset === 'anthropic' ? streamAnthropic(options) : streamOpenAiCompatible(options)
+  try {
+    while (true) {
+      const next = await source.next()
+      if (next.done) return next.value
+      if (typeof next.value !== 'string') throw new AiStreamError('文本生成请求不支持工具调用')
+      yield next.value
+    }
+  } finally { await source.return({}) }
 }
 
 async function getJson(options: TransportOptions, protocol: StreamProtocol, url: string, headers: Record<string, string>) {
@@ -167,7 +169,7 @@ async function getJson(options: TransportOptions, protocol: StreamProtocol, url:
     return await abortable<unknown>(response.json(), signal)
   } catch (error) {
     if (error instanceof SyntaxError) throw new AiStreamError('服务返回的数据格式异常，请检查接口地址')
-    throw failure(error, signal, protocol)
+    throw failure(error, signal)
   }
 }
 
@@ -179,19 +181,6 @@ export async function fetchCloudQuota(options: TransportOptions & CloudAuth): Pr
   return quota.data
 }
 
-const tagsSchema = z.object({ models: z.array(z.object({
-  name: z.string().min(1), size: z.int().nonnegative().default(0), modified_at: z.string().default(''),
-  remote_model: z.string().nullish(), remote_host: z.string().nullish()
-})) })
-
-export async function listOllamaModels(options: TransportOptions & { baseUrl: string }): Promise<OllamaModelInfo[]> {
-  const data = await getJson(options, 'ollama', endpoint(options.baseUrl, true) + '/api/tags', {})
-  const tags = tagsSchema.safeParse(data)
-  if (!tags.success) throw new AiStreamError('无法读取 Ollama 模型列表，请检查服务地址')
-  return tags.data.models.filter(item => !item.remote_host && !item.remote_model && !remoteModel(item.name))
-    .map(item => ({ name: item.name, sizeBytes: item.size, modifiedAt: item.modified_at }))
-}
-
 export async function testProviderConnection(options: ProviderOptions) {
   const start = performance.now()
   const elapsed = () => Math.round(performance.now() - start)
@@ -200,12 +189,10 @@ export async function testProviderConnection(options: ProviderOptions) {
       // Reading quota probes authentication without spending a daily generation.
       const quota = await fetchCloudQuota(options)
       if (!quota.enabled) throw new AiStreamError(cloudDisabled)
-      if (quota.usedToday >= quota.dailyLimit) throw new AiStreamError(quotaReached)
-    } else if (options.provider === 'ollama') {
-      const models = await listOllamaModels(options)
-      if (!models.some(item => item.name === options.model || item.name === options.model + ':latest')) {
-        throw new AiStreamError('已连接 Ollama，请下载或选择已安装的模型')
-      }
+      const exhausted = quota.dailyTokenLimit !== undefined && quota.usedTokensToday !== undefined
+        ? quota.usedTokensToday >= quota.dailyTokenLimit && !quota.bonusTokens
+        : quota.usedToday >= quota.dailyLimit
+      if (!quota.unlimited && exhausted) throw new AiStreamError(quotaReached)
     } else {
       const probe = streamProvider({
         ...options, temperature: 0, maxTokens: 64, timeoutMs: options.timeoutMs ?? 20_000,
