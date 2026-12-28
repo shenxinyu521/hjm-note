@@ -18,6 +18,7 @@ import { MathBlockNode, MathInlineNode } from './MathNodes'
 import { MermaidBlockNode } from './MermaidBlockNode'
 import { ImageBlockNode } from './ImageBlockNode'
 import { FindReplaceExtension } from './FindReplaceExtension'
+import { TimelineExtension } from './TimelineExtension'
 import { TocBlockExtension } from './TocBlockExtension'
 import { TypewriterExtension } from './TypewriterExtension'
 
@@ -44,7 +45,7 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
       link: { openOnClick: false, defaultProtocol: 'https', isAllowedUri: isEditorLink, markdownLinks: true },
       dropcursor: { width: 2, color: 'var(--accent)' }
     }),
-    BlockIdExtension, Typography, FindReplaceExtension, TypewriterExtension, TocBlockExtension,
+    BlockIdExtension, Typography, FindReplaceExtension, TimelineExtension, TypewriterExtension, TocBlockExtension,
     Extension.create({
       name: 'desktopFormatting',
       addKeyboardShortcuts() {
@@ -87,5 +88,5 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
 export {
   BlockIdExtension, CalloutNode, ToggleNode, ColumnsNode, ColumnNode, CodeBlockNode,
   MathInlineNode, MathBlockNode, MermaidBlockNode, ImageBlockNode,
-  FindReplaceExtension, TypewriterExtension, TocBlockExtension
+  FindReplaceExtension, TimelineExtension, TypewriterExtension, TocBlockExtension
 }

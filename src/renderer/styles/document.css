@@ -218,6 +218,15 @@
 .db-body-slot .ed-gutter { width: 32px; }
 .db-body-slot .ed-gutter .ed-tool:first-child { display: none; }
 .page-canvas .wb-daily-nav { border-bottom: 1px solid var(--border-subtle); }
+.page-canvas[data-kind='daily'] .page-title {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.012em;
+}
+.page-canvas[data-kind='daily'] .ed-content h2 {
+  font-size: 1.15em;
+  margin-top: 22px;
+  color: var(--text-primary);
+}
 .page-save { margin-top: 36px; display: flex; gap: 4px; align-items: center; color: var(--text-muted); }
 .empty-stage { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .empty-stage h1 { font-size: 19px; font-weight: 600; margin: 12px 0 20px; letter-spacing: -.015em; }

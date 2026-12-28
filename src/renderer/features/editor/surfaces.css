@@ -143,14 +143,17 @@
   z-index: 4;
   right: 100%;
   width: 52px;
+  height: 24px;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   padding-right: 4px;
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
 .ed-gutter[data-visible='true'], .ed-gutter:focus-within { opacity: 1; }
-.ed-gutter .ed-tool { min-width: 24px; width: 24px; padding: 0; color: var(--text-muted); }
+.ed-gutter .ed-tool { min-width: 24px; width: 24px; height: 24px; padding: 0; color: var(--text-muted); }
+.ed-gutter .ed-tool svg { width: 15px; height: 15px; }
 .ed-gutter .ed-grip { cursor: grab; touch-action: none; }
 .ed-gutter .ed-grip:active { cursor: grabbing; }
 .ed-beam {
@@ -218,7 +221,7 @@
   border-radius: 50%;
 }
 @container (width < 650px) {
-  .ed-gutter { width: 24px; padding: 0; flex-direction: column-reverse; }
+  .ed-gutter { width: 24px; height: auto; padding: 0; flex-direction: column-reverse; }
   .ed-gutter .ed-tool { height: 22px; }
 }
 

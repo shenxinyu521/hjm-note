@@ -50,6 +50,33 @@ function moveBlock(editor: Editor, block: Block, target: number) {
   editor.view.focus()
 }
 
+function firstLineCenter(element: Element): number {
+  const rect = element.getBoundingClientRect()
+  if (element.matches('hr')) return rect.height / 2
+  if (element.matches('p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote')) {
+    const probe = element.matches('ul, ol, blockquote')
+      ? (element.querySelector('p, li') ?? element)
+      : element
+    const probeRect = probe.getBoundingClientRect()
+    const style = getComputedStyle(probe)
+    const fontSize = parseFloat(style.fontSize) || 14.5
+    const parsedLine = parseFloat(style.lineHeight)
+    const lineHeight = Number.isFinite(parsedLine) ? parsedLine : fontSize * 1.5
+    const padTop = parseFloat(style.paddingTop) || 0
+    return (probeRect.top - rect.top) + padTop + Math.min(Math.max(probeRect.height - padTop, 0), lineHeight) / 2
+  }
+  return Math.min(rect.height / 2, 16)
+}
+
+function reveal(block: Block, parent: HTMLElement, gutterHeight: number, setTarget: (fn: (old?: Target) => Target) => void) {
+  const id: string = block.node.attrs.blockId
+  const rect = block.element.getBoundingClientRect()
+  const parentTop = parent.getBoundingClientRect().top
+  const center = firstLineCenter(block.element)
+  const top = Math.round((rect.top - parentTop + center - gutterHeight / 2) * 2) / 2
+  setTarget(old => old?.id === id && old.top === top ? old : { id, top })
+}
+
 function nudge(editor: Editor, block: Block, direction: number) {
   const list = blocks(editor)
   const neighbor = list[list.findIndex(item => item.pos === block.pos) + direction]
@@ -73,10 +100,9 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
     setConverting(false)
     setCopied(undefined)
   }
-  function reveal(block: Block, parent: HTMLElement) {
-    const id: string = block.node.attrs.blockId
-    const top = block.element.getBoundingClientRect().top - parent.getBoundingClientRect().top
-    setTarget(old => old?.id === id && old.top === top ? old : { id, top })
+  function align(block: Block, parent: HTMLElement) {
+    const height = handle.current?.parentElement?.getBoundingClientRect().height || 24
+    reveal(block, parent, height, setTarget)
   }
 
   useEffect(() => {
@@ -90,7 +116,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
         const pos = editor.view.posAtDOM(direct, 0)
         const resolved = editor.state.doc.resolve(pos)
         const node = resolved.depth ? resolved.node(1) : resolved.nodeAfter
-        if (node) reveal({ node, pos, element: direct }, parent)
+        if (node) align({ node, pos, element: direct }, parent)
         return
       }
       const list = blocks(editor)
@@ -102,7 +128,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
         else hi = mid
       }
       const block = list[lo]
-      if (block && block.element.getBoundingClientRect().top <= event.clientY + 12) reveal(block, parent)
+      if (block && block.element.getBoundingClientRect().top <= event.clientY + 12) align(block, parent)
       else setTarget(undefined)
     }
     function leave() {
@@ -116,7 +142,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
       if (event.key === 'F10' && empty && !editor.isActive('table')) {
         event.preventDefault()
         event.stopPropagation()
-        reveal(block, parent)
+        align(block, parent)
         setMenu(handle.current)
       } else if (event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
         event.preventDefault()
@@ -133,7 +159,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
     function update() {
       if (!target) return
       const block = current()
-      if (block) reveal(block, parent)
+      if (block) align(block, parent)
       else { setTarget(undefined); close() }
     }
     parent.addEventListener('pointermove', hover)
@@ -141,12 +167,14 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
     dom.addEventListener('keydown', key, true)
     document.addEventListener('keydown', cancel)
     editor.on('update', update)
+    editor.on('selectionUpdate', update)
     return () => {
       parent.removeEventListener('pointermove', hover)
       parent.removeEventListener('pointerleave', leave)
       dom.removeEventListener('keydown', key, true)
       document.removeEventListener('keydown', cancel)
       editor.off('update', update)
+      editor.off('selectionUpdate', update)
     }
   }, [editor, menu, target])
 

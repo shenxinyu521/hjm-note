@@ -89,8 +89,8 @@
 .ed-content h2 { font-size: 1.22em; line-height: 1.38; letter-spacing: -.012em; }
 .ed-content h3 { font-size: 1.06em; line-height: 1.45; }
 .ed-content > :first-child, .ed-content [data-node-view-content-react] > :first-child { margin-top: 0; }
-.ed-content :is(h1,h2,h3) + p:has(> br:only-child),
-.ed-content > p:has(> br:only-child):has(+ :is(h1,h2,h3)) { min-height: 0; line-height: 12px; }
+.ed-content :is(h1,h2,h3) + p:has(> br:only-child):not([data-placeholder]),
+.ed-content > p:has(> br:only-child):not([data-placeholder]):has(+ :is(h1,h2,h3)) { min-height: 0; line-height: 12px; }
 .ed-content a {
   color: var(--accent);
   text-decoration: underline;
@@ -129,6 +129,119 @@
 .ed-content ol { list-style: decimal; }
 .ed-content li + li { margin-top: 4px; }
 .ed-content li::marker { color: var(--accent); font-size: .92em; font-variant-numeric: tabular-nums; }
+
+/* A+B Fusion: Editorial Daily Timeline + Tactile Quick-Capture Cards */
+.ed-content ul.ed-timeline-list {
+  list-style: none;
+  padding-left: 0;
+  margin: 10px 0 14px;
+}
+.ed-content ul.ed-timeline-list + ul.ed-timeline-list { margin-top: -10px; }
+.ed-content ul.ed-timeline-list + p:has(> br:only-child):not([data-placeholder]):has(+ ul.ed-timeline-list) {
+  min-height: 0;
+  line-height: 4px;
+  margin: 0;
+}
+.ed-content li.ed-timeline-item {
+  position: relative;
+  margin: 0;
+  padding: 5px 10px 5px 26px;
+  border-radius: var(--radius-row);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+.ed-content li.ed-timeline-item:hover {
+  background: color-mix(in oklch, var(--bg-hover) 48%, transparent);
+}
+.ed-content li.ed-timeline-item > p { margin: 0; }
+.ed-content li.ed-timeline-item > p + p { margin-top: 4px; }
+.ed-content li.ed-timeline-item::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-subtle);
+  pointer-events: none;
+}
+.ed-content li.ed-timeline-item:first-child::before { top: 18px; }
+.ed-content li.ed-timeline-item:last-child::before { bottom: calc(100% - 18px); }
+.ed-content li.ed-timeline-item:only-child::before { display: none; }
+.ed-content li.ed-timeline-item::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: calc(5px + (1em * var(--reading-leading, 1.78)) / 2 - 3.5px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--bg-canvas);
+  pointer-events: none;
+}
+.ed-content li.ed-timeline-item[data-draft='true']::after {
+  background: var(--border-strong);
+}
+/* B mode: rich / multi-line / long captures elevate into tactile warm-paper cards beside the rail */
+.ed-content li.ed-timeline-item[data-card='true'] {
+  margin: 7px 0 7px 24px;
+  padding: 10px 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-highlight), 0 1px 3px color-mix(in oklch, var(--text-primary) 4%, transparent);
+}
+.ed-content li.ed-timeline-item[data-card='true']:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-highlight), 0 4px 12px -6px color-mix(in oklch, var(--text-primary) 12%, transparent);
+}
+.ed-content li.ed-timeline-item[data-card='true']::before {
+  left: -18px;
+  top: -8px;
+  bottom: -8px;
+}
+.ed-content li.ed-timeline-item[data-card='true']:first-child::before { top: 22px; }
+.ed-content li.ed-timeline-item[data-card='true']:last-child::before { bottom: calc(100% - 22px); }
+.ed-content li.ed-timeline-item[data-card='true']::after {
+  left: -21px;
+  top: calc(10px + (1em * var(--reading-leading, 1.78)) / 2 - 3.5px);
+}
+.ed-content .ed-timeline-time {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .01em;
+  color: var(--text-secondary);
+  background: color-mix(in oklch, var(--bg-hover) 82%, transparent);
+  padding: 1px 6px;
+  border-radius: var(--radius-chip);
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.ed-content li.ed-timeline-item[data-card='true'] .ed-timeline-time {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.ed-content .ed-timeline-tag {
+  display: inline-block;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: var(--radius-chip);
+  vertical-align: 1px;
+}
+.ed-content .ed-timeline-attachment {
+  margin-left: 24px;
+  margin-top: -4px;
+}
 .ed-content ul[data-type='taskList'] { list-style: none; padding: 0; }
 .ed-content ul[data-type='taskList'] > li { display: flex; align-items: flex-start; gap: 10px; }
 .ed-content ul[data-type='taskList'] > li > div { flex: 1; min-width: 0; }

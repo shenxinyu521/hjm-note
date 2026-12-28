@@ -179,7 +179,7 @@ function PageCanvas({ page, active, tabId }: { page: DocumentDetail; active: boo
     <CoverStudio anchor={anchor} cover={page.cover} onChange={changeCover}
       onClose={() => setAnchor(null)} onUploadAsset={window.hjmnote.assets.save} />
     <div ref={scroller} className="stage-scroll" onScroll={event => rememberScroll(tabId, event.currentTarget.scrollTop)}>
-      <div className="page-canvas" data-font={page.fontFamily ?? settings.fontFamily}
+      <div className="page-canvas" data-kind={page.kind} data-font={page.fontFamily ?? settings.fontFamily}
         data-font-size={settings.fontSize} data-line-height={settings.lineHeight}
         data-full={page.fullWidth ?? settings.fullWidth} data-cover={hasCover}>
         {page.kind === 'daily' && page.dailyKey && <DailyNavigationBar dailyKey={page.dailyKey} onSelectDate={selectDate} />}

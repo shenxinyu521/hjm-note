@@ -326,6 +326,35 @@ describe('writing focus', () => {
     expect([-5, 0, 1, 349, 350, 351, 700, 701, 3500, NaN].map(estimateReadingMinutes))
       .toEqual([1, 1, 1, 1, 1, 2, 2, 3, 10, 1])
   })
+
+  it('decorates timestamped quick-capture lists into A+B timeline rows and cards without mutating ordinary lists', async () => {
+    const { buildTimelineDecorations } = await vi.importActual<{
+      buildTimelineDecorations(doc: PMNode): DecorationSet
+    }>('../../src/renderer/features/editor/extensions/TimelineExtension')
+    const regular = load('- **新建文档** 写下第一个想法\n- 普通条目')
+    expect(buildTimelineDecorations(regular.doc).find()).toEqual([])
+
+    const base = markdownToRichDoc([
+      '## 今日记录',
+      '',
+      '- **09:15** 晨间梳理 #规划',
+      '- **13:42** 下午和设计同学完整对齐了日记时间轴与卡片融合方案，短记保持轻量时间轴，长思考自动抬升为暖纸卡片，导出仍为纯文本。 #设计'
+    ].join('\n'))
+    const daily = load({
+      type: 'doc',
+      content: [...base.content!, { type: 'imageBlock', attrs: { src: 'hjm-asset://' + uuidv7(), alt: '草图', width: 100, caption: '' } }]
+    })
+    const specs = buildTimelineDecorations(daily.doc).find().map(item => item.spec)
+    expect(specs.length).toBeGreaterThanOrEqual(6)
+    const serialized = buildTimelineDecorations(daily.doc).find().map(item =>
+      JSON.stringify((item as unknown as { type?: { attrs?: Record<string, string> } }).type?.attrs))
+    expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-list' }))
+    expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-item' }))
+    expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-item', 'data-card': 'true' }))
+    expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-time' }))
+    expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-tag' }))
+    expect(serialized).toContain(JSON.stringify({ class: 'ed-timeline-attachment' }))
+  })
 })
 
 it('bundles the public editor entry, including the covers awaiting host integration', async () => {
