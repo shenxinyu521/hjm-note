@@ -79,17 +79,27 @@ export function useCloudAiBridge(vaultId: string | undefined) {
   useEffect(() => {
     if (!vaultId || typeof window === 'undefined' || !window.hjmnote) return
     let active = true
+    let lastFocusSync = 0
     void useCloudAiStore.getState().hydrate()
     const offSync = window.hjmnote.window?.onSyncState?.(next => {
       if (active) useCloudAiStore.getState().setSyncState(next)
     })
     const offPull = window.hjmnote.window?.onVaultPulled?.(notice => {
       if (active && notice.changedEntities > 0) {
-        void useWorkspace.getState().refreshLibrary(notice.changedDocIds[0]).catch(() => undefined)
+        void useWorkspace.getState().applyPulledSync(notice.changedDocIds).catch(() => undefined)
       }
     })
+    const onFocus = () => {
+      const { syncState } = useCloudAiStore.getState()
+      const now = Date.now()
+      if (!syncState.user || syncState.status === 'syncing' || now - lastFocusSync < 2000) return
+      lastFocusSync = now
+      void window.hjmnote.sync?.syncNow?.().catch(() => undefined)
+    }
+    window.addEventListener('focus', onFocus)
     return () => {
       active = false
+      window.removeEventListener('focus', onFocus)
       offSync?.()
       offPull?.()
     }

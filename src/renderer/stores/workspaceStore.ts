@@ -85,6 +85,7 @@ interface Workspace {
   move: (input: MoveDocumentInput) => Promise<DocumentSummary[]>
   replaceTree: (docs: DocumentSummary[]) => void
   refreshLibrary: (capturedId?: string) => Promise<void>
+  applyPulledSync: (changedDocIds: string[]) => Promise<void>
   createCanvas: (parentId?: string | null) => Promise<void>
   moveCanvas: (id: string, parentId: string | null) => Promise<void>
   deleteCanvas: (id: string) => Promise<void>
@@ -503,14 +504,15 @@ export const useWorkspace = create<Workspace>((set, get) => {
   }
 
   // Tree and row operations return fresh server summaries. Never overwrite uncommitted local titles.
-  function replaceTree(rows: DocumentSummary[]) {
+  function replaceTree(rows: DocumentSummary[], pulledIds?: ReadonlySet<string>) {
     set(state => {
       const local = new Map(state.docs.map(doc => [doc.id, doc]))
       const details = { ...state.details }
       const docs = rows.map(row => {
         const draft = local.get(row.id)
         local.delete(row.id)
-        if (draft && (queue.hasChanges(row.id) || draft.revision > row.revision)) return draft
+        const pulled = pulledIds?.has(row.id) ?? false
+        if (draft && (queue.hasChanges(row.id) || (!pulled && draft.revision > row.revision))) return draft
         if (row.deletedAt !== null) delete details[row.id]
         else if (details[row.id]) details[row.id] = { ...details[row.id]!, ...row }
         return row
@@ -552,6 +554,42 @@ export const useWorkspace = create<Workspace>((set, get) => {
       remember(captured)
       if (captured.kind === 'database_row') refreshRows()
     }
+    await tasks
+  }
+
+  async function applyPulledSync(changedDocIds: string[]) {
+    const owner = generation
+    const request = ++libraryRequest
+    const previous = get()
+    const pulledSet = new Set(changedDocIds)
+    const openChanged = changedDocIds.filter(id =>
+      !queue.hasChanges(id) && (!!previous.details[id] || previous.tabs.includes(id) || previous.activeId === id)
+    )
+    const [rows, databases, canvases, reloaded] = await Promise.all([
+      api.documents.listTree(true),
+      api.databases.list(),
+      api.canvases.list(),
+      Promise.all(openChanged.map(id => api.documents.get(id)))
+    ])
+    if (owner !== generation) return
+    let tasks: Promise<void> | undefined
+    if (request === libraryRequest) {
+      const pending = new Set([...pendingEntries, ...moving.keys()])
+      for (const session of sessions) if (session.snapshot().saving) pending.add(session.id)
+      for (const { session } of boards.values()) if (session.snapshot().saving) pending.add(session.id)
+      set(current => ({
+        databases: mergeCollections(databases, previous.databases, current.databases, pending),
+        canvases: mergeCollections(canvases, previous.canvases, current.canvases, pending)
+      }))
+      tasks = replaceTree(rows, pulledSet)
+    }
+    let hasRowChange = false
+    for (const doc of reloaded) {
+      if (!doc || doc.deletedAt !== null || queue.hasChanges(doc.id)) continue
+      remember(doc)
+      if (doc.kind === 'database_row') hasRowChange = true
+    }
+    if (hasRowChange) refreshRows()
     await tasks
   }
 
@@ -1046,7 +1084,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
     closeTab, createDoc, duplicateDoc, renameCollection, navigateHistory, setTagsState, togglePinTag,
     acceptPage, createLinkedPage, selectDate, move, replaceTree, openDatabase, selectDatabaseView,
     createDatabase, moveDatabase, deleteDatabase, createCanvas, moveCanvas, deleteCanvas,
-    refreshLibrary, refreshTasks, registerTaskCommands, openCanvas, canvasSession, registerCanvas, registerCanvasCommands,
+    refreshLibrary, applyPulledSync, refreshTasks, registerTaskCommands, openCanvas, canvasSession, registerCanvas, registerCanvasCommands,
     registerCommands, registerDatabase, patch, saveRich, savePage: id => { void queue.flush(id) },
     trash, updateSettings, flush, switchVault, showModal, run
   }

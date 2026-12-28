@@ -323,7 +323,7 @@ export class SyncEngine {
       "SELECT total_changes() || '/' || data_version AS stamp FROM pragma_data_version")!.stamp
   }
 
-  private get debounce() { return this.options.debounceMs ?? 1200 }
+  private get debounce() { return this.options.debounceMs ?? 800 }
 
   start() {
     this.check()
@@ -365,7 +365,7 @@ export class SyncEngine {
   private schedulePoll() {
     clearTimeout(this.pollTimer)
     if (!this.started || this.disposed || this.changingSession || !this.state.user) return
-    this.pollTimer = setTimeout(() => { void this.runSync(false) }, this.options.pullIntervalMs ?? 30_000).unref()
+    this.pollTimer = setTimeout(() => { void this.runSync(false) }, this.options.pullIntervalMs ?? 8_000).unref()
   }
 
   private clearTimers() {
@@ -398,7 +398,7 @@ export class SyncEngine {
       sent.delete(key)
       return mutation
     }
-    const collector = response.conflicts.length ? new EntityCollector(this.vault, this.meta) : undefined
+    const collector = response.conflicts.length ? new EntityCollector(this.vault, this.meta, this.cloudVaultId) : undefined
     this.meta.transaction(() => {
       for (const applied of response.applied) {
         // Acknowledge exactly the immutable outbound snapshot, never a newer edit.
