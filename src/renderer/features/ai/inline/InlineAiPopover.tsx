@@ -3,18 +3,19 @@ import {
   autoUpdate, flip, FloatingPortal, offset, shift, size, useDismiss, useFloating, useInteractions, type VirtualElement
 } from '@floating-ui/react'
 import { motion, useReducedMotion } from 'motion/react'
-import { ArrowUp, CornerDownLeft, Feather, ListPlus, RotateCcw, Square, X } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, CornerDownLeft, Feather, ListPlus, Plus, RotateCcw, Square, Star, X } from 'lucide-react'
 import { Command } from 'cmdk'
 import { posToDOMRect, type Editor } from '@tiptap/react'
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history'
 import { Slice } from '@tiptap/pm/model'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
-import type { AiApi, AiInlineAction, AiInlineRequest, AiStreamEvent } from '../../../../shared/contracts/ai'
+import type { AiApi, AiInlineAction, AiInlineRequest, AiStreamEvent, AiTokenUsage } from '../../../../shared/contracts/ai'
 import { markdownToRichDoc } from '../../../../shared/contracts/editor'
 import { richDocToMarkdown } from '../../../../shared/contracts/portability'
 import { uuidv7 } from '../../../../shared/ids'
 import { SPRING_SNAPPY } from '../../../motion'
 import { DiffPreview } from './DiffPreview'
+import { useInlinePresets, type InlinePresetProps } from './useInlinePresets'
 import './ai-inline.css'
 
 const presets = [
@@ -24,8 +25,9 @@ const presets = [
 
 type Phase = 'compose' | 'stream' | 'review' | 'refine'
 type Request = Omit<AiInlineRequest, 'requestId'>
-interface InlineConnection {
-  api: Pick<AiApi, 'startInlineStream' | 'abortStream'>
+interface InlineConnection extends InlinePresetProps {
+  api: Pick<AiApi, 'startInlineStream' | 'abortStream'> & Partial<Pick<AiApi, 'getSettings' | 'updateSettings'>>
+  onHandoffToAgent?: (payload: { selectionText: string; prompt?: string }) => void
   onStreamEvent: (listener: (event: AiStreamEvent) => void) => () => void
 }
 
@@ -76,15 +78,17 @@ function Anchored(props: InlineAiPopoverProps & { anchor: Element | VirtualEleme
 }
 
 function InlineSurface({ api, onStreamEvent, selectionText, surroundingContext, docTitle,
-  onClose, onReplace, onInsertBelow }: InlineAiPopoverProps) {
+  onClose, onReplace, onInsertBelow, onHandoffToAgent, customPresets, onSavePresets }: InlineAiPopoverProps) {
+  const favorites = useInlinePresets(api, { customPresets, onSavePresets })
   const reduced = useReducedMotion()
   const [phase, setPhase] = useState<Phase>('compose')
   const [prompt, setPrompt] = useState('')
   const [output, setOutput] = useState('')
   const [result, setResult] = useState('')
+  const [usage, setUsage] = useState<AiTokenUsage>()
   const [error, setError] = useState('')
   const last = useRef<Request | null>(null)
-  const active = useRef<{ id: string; cancel: () => void; resume: Phase } | null>(null)
+  const active = useRef<{ id: string; cancel: () => void; resume: Phase; request: Request } | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const primary = useRef<HTMLButtonElement>(null)
   const stopButton = useRef<HTMLButtonElement>(null)
@@ -115,6 +119,8 @@ function InlineSurface({ api, onStreamEvent, selectionText, surroundingContext, 
     }
     active.current = null
     if (event.type === 'done' && event.fullText.trim()) {
+      last.current = job.request
+      setUsage(event.usage)
       setResult(event.fullText)
       setPrompt('')
       setPhase('review')
@@ -146,8 +152,7 @@ function InlineSurface({ api, onStreamEvent, selectionText, surroundingContext, 
     }
     const id = uuidv7()
     const cancel = () => { void api.abortStream(id).catch(() => setError('停止失败，请检查连接')) }
-    active.current = { id, cancel, resume: phase }
-    last.current = request
+    active.current = { id, cancel, resume: phase, request }
     follow.current = true
     setPhase('stream')
     setError('')
@@ -160,15 +165,23 @@ function InlineSurface({ api, onStreamEvent, selectionText, surroundingContext, 
     })
   }
 
-  function submit(action: AiInlineAction) {
-    if (action === 'custom' && !prompt.trim()) return
+  function submit(action: AiInlineAction, instruction = prompt) {
+    if (action === 'custom' && !instruction.trim()) return
     start({
       action, selectionText: phase === 'refine' ? result : selectionText,
       surroundingContext: surroundingContext?.slice(-8000).toWellFormed(),
       docTitle: docTitle?.slice(0, 256).toWellFormed(),
-      customPrompt: action === 'custom' ? prompt.trim() : undefined
+      customPrompt: action === 'custom' ? instruction.trim() : undefined
     })
   }
+
+  const collected = favorites.items.some(item => item.prompt === prompt.trim())
+  const handoff = onHandoffToAgent && <button type="button" data-testid="ai-inline-handoff" className="ai-handoff"
+    title="交给 Agent 深挖" onClick={() => {
+      const instruction = prompt.trim() || last.current?.customPrompt
+      onClose()
+      onHandoffToAgent(instruction ? { selectionText, prompt: instruction } : { selectionText })
+    }}>转交 Agent <ArrowUpRight size={13} /></button>
 
   function accept(replace: boolean) {
     if (phase !== 'review') return
@@ -230,8 +243,31 @@ function InlineSurface({ api, onStreamEvent, selectionText, surroundingContext, 
       {phase === 'compose' && <div role="group" aria-label="快捷编辑" className="ai-presets">
         {actions.map(([action, label]) => <button type="button" key={action} data-ai-preset=""
           data-testid={'ai-preset-' + action} onClick={() => submit(action)}>{label}</button>)}
+        {favorites.items.map(item => <motion.div className="ai-favorite" key={item.id}
+          initial={reduced ? false : { opacity: 0, scale: .97 }} animate={{ opacity: 1, scale: 1 }} transition={transition}>
+          <button type="button" data-ai-preset="" data-testid={'ai-preset-custom-' + item.id}
+            title={item.prompt} onClick={() => submit('custom', item.prompt)}>
+            <Star size={12} /><span>{item.label}</span>
+          </button>
+          {favorites.writable && <button type="button" className="ai-unfavorite" aria-label={'移除常用指令 ' + item.label}
+            disabled={favorites.busy} onClick={() => {
+              void favorites.remove(item.id)
+              input.current?.focus()
+            }}><X size={12} /></button>}
+        </motion.div>)}
         <span aria-hidden><kbd>↓</kbd> 选择</span>
       </div>}
+      {(favorites.writable || handoff) && <div className="ai-inline-tools">
+        {favorites.writable && <button type="button" data-testid="ai-inline-save-preset"
+          disabled={favorites.busy || !prompt.trim() || collected} onClick={() => {
+            favorites.add(prompt)
+            input.current?.focus()
+          }}>
+          {collected ? <><Star size={13} />已收藏</> : <><Plus size={13} />存为常用</>}
+        </button>}
+        {handoff}
+      </div>}
+      {favorites.error && <div role="alert" className="ai-inline-error">{favorites.error}</div>}
     </div>}
     {phase === 'stream' && <div className="ai-writing">
       <div className="ai-writing-head">
@@ -250,6 +286,13 @@ function InlineSurface({ api, onStreamEvent, selectionText, surroundingContext, 
     {error && <div role="alert" className="ai-inline-error" data-testid="ai-inline-error">{error}</div>}
     {phase === 'review' && <motion.div className="ai-review" data-testid="ai-inline-actions"
       initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={transition}>
+      {(usage || handoff) && <div className="ai-review-meta">
+        {usage && <span className="ai-inline-usage" data-testid="ai-inline-usage"
+          title={'输入 ' + usage.inputTokens + ' · 输出 ' + usage.outputTokens}>
+          {usage.estimated && '约 '}{usage.totalTokens} tokens
+        </span>}
+        {handoff}
+      </div>}
       {hasSelection && <button className="ai-apply" ref={primary} type="button" data-testid="ai-inline-replace"
         onClick={() => accept(true)}>替换选区 <kbd>⌘↵</kbd></button>}
       <button type="button" data-testid="ai-inline-insert" className={hasSelection ? '' : 'ai-apply'}
@@ -388,7 +431,7 @@ export function InlineAiCommands({ editor, enabled, onDismiss }: {
   editor?: Editor | null; enabled: boolean; onDismiss: () => void
 }) {
   if (!enabled || !editor?.isEditable) return null
-  return <Command.Item value="AI 内联写作助手" keywords={['/ai', '润色', '续写', '翻译']} onSelect={() => {
+  return <Command.Item value="AI 内联写作助手" keywords={['/ai', '润色', '续写', '翻译', '常用指令', '转交 Agent']} onSelect={() => {
     onDismiss()
     requestAnimationFrame(() => {
       if (!editor.isDestroyed) editor.view.dom.dispatchEvent(new CustomEvent(openEvent))
