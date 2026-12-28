@@ -12,6 +12,7 @@ import TableCell from '@tiptap/extension-table-cell'
 import TableHeader from '@tiptap/extension-table-header'
 import { isEditorLink } from '../../../../shared/contracts/editor'
 import { BlockIdExtension } from './BlockIdExtension'
+import { BlockToneExtension, TextTone } from './ToneExtensions'
 import { CalloutNode, ColumnNode, ColumnsNode, ToggleNode } from './structure'
 import { CodeBlockNode } from './CodeBlockNode'
 import { MathBlockNode, MathInlineNode } from './MathNodes'
@@ -42,7 +43,7 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
     StarterKit.configure({
       codeBlock: false, trailingNode: { notAfter: ['heading', 'blockquote', 'bulletList', 'orderedList', 'taskList'] },
       heading: { levels: [1, 2, 3] }, underline: {},
-      link: { openOnClick: false, defaultProtocol: 'https', isAllowedUri: isEditorLink, markdownLinks: true },
+      link: { openOnClick: false, linkOnPaste: false, defaultProtocol: 'https', isAllowedUri: isEditorLink, markdownLinks: true },
       dropcursor: { width: 2, color: 'var(--accent)' }
     }),
     BlockIdExtension, Typography, FindReplaceExtension, TimelineExtension, TypewriterExtension, TocBlockExtension,
@@ -76,7 +77,7 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
       },
       includeChildren: true, showOnlyCurrent: true
     }),
-    Highlight.configure({ multicolor: true }),
+    TextTone, BlockToneExtension, Highlight.configure({ multicolor: true }),
     TaskList, MarkdownTaskItem.configure({ nested: true, a11y: { checkboxLabel: node => '待办事项 ' + node.textContent } }),
     CalloutNode, ToggleNode, ColumnsNode, ColumnNode, CodeBlockNode,
     MathInlineNode, MathBlockNode, MermaidBlockNode,
@@ -86,7 +87,7 @@ export function createBaseExtensions(extraExtensions: AnyExtension[] = []): AnyE
 }
 
 export {
-  BlockIdExtension, CalloutNode, ToggleNode, ColumnsNode, ColumnNode, CodeBlockNode,
+  BlockIdExtension, BlockToneExtension, TextTone, CalloutNode, ToggleNode, ColumnsNode, ColumnNode, CodeBlockNode,
   MathInlineNode, MathBlockNode, MermaidBlockNode, ImageBlockNode,
   FindReplaceExtension, TimelineExtension, TypewriterExtension, TocBlockExtension
 }

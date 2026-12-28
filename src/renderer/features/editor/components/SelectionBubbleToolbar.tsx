@@ -2,11 +2,13 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { posToDOMRect, useEditorState, type Editor } from '@tiptap/react'
 import { AllSelection, TextSelection } from '@tiptap/pm/state'
 import { Bold, Check, ChevronDown, Code, Highlighter, Italic, Link2, Link2Off, Pilcrow,
-  Strikethrough, Underline, X, type LucideIcon } from 'lucide-react'
+  Strikethrough, Underline, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { isEditorLink } from '../../../../shared/contracts/editor'
+import { isExternalEditorLink } from '../markdownPaste'
+import { textTones } from '../extensions/ToneExtensions'
+import { TonePalette } from './TonePalette'
 import { SPRING_SNAPPY } from '../../../motion'
-import { runEditorCommand, turnIntoOptions } from '../commands'
+import { panelRequest, runEditorCommand, turnIntoOptions } from '../commands'
 import { isComposing, MenuItem, Popover, ToolButton } from './Popover'
 
 const marks = [
@@ -16,7 +18,6 @@ const marks = [
   ['strike', Strikethrough, '删除线', '⇧⌘S', 'toggleStrike'],
   ['code', Code, '行内代码', '⇧⌘E', 'toggleCode']
 ] as const satisfies readonly (readonly [string, LucideIcon, string, string, string])[]
-const swatches = [['note', '琥珀'], ['info', '雾蓝'], ['tip', '青苔'], ['warn', '麦黄'], ['danger', '蔷薇']] as const
 
 export function TurnIntoMenu({ editor, onDone, wrapOnly, autoFocus }: {
   editor: Editor; onDone: () => void; wrapOnly?: boolean; autoFocus?: boolean
@@ -43,7 +44,8 @@ export function SelectionBubbleToolbar({ editor }: { editor: Editor }) {
     return {
       from: selection.from, to: selection.to, focused: editor.isFocused,
       active: marks.map(([key]) => editor.isActive(key)),
-      link: editor.isActive('link'), highlight: editor.isActive('highlight')
+      link: editor.isActive('link'), tone: editor.getAttributes('textTone').tone as string | undefined,
+      highlight: editor.isActive('highlight'), color: editor.getAttributes('highlight').color as string | undefined
     }
   } })
   const key = selection ? selection.from + '-' + selection.to : ''
@@ -65,11 +67,23 @@ export function SelectionBubbleToolbar({ editor }: { editor: Editor }) {
       if (isComposing(event) || editor.view.composing || !event.altKey || event.key !== 'F10') return
       event.preventDefault()
       event.stopPropagation()
+      setDismissed('')
       setPanel('turn')
       requestAnimationFrame(() => document.getElementById(id)?.querySelector('button')?.focus())
     }
+    function openPanel(event: Event) {
+      if (!(event instanceof CustomEvent) || editor.view.composing) return
+      if (event.detail !== 'textTone' && event.detail !== 'editLink') return
+      setDismissed('')
+      if (event.detail === 'editLink') setLink(editor.getAttributes('link').href ?? '')
+      setPanel(event.detail === 'textTone' ? 'highlight' : 'link')
+    }
     dom.addEventListener('keydown', focusToolbar, true)
-    return () => dom.removeEventListener('keydown', focusToolbar, true)
+    dom.addEventListener(panelRequest, openPanel)
+    return () => {
+      dom.removeEventListener('keydown', focusToolbar, true)
+      dom.removeEventListener(panelRequest, openPanel)
+    }
   }, [editor, selection, id])
 
   function toggle(next: typeof panel) {
@@ -78,13 +92,15 @@ export function SelectionBubbleToolbar({ editor }: { editor: Editor }) {
   }
   function applyLink() {
     const href = link.trim()
-    if (href && !isEditorLink(href)) return
+    if (editor.view.composing || (href && !isExternalEditorLink(href))) return
     const chain = editor.chain().focus()
     if (href) chain.setLink({ href }).run()
     else chain.unsetLink().run()
     setPanel(undefined)
   }
   return <Popover anchor={anchor} label="文本格式" className="ed-bubble" placement="top" role="toolbar" id={id}
+    focusFirst={panel === 'link' ? 'input' :
+      panel === 'highlight' && !selection?.focused ? '.ed-swatch[aria-pressed="true"]' : false}
     onDismiss={() => { setDismissed(key); setPanel(undefined) }}>
     <div className="ed-tools">
       <div className="ed-tool-group">
@@ -100,7 +116,7 @@ export function SelectionBubbleToolbar({ editor }: { editor: Editor }) {
           </ToolButton>)}
       </div>
       <div className="ed-tool-group">
-        <ToolButton label="高亮颜色" title={undefined} icon={Highlighter} aria-pressed={selection?.highlight}
+        <ToolButton label="文字颜色与高亮" icon={Highlighter} aria-pressed={selection?.highlight || !!selection?.tone}
           aria-expanded={panel === 'highlight'} onClick={() => toggle('highlight')}><kbd>⇧⌘H</kbd></ToolButton>
         <ToolButton label="添加链接" icon={Link2} aria-pressed={selection?.link}
           aria-expanded={panel === 'link'} onClick={() => toggle('link')} />
@@ -110,24 +126,28 @@ export function SelectionBubbleToolbar({ editor }: { editor: Editor }) {
       {panel && <motion.div key={panel} className="ed-subpanel" initial={{ opacity: 0, y: reduced ? 0 : 4, scale: reduced ? 1 : .97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
         {panel === 'turn' && <TurnIntoMenu editor={editor} onDone={() => setPanel(undefined)} />}
-        {panel === 'highlight' && <div className="ed-row">
-          <span className="ed-micro">高亮</span>
-          {swatches.map(([tone, name]) => {
-            const color = 'var(--ed-' + tone + ')'
-            return <button className="ed-swatch" key={tone} title={name} aria-label={name}
-              style={{ backgroundColor: color }} onClick={() => {
-                editor.chain().focus().setHighlight({ color }).run()
-                setPanel(undefined)
-              }} />
-          })}
-          <ToolButton label="清除高亮" icon={X} onClick={() => {
-            editor.chain().focus().unsetHighlight().run()
+        {panel === 'highlight' && <>
+          <TonePalette kind="text" active={selection?.tone} onPick={tone => {
+            if (editor.view.composing) return
+            const chain = editor.chain().focus()
+            if (tone) chain.setMark('textTone', { tone }).run()
+            else chain.unsetMark('textTone').run()
             setPanel(undefined)
           }} />
-        </div>}
+          <TonePalette kind="highlight" active={textTones.find(tone => selection?.color === 'var(--ed-' + tone + ')') ??
+            (selection?.highlight ? 'warn' : undefined)} onPick={tone => {
+            if (editor.view.composing) return
+            const chain = editor.chain().focus()
+            if (tone) chain.setHighlight({ color: 'var(--ed-' + tone + ')' }).run()
+            else chain.unsetHighlight().run()
+            setPanel(undefined)
+          }} />
+        </>}
         {panel === 'link' && <>
           <div className="ed-field"><Link2 size={14} />
             <input autoFocus aria-label="链接地址" value={link} placeholder="https:// 或 mailto:"
+              spellCheck={false} aria-invalid={!!link && !isExternalEditorLink(link.trim())}
+              onFocus={event => event.currentTarget.select()}
               onChange={event => setLink(event.target.value)}
               onKeyDown={event => {
                 if (!isComposing(event.nativeEvent) && event.key === 'Enter') {
@@ -139,9 +159,9 @@ export function SelectionBubbleToolbar({ editor }: { editor: Editor }) {
               editor.chain().focus().unsetLink().run()
               setPanel(undefined)
             }} />}
-            <ToolButton label="确认链接" disabled={!isEditorLink(link.trim())} icon={Check} onClick={applyLink} />
+            <ToolButton label="确认链接" disabled={!isExternalEditorLink(link.trim())} icon={Check} onClick={applyLink} />
           </div>
-          {link && !isEditorLink(link.trim()) && <div className="ed-error">请输入完整的网址或邮件地址</div>}
+          {link && !isExternalEditorLink(link.trim()) && <div className="ed-error">请输入完整的网址或邮件地址</div>}
         </>}
       </motion.div>}
     </AnimatePresence>

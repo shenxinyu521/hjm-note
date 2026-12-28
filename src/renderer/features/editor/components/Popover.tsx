@@ -16,14 +16,15 @@ interface PopoverProps {
   label: string
   children: ReactNode
   onDismiss: () => void
-  focusFirst?: boolean
+  focusFirst?: boolean | string
+  returnFocus?: HTMLElement
   role?: 'dialog' | 'toolbar' | 'listbox' | 'menu'
   id?: string
 }
 
 /** A fixed portal keeps controls outside both contenteditable and scrolling panes. */
 export function Popover({ anchor, placement = 'bottom-start', children, className = '', label,
-  onDismiss, focusFirst, role = 'dialog', id }: PopoverProps) {
+  onDismiss, focusFirst, returnFocus, role = 'dialog', id }: PopoverProps) {
   const reduced = useReducedMotion()
   const { refs, floatingStyles, middlewareData, isPositioned } = useFloating({
     open: !!anchor, placement, strategy: 'fixed', whileElementsMounted: autoUpdate,
@@ -49,7 +50,7 @@ export function Popover({ anchor, placement = 'bottom-start', children, classNam
       if (isComposing(event) || event.key !== 'Escape') return
       event.stopPropagation()
       event.preventDefault()
-      const owner = anchor instanceof Element ? anchor : anchor?.contextElement
+      const owner = returnFocus ?? (anchor instanceof Element ? anchor : anchor?.contextElement)
       if (inside(event.target) && owner instanceof HTMLElement) owner.focus({ preventScroll: true })
       dismiss.current()
     }
@@ -59,10 +60,11 @@ export function Popover({ anchor, placement = 'bottom-start', children, classNam
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('keydown', key, true)
     }
-  }, [anchor, refs])
+  }, [anchor, refs, returnFocus])
   useEffect(() => {
     if (anchor && focusFirst && isPositioned) {
-      refs.floating.current?.querySelector<HTMLElement>('input,textarea,button:not(:disabled)')?.focus({ preventScroll: true })
+      const selector = typeof focusFirst === 'string' ? focusFirst : 'input,textarea,button:not(:disabled)'
+      refs.floating.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
     }
   }, [!!anchor, focusFirst, isPositioned, refs])
   const owner = anchor instanceof Element ? anchor : anchor?.contextElement
@@ -81,10 +83,14 @@ export function Popover({ anchor, placement = 'bottom-start', children, classNam
           }}
           onKeyDown={event => {
             event.stopPropagation()
-            if (isComposing(event.nativeEvent) || !['ArrowDown', 'ArrowUp'].includes(event.key) ||
-              !(event.target instanceof HTMLButtonElement)) return
-            const items = [...event.currentTarget.querySelectorAll('button:not(:disabled)')]
-            const next = items[(items.indexOf(event.target) + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length]
+            if (isComposing(event.nativeEvent) || !(event.target instanceof HTMLButtonElement)) return
+            const group = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+              ? event.target.closest('.ed-swatches, .ed-link-actions')
+              : event.key === 'ArrowUp' || event.key === 'ArrowDown' ? event.currentTarget : null
+            if (!group) return
+            const items = [...group.querySelectorAll('button:not(:disabled)')]
+            const delta = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1
+            const next = items[(items.indexOf(event.target) + delta + items.length) % items.length]
             if (next instanceof HTMLElement) {
               event.preventDefault()
               next.focus()

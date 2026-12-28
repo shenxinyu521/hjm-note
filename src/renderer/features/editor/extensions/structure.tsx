@@ -18,7 +18,7 @@ function Callout({ editor, node, updateAttributes }: ReactNodeViewProps) {
   const editable = useEditorState({ editor, selector: ({ editor }) => editor.isEditable })
   const tone = tones.find(item => item[0] === node.attrs.tone) ?? tones[0]
   const Icon = icons[Object.hasOwn(icons, node.attrs.icon) ? node.attrs.icon as keyof typeof icons : tone[2]]
-  return <NodeViewWrapper className="ed-card ed-callout" data-tone={tone[0]}>
+  return <NodeViewWrapper className="ed-card ed-callout" data-tone={tone[0]} data-bg-tone={node.attrs.bgTone}>
     <div contentEditable={false}>
       <ToolButton label="提示块样式" icon={Icon} aria-expanded={!!picker} disabled={!editable}
         onClick={event => setPicker(picker ? null : event.currentTarget)} />
@@ -71,7 +71,7 @@ function Toggle({ editor, node, getPos, updateAttributes }: ReactNodeViewProps) 
     if (!editable) setReadingOpen(value)
     else if (node.attrs.collapsed === value) updateAttributes({ collapsed: !value })
   }
-  return <NodeViewWrapper className="ed-card ed-toggle">
+  return <NodeViewWrapper className="ed-card ed-toggle" data-bg-tone={node.attrs.bgTone}>
     <div className="ed-toggle-line" contentEditable={false}>
       <button className="ed-tool" type="button" aria-expanded={open} aria-label={open ? '收起内容' : '展开内容'}
         onClick={() => change(!open)}>

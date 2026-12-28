@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { EditorContent, useEditor, type AnyExtension, type Editor } from '@tiptap/react'
+import type { EditorState } from '@tiptap/pm/state'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { X } from 'lucide-react'
 import {
@@ -7,7 +8,11 @@ import {
   type SaveAssetInput, type SaveRichDocumentInput
 } from '../../../shared/contracts/editor'
 import { SPRING_SNAPPY } from '../../motion'
+import { canDuplicateWithShortcut, copyEditorMarkdown, duplicateBlock, markdownCopyResult } from './blockActions'
+import { handleEditorPaste, inSourceBlock, plainSlice } from './clipboard'
+import { isExternalEditorLink } from './markdownPaste'
 import { BlockHandleGutter } from './components/BlockHandleGutter'
+import { LinkHoverPopover } from './components/LinkHoverPopover'
 import { isComposing, ToolButton } from './components/Popover'
 import { SelectionBubbleToolbar } from './components/SelectionBubbleToolbar'
 import { SlashCommandMenu } from './components/SlashCommandMenu'
@@ -22,6 +27,7 @@ import './editor.css'
 
 export interface BlockEditorHandle {
   openFind: (replace?: boolean) => boolean
+  copyAsMarkdown: () => Promise<boolean>
 }
 
 export interface BlockEditorProps {
@@ -45,7 +51,19 @@ export interface BlockEditorProps {
   scrollToBlockId?: string | null
   /** Integration hooks for the shell palette and the four M0 welcome links. */
   onEditorReady?: (editor: Editor | null) => void
+  onOpenExternalUrl?: (url: string) => void
   onGuideAction?: (action: 'new' | 'palette' | 'search' | 'switcher') => void
+}
+
+// The workspace reserves Mod-D in window capture. Register before it, but
+// claim only events sent to a mounted editor's own contenteditable root.
+const duplicateHandlers = new WeakMap<EventTarget, (event: KeyboardEvent) => boolean>()
+function captureDuplicate(event: KeyboardEvent) {
+  if (event.target && !event.defaultPrevented) duplicateHandlers.get(event.target)?.(event)
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', captureDuplicate, true)
+  if (import.meta.hot) import.meta.hot.dispose(() => window.removeEventListener('keydown', captureDuplicate, true))
 }
 
 export function BlockEditor(props: BlockEditorProps) {
@@ -62,7 +80,9 @@ function EditorSession(props: BlockEditorProps) {
     : !!props.fallbackMarkdown))
   const invalid = useRef(false)
   const composing = useRef(false)
+  const pendingPlainPaste = useRef<{ state: EditorState }>(undefined)
   const [notice, setNotice] = useState<string | null>(null)
+  const [copyNotice, setCopyNotice] = useState<string>()
   const reduced = useReducedMotion()
   const file = useRef<HTMLInputElement>(null)
   const session = useDocumentSession(props)
@@ -73,6 +93,35 @@ function EditorSession(props: BlockEditorProps) {
     void uploadImages(editor, selected, session.callbacks.current.onUploadAsset, setNotice, pos)
     return true
   }
+  // macOS Electron can send Mod-Shift-V without the corresponding paste
+  // event. Let a native paste win, then fall back only for the same caret.
+  function requestPlainPaste(state: EditorState) {
+    const request = { state }
+    pendingPlainPaste.current = request
+    const current = () => pendingPlainPaste.current === request && !editor.isDestroyed && editor.isEditable &&
+      !composing.current && !editor.view.composing && editor.view.hasFocus() &&
+      state.doc === editor.state.doc && state.selection.eq(editor.state.selection)
+    window.setTimeout(async () => {
+      try {
+        if (!current()) return
+        const text = await navigator.clipboard.readText()
+        if (current()) handleEditorPaste(editor, text, '', true)
+      } catch {
+        if (current()) setNotice('无法读取剪贴板，请检查粘贴权限')
+      } finally {
+        if (pendingPlainPaste.current === request) pendingPlainPaste.current = undefined
+      }
+    }, 0)
+  }
+  function duplicateKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey ||
+      (event.code !== 'KeyD' && event.key.toLowerCase() !== 'd') || isComposing(event) || composing.current ||
+      !editor.isEditable || editor.view.composing || !canDuplicateWithShortcut(editor.state)) return false
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) duplicateBlock(editor)
+    return true
+  }
   const editor = useEditor({
     content, extensions, editable, enableContentCheck: true, shouldRerenderOnTransaction: false,
     editorProps: {
@@ -81,7 +130,7 @@ function EditorSession(props: BlockEditorProps) {
         'aria-multiline': 'true', spellcheck: 'false'
       },
       handleDOMEvents: {
-        compositionstart() { composing.current = true; return false },
+        compositionstart() { pendingPlainPaste.current = undefined; composing.current = true; return false },
         compositionend() { composing.current = false; return false },
         keydown(view, event) {
           // Returning true from handleDOMEvents bypasses the PM keymaps without
@@ -90,6 +139,10 @@ function EditorSession(props: BlockEditorProps) {
             event.stopPropagation()
             return true
           }
+          pendingPlainPaste.current = undefined
+          if (duplicateKey(event)) return true
+          if (view.editable && (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey &&
+            (event.code === 'KeyV' || event.key.toLowerCase() === 'v')) requestPlainPaste(view.state)
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && !event.shiftKey) void session.flush()
           return false
         },
@@ -102,11 +155,29 @@ function EditorSession(props: BlockEditorProps) {
             session.callbacks.current.onGuideAction?.(action)
             return true
           }
-          if (editor.isEditable && !event.metaKey && !event.ctrlKey) event.preventDefault()
-          return false
+          event.preventDefault()
+          if ((!editor.isEditable || event.metaKey || event.ctrlKey) && isExternalEditorLink(href)) {
+            const open = session.callbacks.current.onOpenExternalUrl
+            if (open) open(href)
+            else window.open(href, '_blank', 'noopener')
+          }
+          return true
         }
       },
-      handlePaste: (_, event) => images(event.clipboardData?.files),
+      // The default text parser collapses runs of blank lines. Preserve them
+      // even for ordinary prose that continues through the native paste path.
+      clipboardTextParser: (text, context, plain, view) =>
+        plainSlice(view.state, text, plain ? undefined : context.marks()),
+      handlePaste(view, event, slice, forcedPlain): boolean {
+        const plainOnly = forcedPlain || !!pendingPlainPaste.current
+        pendingPlainPaste.current = undefined
+        const data = event.clipboardData
+        if (!data || composing.current || view.composing || !view.editable) return false
+        if (images(data.files)) return true
+        const plain = data.getData('text/plain') || data.getData('text/markdown') ||
+          (plainOnly || inSourceBlock(view.state.selection) ? slice.content.textBetween(0, slice.content.size, '\n', '\n') : '')
+        return handleEditorPaste(editor, plain, data.getData('text/html'), plainOnly)
+      },
       handleDrop(view, event, _, moved) {
         if (moved) return false
         const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
@@ -123,7 +194,7 @@ function EditorSession(props: BlockEditorProps) {
       if (!invalid.current && transaction.docChanged) session.update(editor, editor.isEditable)
     },
     onSelectionUpdate: ({ editor }) => session.selection(editor),
-    onBlur: () => { void session.flush() }
+    onBlur: () => { pendingPlainPaste.current = undefined; void session.flush() }
   }, [props.docId])
   useLayoutEffect(() => {
     editor.setEditable(editable && !invalid.current)
@@ -136,11 +207,28 @@ function EditorSession(props: BlockEditorProps) {
   }, [editor, editable])
   useLayoutEffect(() => {
     if (invalid.current) return
+    const dom = editor.view.dom
+    let timeout: number
+    function copied(event: Event) {
+      if (!(event instanceof CustomEvent)) return
+      setCopyNotice(event.detail ? '已复制为 Markdown' : '复制失败，请重试')
+      window.clearTimeout(timeout)
+      timeout = window.setTimeout(() => setCopyNotice(undefined), 1600)
+    }
+    duplicateHandlers.set(dom, duplicateKey)
+    dom.addEventListener(markdownCopyResult, copied)
     session.callbacks.current.onEditorReady?.(editor)
-    return () => session.callbacks.current.onEditorReady?.(null)
+    return () => {
+      window.clearTimeout(timeout)
+      pendingPlainPaste.current = undefined
+      duplicateHandlers.delete(dom)
+      dom.removeEventListener(markdownCopyResult, copied)
+      session.callbacks.current.onEditorReady?.(null)
+    }
   }, [editor])
   useImperativeHandle(props.ref, () => ({
-    openFind: replace => !invalid.current && openFind(editor, replace, props.onRequestEdit)
+    openFind: replace => !invalid.current && openFind(editor, replace, props.onRequestEdit),
+    copyAsMarkdown: () => invalid.current ? Promise.resolve(false) : copyEditorMarkdown(editor, 'document')
   }), [editor, props.onRequestEdit])
   useLayoutEffect(() => {
     const enabled = props.typewriterMode ?? false
@@ -174,6 +262,7 @@ function EditorSession(props: BlockEditorProps) {
 
   return <div className="hjm-editor" data-editable={editable}>
     <EditorContent editor={editor} />
+    <LinkHoverPopover editor={editor} onOpenExternalUrl={props.onOpenExternalUrl} />
     <FindReplaceBar editor={editor} onRequestEdit={props.onRequestEdit} />
     {editable && <>
       <input ref={file} type="file" accept={imageTypes} multiple hidden aria-label="选择本地图片"
@@ -184,12 +273,12 @@ function EditorSession(props: BlockEditorProps) {
       <TableToolbar editor={editor} />
     </>}
     <AnimatePresence>
-      {(notice || session.failed) && <motion.div role="status" className="ed-notice"
+      {(notice || copyNotice || session.failed) && <motion.div role="status" className="ed-notice"
         initial={{ opacity: 0, y: reduced ? 0 : 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
         transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
         {session.failed ? <>保存失败，修改仍在编辑器中
           <button className="ed-text-btn" onClick={() => void session.flush()}>重试</button></> :
-          <>{notice}<ToolButton icon={X} label="关闭提示" onClick={() => setNotice(null)} /></>}
+          notice ? <>{notice}<ToolButton icon={X} label="关闭提示" onClick={() => setNotice(null)} /></> : copyNotice}
       </motion.div>}
     </AnimatePresence>
   </div>

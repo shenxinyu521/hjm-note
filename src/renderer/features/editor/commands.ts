@@ -1,13 +1,16 @@
 import type { Editor, Range } from '@tiptap/react'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { uuidv7 } from '../../../shared/ids'
+import { copyEditorMarkdown, currentBlockPos, duplicateBlock } from './blockActions'
+import { tonedBlocks } from './extensions/ToneExtensions'
 import { preserveBlockId } from './extensions/BlockIdExtension'
 import { openFind } from './extensions/FindReplaceExtension'
 import { createTocBlock } from './extensions/TocBlockExtension'
 import { toggleTypewriter } from './extensions/TypewriterExtension'
-import { CodeXml, Columns2, Columns3, Columns4, Database, Focus, Heading1, Heading2, Heading3, ImagePlus, Lightbulb,
-  List, ListChecks, ListOrdered, ListTree, Minus, Pilcrow, Quote, Radical, Replace, Search, Sigma,
-  SquareChevronRight, Table, Waypoints, type LucideIcon } from 'lucide-react'
+import { ClipboardCopy, CodeXml, Columns2, Columns3, Columns4, Copy, Database, FileCode2, Focus, Heading1, Heading2,
+  Heading3, Highlighter, ImagePlus, Lightbulb, Link2, List, ListChecks, ListOrdered, ListTree, Minus, PaintBucket,
+  Pilcrow, Quote, Radical, Replace, Search, Sigma, SquareChevronRight, Table, Waypoints, WrapText, type LucideIcon
+} from 'lucide-react'
 
 export const editorCommands = [
   ['paragraph', '正文', Pilcrow, 'text paragraph zw', '⌥⌘0', '常用'],
@@ -32,6 +35,14 @@ export const editorCommands = [
   ['database', '嵌入数据库', Database, 'database 数据库 嵌入视图', '/database', '插入'],
   ['image', '图片', ImagePlus, '上传 image photo tp', '/image', '插入'],
   ['toc', '文章目录', ListTree, 'toc outline mulu 目录', '/toc', '插入'],
+  ['duplicateBlock', '创建块副本', Copy, 'duplicate clone 复制块', '⌘D', '写作'],
+  ['copyBlockMarkdown', '复制当前块为 Markdown', ClipboardCopy, 'copy block md', '', '写作'],
+  ['copyDocumentMarkdown', '复制整篇为 Markdown', FileCode2, 'copy document md 文档', '', '写作'],
+  ['textTone', '文字颜色与高亮', Highlighter, 'text color highlight 选区', '⌥F10', '写作'],
+  ['blockTone', '设置块底色', PaintBucket, 'background color 背景色', '⌥F10', '写作'],
+  ['editLink', '添加或编辑链接', Link2, 'link url 超链接', '', '写作'],
+  ['showLineNumbers', '切换代码块行号', ListOrdered, 'code line numbers', '', '写作'],
+  ['wrapLines', '切换代码块自动换行', WrapText, 'code wrap lines', '', '写作'],
   ['find', '文档内查找', Search, 'find search chazhao', '⌘F', '写作'],
   ['replace', '查找并替换', Replace, 'find replace tihuan', '⌘⌥F', '写作'],
   ['typewriter', '切换打字机聚光灯', Focus, 'typewriter spotlight 聚焦', '⌘⌥T', '写作']
@@ -57,11 +68,38 @@ export function filterCommands(query: string) {
   })
 }
 
+export const panelRequest = 'hjm:editor-panel'
+
 /** Shared by slash, the two turn-into menus and the host command palette. */
 export function runEditorCommand(editor: Editor, key: EditorCommand, range?: Range, pickImage?: () => void) {
   if (key === 'find' || key === 'replace') return openFind(editor, key === 'replace')
   if (key === 'typewriter') return toggleTypewriter(editor)
   if (!editor.isEditable || editor.view.composing) return false
+  if (key === 'duplicateBlock') return duplicateBlock(editor)
+  if (key === 'copyBlockMarkdown' || key === 'copyDocumentMarkdown') {
+    void copyEditorMarkdown(editor, key === 'copyBlockMarkdown' ? 'block' : 'document')
+    return editor.commands.focus(undefined, { scrollIntoView: false })
+  }
+  if (key === 'textTone' || key === 'blockTone' || key === 'editLink') {
+    if (key === 'blockTone') {
+      const node = editor.state.doc.nodeAt(currentBlockPos(editor.state))
+      if (!node || !tonedBlocks.includes(node.type.name)) return false
+    } else if (editor.state.selection.empty) {
+      if (key !== 'editLink' || !editor.isActive('link')) return false
+      editor.commands.extendMarkRange('link')
+    }
+    // Let the palette release its focus trap before focusing the editor's portal.
+    requestAnimationFrame(() => {
+      if (!editor.isDestroyed && editor.isEditable && !editor.view.composing) {
+        editor.view.dom.dispatchEvent(new CustomEvent(panelRequest, { detail: key }))
+      }
+    })
+    return true
+  }
+  if (key === 'showLineNumbers' || key === 'wrapLines') {
+    if (!editor.isActive('codeBlock')) return false
+    return editor.chain().focus().updateAttributes('codeBlock', { [key]: !editor.getAttributes('codeBlock')[key] }).run()
+  }
   const chain = editor.chain().focus()
   const { selection } = editor.state
   const { $from } = selection
