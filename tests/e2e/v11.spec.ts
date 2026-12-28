@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import { changelogEntries } from '../../src/shared/changelog'
 import { localDateKey } from '../../src/shared/text'
 import { dayOffset } from '../../src/renderer/features/workbench/calendar'
 import { body, command, modifier, saved, studio, test, title, welcome } from './desktop'
@@ -365,8 +366,8 @@ test('find and replace, typewriter focus, art cover, sharing and release notes w
   await share.getByRole('button', { name: '关闭分享' }).click()
   await expect(share).toHaveCount(0)
   await command(page, '查看更新日志')
-  await expect(page.getByRole('dialog')).toContainText('1.1.0')
-  await expect(page.getByRole('dialog')).toContainText('今日记录')
+  await expect(page.getByRole('dialog')).toContainText(changelogEntries[0]!.version)
+  await expect(page.getByRole('dialog')).toContainText(changelogEntries[0]!.title)
 })
 
 test('a typed Markdown task appears in the inbox and toggling it updates the original block', async ({ desktop }) => {
@@ -592,7 +593,7 @@ test('native menus reach the active workspace and reopen the macOS changelog fro
   const reopened = await created
   reopened.on('pageerror', error => errors.push(error.message))
   reopened.on('console', event => { if (event.type() === 'error') errors.push(event.text()) })
-  await expect(reopened.getByRole('dialog', { name: /更新日志/ })).toContainText('v1.1.0')
+  await expect(reopened.getByRole('dialog', { name: /更新日志/ })).toContainText(`v${changelogEntries[0]!.version}`)
   await expect(reopened.getByRole('textbox', { name: '文件夹名称', includeHidden: true })).toHaveValue('海岸线')
 })
 
