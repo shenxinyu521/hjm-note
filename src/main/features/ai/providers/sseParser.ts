@@ -1,13 +1,30 @@
 import { z } from 'zod'
-import type { AiCloudQuota } from '../../../../shared/contracts/ai'
+import type { AiCloudQuota, AiTokenUsage, CloudAiToolCallDelta } from '../../../../shared/contracts/ai'
 
-export type StreamProtocol = 'openai' | 'anthropic' | 'cloud' | 'ollama'
-export type TextStream = AsyncGenerator<string, { quota?: AiCloudQuota }, void>
+export type StreamProtocol = 'openai' | 'anthropic' | 'cloud'
+export interface StreamResult { quota?: AiCloudQuota; usage?: AiTokenUsage }
+export type TextStream = AsyncGenerator<string, StreamResult, void>
+export type AiStream = AsyncGenerator<string | CloudAiToolCallDelta, StreamResult, void>
 type Body = NonNullable<Response['body']>
 const maxFrameLength = 1_048_576
+const count = z.int().nonnegative()
 export const cloudQuotaSchema = z.object({
-  enabled: z.boolean(), usedToday: z.int().nonnegative(), dailyLimit: z.int().nonnegative(), model: z.string()
+  enabled: z.boolean(), usedToday: count, dailyLimit: count, model: z.string(),
+  dailyTokenLimit: count.optional(), usedTokensToday: count.optional(), inputTokensToday: count.optional(),
+  outputTokensToday: count.optional(), bonusTokens: count.optional(), unlimited: z.boolean().optional(),
+  outputTokenWeight: z.number().nonnegative().optional(), maxStepsPerRun: count.optional(),
+  estimatedCostCnyToday: z.number().nonnegative().optional()
 })
+export const tokenUsageSchema = z.object({
+  inputTokens: count, outputTokens: count, totalTokens: count,
+  billedTokens: count.optional(), estimated: z.boolean().optional()
+})
+const cloudDone = z.object({ usage: tokenUsageSchema.optional(), quota: cloudQuotaSchema.optional() })
+const toolDelta = z.object({
+  index: count.max(31), id: z.string().max(128).optional(),
+  name: z.string().max(128).optional(), argumentsDelta: z.string().max(64_000).optional()
+})
+const openAiUsage = z.object({ prompt_tokens: count, completion_tokens: count, total_tokens: count.optional() })
 
 /** Only messages written locally may cross the process boundary. */
 export class AiStreamError extends Error {}
@@ -97,59 +114,73 @@ function parseObject(data: string) {
   return value
 }
 
-export async function* parseNdjson(body: Body, signal?: AbortSignal) {
-  for await (const line of lines(body, signal)) {
-    if (line.trim()) yield parseObject(line)
-  }
+export const visionUnsupported = '当前所选模型不支持图片识别，请切换支持视觉的模型（如 GPT-4o / Claude / Qwen-VL）后重试'
+
+export function isVisionError(error: unknown) {
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  return /(?:image[_ ]?url|image[s]?|vision|multimodal|图[像片]|视觉|多模态)/i.test(text) &&
+    /(?:not (?:supported|support|allow|accept|enabled|available)|unsupported|only support|cannot|invalid content type|不支持|无法|不具备|仅支持)/i.test(text)
 }
 
-function reportedError(): never {
+function reportedError(error: unknown): never {
+  if (isVisionError(record(error) ? error.message : error)) throw new AiStreamError(visionUnsupported)
   throw new AiStreamError('模型服务中断了生成，请检查所选模型或稍后重试')
 }
 
-export async function* parseAiStream(body: Body, protocol: StreamProtocol, signal?: AbortSignal): TextStream {
-  if (protocol === 'ollama') {
-    for await (const item of parseNdjson(body, signal)) {
-      if (item.error) reportedError()
-      if (record(item.message) && typeof item.message.content === 'string' && item.message.content) {
-        yield item.message.content
-      }
+export async function* parseAiStream(body: Body, protocol: StreamProtocol, signal?: AbortSignal): AiStream {
+  let finished = false
+  const result: StreamResult = {}
+  let inputTokens: number | undefined
+  for await (const { event, data } of parseSse(body, signal)) {
+    if (event === 'error') reportedError(data)
+    if (event === 'ping' || !data.trim()) continue
+    if (protocol === 'openai' && data.trim() === '[DONE]') return result
+    const item = parseObject(data)
+    if (item.error || item.type === 'error') reportedError(item.error)
+    if (protocol === 'cloud') {
+      if (typeof item.delta === 'string' && item.delta) yield item.delta
       signal?.throwIfAborted()
-      if (item.done === true) return {}
-    }
-  } else {
-    let finished = false
-    for await (const { event, data } of parseSse(body, signal)) {
-      if (event === 'error') reportedError()
-      if (event === 'ping' || !data.trim()) continue
-      if (protocol === 'openai' && data.trim() === '[DONE]') return {}
-      const item = parseObject(data)
-      if (item.error || item.type === 'error') reportedError()
-      if (protocol === 'cloud') {
-        if (typeof item.delta === 'string' && item.delta) yield item.delta
+      if (item.toolCallDelta !== undefined) {
+        const parsed = toolDelta.safeParse(item.toolCallDelta)
+        if (!parsed.success) invalidFrame()
+        yield parsed.data
         signal?.throwIfAborted()
-        if (item.done === true) {
-          if (item.quota === undefined) return {}
-          const quota = cloudQuotaSchema.safeParse(item.quota)
-          if (!quota.success) invalidFrame()
-          return { quota: quota.data }
-        }
-      } else if (protocol === 'anthropic') {
-        const type = item.type ?? event
-        if (type === 'message_stop') return {}
-        if (type === 'content_block_delta' && record(item.delta) &&
-            typeof item.delta.text === 'string' && item.delta.text) yield item.delta.text
-      } else {
-        const choice: unknown = Array.isArray(item.choices) ? item.choices[0] : undefined
-        if (!record(choice)) continue
-        if (record(choice.delta) && typeof choice.delta.content === 'string' && choice.delta.content) {
-          yield choice.delta.content
-        }
-        if (choice.finish_reason) finished = true
       }
+      if (item.done === true) {
+        const parsed = cloudDone.safeParse(item)
+        if (!parsed.success) invalidFrame()
+        return parsed.data
+      }
+    } else if (protocol === 'anthropic') {
+      const type = item.type ?? event
+      if (type === 'message_stop') return result
+      if (type === 'message_start' && record(item.message) && record(item.message.usage)) {
+        inputTokens = count.safeParse(item.message.usage.input_tokens).data
+      }
+      // Anthropic reports cumulative output, not the increment for this delta.
+      if (type === 'message_delta' && record(item.usage) && inputTokens !== undefined) {
+        const outputTokens = count.safeParse(item.usage.output_tokens).data
+        if (outputTokens !== undefined) result.usage = { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens }
+      }
+      if (type === 'content_block_delta' && record(item.delta) &&
+          typeof item.delta.text === 'string' && item.delta.text) yield item.delta.text
+    } else {
+      // The usage trailer normally has choices: [] and follows finish_reason.
+      if (item.usage != null) {
+        const usage = openAiUsage.safeParse(item.usage)
+        if (usage.success) {
+          const { prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens } = usage.data
+          result.usage = { inputTokens, outputTokens, totalTokens: total_tokens ?? inputTokens + outputTokens }
+        }
+      }
+      const choice: unknown = Array.isArray(item.choices) ? item.choices[0] : undefined
+      if (!record(choice)) continue
+      if (record(choice.delta) && typeof choice.delta.content === 'string' && choice.delta.content) {
+        yield choice.delta.content
+      }
+      if (choice.finish_reason) finished = true
     }
-    if (finished) return {}
   }
-  // Never mark a broken connection as a successful replacement for the user's selection.
+  if (finished) return result
   throw new AiStreamError('生成意外中断，请检查连接后重试')
 }

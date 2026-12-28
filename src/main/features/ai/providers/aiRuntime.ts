@@ -1,13 +1,13 @@
 import {
-  aiInlineRequestSchema, type AiChatMessage, type AiCloudQuota, type AiInlineRequest, type AiStreamEvent,
-  type UpdateAiSettingsInput
+  aiInlineRequestSchema, type AiChatMessage, type AiInlineRequest, type AiStreamEvent,
+  type AiTokenUsage, type OllamaModelInfo, type UpdateAiSettingsInput
 } from '../../../../shared/contracts/ai'
 import type { SecretCipher } from './aiKeyVault'
 import { AiSettingsStore, type AiPreferences } from './aiSettingsStore'
 import { buildInlineMessages } from './inlinePrompts'
 import { AiStreamError, type TextStream } from './sseParser'
 import {
-  abortable, fetchCloudQuota, listOllamaModels, loginRequired, safeAiError, streamProvider,
+  abortable, fetchCloudQuota, loginRequired, safeAiError, streamProvider,
   testProviderConnection, type CloudAuth, type ProviderOptions, type TransportOptions
 } from './streamProviders'
 
@@ -15,7 +15,7 @@ export interface AiTextStreamer {
   streamChat(
     messages: AiChatMessage[],
     options?: { temperature?: number; maxTokens?: number; signal?: AbortSignal }
-  ): AsyncGenerator<string, { quota?: AiCloudQuota }, void>
+  ): TextStream
   completeChat(
     messages: AiChatMessage[],
     options?: { temperature?: number; maxTokens?: number; signal?: AbortSignal }
@@ -30,6 +30,7 @@ export interface AiRuntimeOptions extends Omit<TransportOptions, 'signal'> {
   cipher?: SecretCipher
   getCloudAuth?: () => Promise<CloudAuth | null>
   emit?: Emit
+  onUsageRecorded?: (usage: AiTokenUsage) => void | Promise<void>
 }
 
 /** One runtime per open vault. Call dispose before switching vaults. */
@@ -51,9 +52,9 @@ export class AiRuntime implements AiTextStreamer {
     return updated
   }
 
-  private enabledSettings() {
+  private async enabledSettings() {
     let settings: AiPreferences
-    try { settings = this.store.read() }
+    try { settings = await this.store.resolvePreferences() }
     catch { throw new AiStreamError('无法读取 AI 设置，请检查知识库配置') }
     if (!settings.enabled) throw new AiStreamError('AI 知识副驾驶已关闭，请先在偏好设置中开启')
     return settings
@@ -83,14 +84,10 @@ export class AiRuntime implements AiTextStreamer {
     throw new AiStreamError(loginRequired)
   }
 
-  private async provider(settings: AiPreferences, signal?: AbortSignal): Promise<ProviderOptions> {
-    const transport = this.transport(signal)
+  private async provider(settings: AiPreferences, transport: TransportOptions & { signal: AbortSignal }): Promise<ProviderOptions> {
+    transport.signal.throwIfAborted()
     const { provider } = settings
     if (provider === 'cloud') return { ...transport, provider, ...await this.cloudAuth(transport.signal) }
-    if (provider === 'ollama') {
-      if (!settings.ollamaModel) throw new AiStreamError('请先在设置中选择 Ollama 模型')
-      return { ...transport, provider, baseUrl: settings.ollamaBaseUrl, model: settings.ollamaModel }
-    }
     if (!settings.byokModel) throw new AiStreamError('请先在设置中填写模型名称')
     const baseUrl = settings.byokBaseUrl
     const key = await abortable(this.store.getProviderKey(baseUrl), transport.signal).catch(() => {
@@ -102,20 +99,29 @@ export class AiRuntime implements AiTextStreamer {
   }
 
   async getCloudQuota(signal?: AbortSignal) {
-    this.enabledSettings()
     const transport = this.transport(signal)
+    await abortable(this.enabledSettings(), transport.signal)
     return fetchCloudQuota({ ...transport, ...await this.cloudAuth(transport.signal) })
   }
 
-  async listOllamaModels(baseUrl?: string, signal?: AbortSignal) {
-    const settings = this.enabledSettings()
-    return listOllamaModels({ ...this.transport(signal), baseUrl: baseUrl ?? settings.ollamaBaseUrl })
+  /** @deprecated v1.4 仅保留旧版 IPC 签名。 */
+  async listOllamaModels(_baseUrl?: string, _signal?: AbortSignal): Promise<OllamaModelInfo[]> {
+    return []
+  }
+
+  /** Main process only. The result contains credentials and must never cross IPC. */
+  async resolveModelProvider(signal?: AbortSignal) {
+    // Capture this generation of the vault lifetime before awaiting migration or a Keychain prompt.
+    const transport = this.transport(signal)
+    const settings = await abortable(this.enabledSettings(), transport.signal)
+    return { settings, provider: await this.provider(settings, transport) }
   }
 
   async testConnection(signal?: AbortSignal) {
     const start = performance.now()
     try {
-      const result = await testProviderConnection(await this.provider(this.enabledSettings(), signal))
+      const { provider } = await this.resolveModelProvider(signal)
+      const result = await testProviderConnection(provider)
       return { ...result, latencyMs: Math.round(performance.now() - start) }
     } catch (error) {
       signal?.throwIfAborted()
@@ -124,8 +130,7 @@ export class AiRuntime implements AiTextStreamer {
   }
 
   async *streamChat(messages: AiChatMessage[], options: ChatOptions = {}): TextStream {
-    const settings = this.enabledSettings()
-    const provider = await this.provider(settings, options.signal)
+    const { settings, provider } = await this.resolveModelProvider(options.signal)
     const style = settings.customSystemPrompt.trim()
     let prompt = messages
     if (style) {
@@ -135,9 +140,14 @@ export class AiRuntime implements AiTextStreamer {
         ? [{ role: 'system', content: first.content + '\n\n' + preference }, ...messages.slice(1)]
         : [{ role: 'system', content: preference }, ...messages]
     }
-    return yield* streamProvider({
+    const result = yield* streamProvider({
       ...provider, messages: prompt, temperature: options.temperature ?? settings.temperature, maxTokens: options.maxTokens
     })
+    if (result.usage) {
+      // Do not discard a completed edit if the local usage ledger is unavailable.
+      try { await this.options.onUsageRecorded?.(result.usage) } catch { /* best effort */ }
+    }
+    return result
   }
 
   async completeChat(messages: AiChatMessage[], options: ChatOptions = {}): Promise<string> {
