@@ -27,6 +27,12 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@floating-ui/react": "^0.27.20",
+    "@langchain/anthropic": "1.6.12",
+    "@langchain/core": "1.5.7",
+    "@langchain/langgraph": "1.8.2",
+    "@langchain/langgraph-checkpoint": "^1.2.3",
+    "@langchain/mcp-adapters": "2.0.3",
+    "@langchain/openai": "1.9.1",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-dropdown-menu": "^2.1.16",
     "@tanstack/react-table": "^9.3.7",
@@ -59,7 +65,7 @@
     "motion": "^12.23.24",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "zod": "^4.1.12",
+    "zod": "^4.6.7",
     "zustand": "^5.0.8"
   },
   "optionalDependencies": {

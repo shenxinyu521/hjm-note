@@ -4,6 +4,11 @@ export const DEFAULT_CLOUD_SERVER_URL = 'https://note.sunwell.best'
 export const DEFAULT_STORAGE_QUOTA_BYTES = 500 * 1024 * 1024
 export const DEFAULT_MAX_ASSET_SIZE_BYTES = 25 * 1024 * 1024
 export const DEFAULT_AI_DAILY_QUOTA = 15
+export const DEFAULT_AI_DAILY_TOKEN_QUOTA = 100_000
+export const DEFAULT_AI_OUTPUT_TOKEN_WEIGHT = 1
+export const DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY = 2
+export const DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY = 8
+export const DEFAULT_AI_MAX_STEPS_PER_RUN = 12
 
 export const syncEntityTypes = [
   'document',
@@ -106,6 +111,10 @@ export interface CloudUserProfile {
   storageQuotaBytes: number
   aiDailyUsed: number
   aiDailyQuota: number
+  aiDailyTokenQuota?: number
+  aiDailyTokensUsed?: number
+  aiBonusTokens?: number
+  aiUnlimited?: boolean
   createdAt: number
 }
 
@@ -230,6 +239,11 @@ export interface AdminRuntimeConfig {
   aiUpstreamModel: string
   aiUpstreamApiKeyConfigured: boolean
   aiDefaultDailyQuota: number
+  aiDefaultDailyTokenQuota?: number
+  aiOutputTokenWeight?: number
+  aiInputPricePerMillionCny?: number
+  aiOutputPricePerMillionCny?: number
+  aiMaxStepsPerRun?: number
 }
 
 export const adminUpdateRuntimeConfigSchema = z.strictObject({
@@ -240,8 +254,24 @@ export const adminUpdateRuntimeConfigSchema = z.strictObject({
   aiUpstreamBaseUrl: z.string().trim().max(256).optional(),
   aiUpstreamModel: z.string().trim().max(128).optional(),
   aiUpstreamApiKey: z.string().max(512).optional(),
-  aiDefaultDailyQuota: z.int().min(0).max(10_000).optional()
+  aiDefaultDailyQuota: z.int().min(0).max(10_000).optional(),
+  aiDefaultDailyTokenQuota: z.int().min(0).max(500_000_000).optional(),
+  aiOutputTokenWeight: z.number().min(0.1).max(20).optional(),
+  aiInputPricePerMillionCny: z.number().min(0).max(10_000).optional(),
+  aiOutputPricePerMillionCny: z.number().min(0).max(10_000).optional(),
+  aiMaxStepsPerRun: z.int().min(1).max(30).optional()
 })
+
+export interface AdminTopAiConsumer {
+  userId: string
+  email: string
+  displayName: string
+  inputTokens: number
+  outputTokens: number
+  billedTokens: number
+  estimatedCostCny: number
+  requestCount: number
+}
 
 export interface AdminOverviewStats {
   totalUsers: number
@@ -256,6 +286,15 @@ export interface AdminOverviewStats {
   diskTotalBytes: number | null
   aiRequestsToday: number
   aiRequests7d: number
+  aiInputTokensToday?: number
+  aiOutputTokensToday?: number
+  aiBilledTokensToday?: number
+  aiEstimatedCostCnyToday?: number
+  aiInputTokens7d?: number
+  aiOutputTokens7d?: number
+  aiBilledTokens7d?: number
+  aiEstimatedCostCny7d?: number
+  aiTopConsumers7d?: AdminTopAiConsumer[]
   uptimeSeconds: number
   dbSizeBytes: number
 }
@@ -272,6 +311,13 @@ export interface AdminUserRow {
   storageQuotaBytes: number
   aiDailyUsed: number
   aiDailyQuota: number
+  aiDailyTokenQuota?: number
+  aiDailyTokensUsed?: number
+  aiInputTokensToday?: number
+  aiOutputTokensToday?: number
+  aiBonusTokens?: number
+  aiUnlimited?: boolean
+  aiEstimatedCostCny7d?: number
   lastActiveAt: number | null
   createdAt: number
 }
@@ -280,6 +326,10 @@ export const adminUpdateUserSchema = z.strictObject({
   status: z.enum(userStatuses).optional(),
   storageQuotaBytes: z.int().min(0).max(500 * 1024 * 1024 * 1024).optional(),
   aiDailyQuota: z.int().min(0).max(100_000).optional(),
+  aiDailyTokenQuota: z.int().min(0).max(500_000_000).optional(),
+  aiBonusTokens: z.int().min(0).max(1_000_000_000).optional(),
+  aiBonusTokensDelta: z.int().min(-1_000_000_000).max(1_000_000_000).optional(),
+  aiUnlimited: z.boolean().optional(),
   displayName: displayNameSchema.optional(),
   role: z.enum(userRoles).optional()
 })

@@ -1,7 +1,17 @@
 import { z } from 'zod'
 
+export const activeAiProviderModes = ['cloud', 'byok'] as const
+export type ActiveAiProviderMode = typeof activeAiProviderModes[number]
+
+/** @deprecated 'ollama' is retired in v1.4 and auto-migrated to 'byok' | 'cloud'. */
 export const aiProviderModes = ['cloud', 'byok', 'ollama'] as const
 export type AiProviderMode = typeof aiProviderModes[number]
+
+export const aiTrustModes = ['strict', 'light_trust'] as const
+export type AiTrustMode = typeof aiTrustModes[number]
+
+export const mcpTransportTypes = ['stdio', 'http'] as const
+export type McpTransportType = typeof mcpTransportTypes[number]
 
 export const byokPresets = ['deepseek', 'openai', 'anthropic', 'qwen', 'openrouter', 'custom'] as const
 export type ByokPreset = typeof byokPresets[number]
@@ -56,6 +66,59 @@ const ollamaUrlSchema = z.string().trim().min(1).max(256).refine(value => {
 const safeText = (max: number) =>
   z.string().max(max).refine(value => !value.includes('\0'), '内容不能包含空字符')
 
+const imageDataUrlSchema = z.string().min(22).max(6_000_000).refine(
+  value => /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value),
+  '仅支持 PNG/JPEG/WebP/GIF 图片数据'
+)
+
+export const aiInlinePresetSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/, '预设 ID 格式无效'),
+  label: safeText(32).pipe(z.string().trim().min(1, '请输入指令名称')),
+  prompt: safeText(1_000).pipe(z.string().trim().min(1, '请输入指令提示词'))
+})
+export type AiInlinePreset = z.infer<typeof aiInlinePresetSchema>
+
+export const mcpServerConfigSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/, 'MCP ID 格式无效'),
+  name: safeText(64).pipe(z.string().trim().min(1, '请输入 MCP 服务名称')),
+  enabled: z.boolean().default(true),
+  transport: z.enum(mcpTransportTypes),
+  command: safeText(256).optional(),
+  args: z.array(safeText(256)).max(32).optional(),
+  env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), safeText(1024)).optional(),
+  url: endpointUrlSchema.optional(),
+  headers: z.record(z.string().min(1).max(64), safeText(1024)).optional(),
+  requireApproval: z.boolean().default(true)
+}).superRefine((value, ctx) => {
+  if (value.transport === 'stdio' && !value.command?.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['command'], message: 'stdio 模式必须填写启动命令' })
+  }
+  if (value.transport === 'http' && !value.url?.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['url'], message: 'HTTP 模式必须填写服务地址' })
+  }
+})
+export type McpServerConfig = z.infer<typeof mcpServerConfigSchema>
+
+export interface McpToolInfo {
+  name: string
+  description: string
+  serverId: string
+  serverName: string
+  requireApproval: boolean
+}
+
+export interface McpServerStatus {
+  id: string
+  name: string
+  enabled: boolean
+  transport: McpTransportType
+  connected: boolean
+  toolCount: number
+  tools: McpToolInfo[]
+  error: string | null
+  checkedAt: number
+}
+
 export const updateAiSettingsSchema = z.strictObject({
   enabled: z.boolean().optional(),
   provider: z.enum(aiProviderModes).optional(),
@@ -65,7 +128,11 @@ export const updateAiSettingsSchema = z.strictObject({
   ollamaBaseUrl: ollamaUrlSchema.optional(),
   ollamaModel: safeText(128).optional(),
   temperature: z.number().min(0).max(1.5).optional(),
-  customSystemPrompt: safeText(1000).optional()
+  customSystemPrompt: safeText(1000).optional(),
+  trustMode: z.enum(aiTrustModes).optional(),
+  maxStepsPerRun: z.int().min(2).max(25).optional(),
+  customInlinePresets: z.array(aiInlinePresetSchema).max(20).optional(),
+  mcpServers: z.array(mcpServerConfigSchema).max(20).optional()
 })
 
 export interface AiSettings {
@@ -76,10 +143,23 @@ export interface AiSettings {
   byokModel: string
   byokApiKeyConfigured: boolean
   byokApiKeyHint: string | null
+  /** @deprecated Retired in v1.4. */
   ollamaBaseUrl: string
+  /** @deprecated Retired in v1.4. */
   ollamaModel: string
   temperature: number
   customSystemPrompt: string
+  trustMode?: AiTrustMode
+  maxStepsPerRun?: number
+  customInlinePresets?: AiInlinePreset[]
+  mcpServers?: McpServerConfig[]
+}
+
+export const defaultAgentAiPreferences = {
+  trustMode: 'strict' as AiTrustMode,
+  maxStepsPerRun: 12,
+  customInlinePresets: [] as AiInlinePreset[],
+  mcpServers: [] as McpServerConfig[]
 }
 
 export const defaultAiSettings: AiSettings = {
@@ -96,11 +176,36 @@ export const defaultAiSettings: AiSettings = {
   customSystemPrompt: ''
 }
 
+export interface AiTokenUsage {
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  billedTokens?: number
+  estimated?: boolean
+}
+
+export interface AiLocalUsageStats {
+  inputTokensToday: number
+  outputTokensToday: number
+  totalTokensToday: number
+  totalTokensAllTime: number
+  requestCountToday: number
+}
+
 export interface AiCloudQuota {
   enabled: boolean
   usedToday: number
   dailyLimit: number
   model: string
+  dailyTokenLimit?: number
+  usedTokensToday?: number
+  inputTokensToday?: number
+  outputTokensToday?: number
+  bonusTokens?: number
+  unlimited?: boolean
+  outputTokenWeight?: number
+  maxStepsPerRun?: number
+  estimatedCostCnyToday?: number
 }
 
 export interface OllamaModelInfo {
@@ -109,18 +214,82 @@ export interface OllamaModelInfo {
   modifiedAt: string
 }
 
+export const aiContentPartSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('text'),
+    text: safeText(64_000)
+  }),
+  z.strictObject({
+    type: z.literal('image_url'),
+    image_url: z.strictObject({
+      url: imageDataUrlSchema,
+      detail: z.enum(['auto', 'low', 'high']).optional()
+    })
+  })
+])
+export type AiContentPart = z.infer<typeof aiContentPartSchema>
+
+export const aiToolCallSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  type: z.literal('function'),
+  function: z.strictObject({
+    name: z.string().min(1).max(128),
+    arguments: safeText(64_000)
+  })
+})
+export type AiToolCall = z.infer<typeof aiToolCallSchema>
+
+export const aiToolDefinitionSchema = z.strictObject({
+  type: z.literal('function'),
+  function: z.strictObject({
+    name: z.string().min(1).max(128),
+    description: safeText(2_000).optional(),
+    parameters: z.record(z.string(), z.unknown()).optional()
+  })
+})
+export type AiToolDefinition = z.infer<typeof aiToolDefinitionSchema>
+
 export const aiChatMessageSchema = z.strictObject({
   role: z.enum(['system', 'user', 'assistant']),
-  content: safeText(32_000)
+  content: safeText(64_000)
 })
 export type AiChatMessage = z.infer<typeof aiChatMessageSchema>
 
+export const cloudAiMessageSchema = z.strictObject({
+  role: z.enum(['system', 'user', 'assistant', 'tool']),
+  content: z.union([safeText(64_000), z.array(aiContentPartSchema).min(1).max(12), z.null()]),
+  tool_calls: z.array(aiToolCallSchema).max(32).optional(),
+  tool_call_id: z.string().min(1).max(128).optional(),
+  name: z.string().min(1).max(128).optional()
+})
+export type CloudAiMessage = z.infer<typeof cloudAiMessageSchema>
+
+export const aiToolChoiceSchema = z.union([
+  z.enum(['auto', 'none', 'required']),
+  z.strictObject({
+    type: z.literal('function'),
+    function: z.strictObject({ name: z.string().min(1).max(128) })
+  })
+])
+export type AiToolChoice = z.infer<typeof aiToolChoiceSchema>
+
 export const cloudAiStreamRequestSchema = z.strictObject({
-  messages: z.array(aiChatMessageSchema).min(1).max(30),
+  messages: z.array(cloudAiMessageSchema).min(1).max(80),
+  tools: z.array(aiToolDefinitionSchema).max(64).optional(),
+  tool_choice: aiToolChoiceSchema.optional(),
   temperature: z.number().min(0).max(1.5).optional(),
-  maxTokens: z.int().min(64).max(4096).optional()
+  maxTokens: z.int().min(64).max(16_384).optional(),
+  runId: z.string().min(4).max(128).regex(/^[A-Za-z0-9_-]+$/, '无效的运行 ID').optional(),
+  stepIndex: z.int().min(0).max(30).optional()
 })
 export type CloudAiStreamRequest = z.infer<typeof cloudAiStreamRequestSchema>
+
+export interface CloudAiToolCallDelta {
+  index: number
+  id?: string
+  name?: string
+  argumentsDelta?: string
+}
 
 export const aiRequestIdSchema = z.string().min(4).max(128).regex(/^[A-Za-z0-9_-]+$/, '无效的请求 ID')
 
@@ -175,7 +344,7 @@ export const aiReviewRequestSchema = z.strictObject({
 export type AiStreamEvent =
   | { requestId: string; type: 'delta'; delta: string }
   | { requestId: string; type: 'citations'; citations: VaultCitation[] }
-  | { requestId: string; type: 'done'; fullText: string; quota?: AiCloudQuota }
+  | { requestId: string; type: 'done'; fullText: string; quota?: AiCloudQuota; usage?: AiTokenUsage }
   | { requestId: string; type: 'error'; message: string }
   | { requestId: string; type: 'aborted' }
 
