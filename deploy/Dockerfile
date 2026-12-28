@@ -9,20 +9,13 @@ RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY src/shared/contracts/sync.ts src/shared/contracts/ai.ts ./src/shared/contracts/
 COPY server/package.json server/tsconfig.json ./server/
 COPY server/src/ ./server/src/
-RUN pnpm --dir server run build
+RUN pnpm exec tsc -p server/tsconfig.json
 
-# Track 2 is optional on the server-only branch. Never copy local data or .env files into the image.
-RUN --mount=type=bind,source=server,target=/source,ro \
-    if [ -d /source/admin-ui ]; then \
-      mkdir -p server/admin-ui && \
-      cp /source/admin-ui/index.html /source/admin-ui/vite.config.ts /source/admin-ui/tsconfig.json server/admin-ui/ && \
-      cp -R /source/admin-ui/src server/admin-ui/ && \
-      pnpm exec tsc --noEmit -p server/admin-ui/tsconfig.json && \
-      pnpm exec vite build --config server/admin-ui/vite.config.ts && \
-      test -s server/dist/admin/index.html; \
-    else \
-      echo 'Track 2 sources absent. Building the cloud API without the admin SPA.'; \
-    fi
+COPY server/admin-ui/index.html server/admin-ui/vite.config.ts server/admin-ui/tsconfig.json ./server/admin-ui/
+COPY server/admin-ui/src/ ./server/admin-ui/src/
+RUN pnpm exec tsc --noEmit -p server/admin-ui/tsconfig.json && \
+    pnpm exec vite build --config server/admin-ui/vite.config.ts && \
+    test -s server/dist/admin/index.html
 
 FROM toolchain AS production-deps
 WORKDIR /app
