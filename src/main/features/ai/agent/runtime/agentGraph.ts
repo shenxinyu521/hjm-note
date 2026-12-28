@@ -230,8 +230,27 @@ export function createAgentGraph(options: AgentGraphOptions) {
       const target = tools.find(item => item.name === call.name)
       const writing = !!target && toolBundle.writeTools.includes(target)
       const remote = !!target && remoteTools?.includes(target)
+      const toolLabels: Record<string, string> = {
+        get_vault_overview: '浏览知识库目录',
+        search_vault: '检索知识库',
+        read_document: '读取文档全文',
+        get_links: '追踪双向链接',
+        list_tasks: '查看待办列表',
+        query_database: '查询多维数据库',
+        read_canvas: '读取无限白板',
+        list_recent_activity: '回顾近期动态',
+        fetch_webpage: '抓取网页正文',
+        submit_plan: '制定执行计划',
+        propose_create_document: '起草新建文档',
+        propose_edit_document: '起草文档修改',
+        propose_organize_doc: '整理目录与双链',
+        propose_cleanup_inbox: '整理收集箱归档',
+        propose_manage_tasks: '规划待办变更',
+        propose_database_action: '构建多维表变更',
+        propose_canvas_nodes: '生成白板卡片'
+      }
       const step: AgentToolStep = {
-        id: uuidv7(), toolName: call.name, label: target?.description?.slice(0, 60) || call.name,
+        id: uuidv7(), toolName: call.name, label: toolLabels[call.name] ?? (target?.description?.slice(0, 40) || call.name),
         category: remote ? 'mcp' : writing ? 'write' : call.name === 'fetch_webpage' ? 'web' : 'read',
         status: 'running', startedAt: Date.now(), argsPreview: shorten(JSON.stringify(call.args), 320)
       }

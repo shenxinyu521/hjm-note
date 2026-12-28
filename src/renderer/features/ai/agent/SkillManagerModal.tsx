@@ -118,18 +118,18 @@ function Manager({ api, skills, onSave, onDelete, onClose }: SkillManagerProps) 
       <div className="ag-row ag-wrap ag-form-actions">
         {readonly ? <>
           <CopyButton label="复制指令模板" text={form.promptTemplate} />
-          <Button className="ag-primary ag-end" onClick={() => show({
+          <Button key="copy-builtin" className="ag-primary ag-end" onClick={() => show({
             ...form, id: undefined, slashCommand: form.slashCommand.slice(0, 29) + '副本', name: form.name.slice(0, 60) + ' 副本'
           })}><CopyPlus size={14} />复制为自定义技能</Button>
         </> : removing ? <>
           <span className="ag-grow">确定删除此技能？</span>
-          <Button disabled={busy} onClick={() => setRemoving(false)}>取消</Button>
-          <Button className="ag-destructive" disabled={busy} onClick={() => void remove()}>确认删除</Button>
+          <Button key="cancel-delete" disabled={busy} onClick={() => setRemoving(false)}>取消</Button>
+          <Button key="confirm-delete" className="ag-destructive" disabled={busy} onClick={() => void remove()}>确认删除</Button>
         </> : <>
-          {active && <Button className="ag-destructive" disabled={busy} onClick={() => setRemoving(true)}>
+          {active && <Button key="delete-skill" className="ag-destructive" disabled={busy} onClick={() => setRemoving(true)}>
             <Trash2 size={14} />删除技能
           </Button>}
-          <Button type="submit" className="ag-primary ag-end" disabled={busy}><Check size={14} />保存技能</Button>
+          <Button key="save-skill" type="submit" className="ag-primary ag-end" disabled={busy}><Check size={14} />保存技能</Button>
         </>}
       </div>
     </form>}

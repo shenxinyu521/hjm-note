@@ -10,13 +10,13 @@ import { treeTitle } from '../features/workbench/treeModel'
 import { localDateKey } from '../../shared/text'
 import { fontFamilies, themes } from '../../shared/types'
 import { usePage, useWorkspace, type PaletteMode } from '../stores/workspaceStore'
-import { useCloudAiStore } from '../stores/cloudAiStore'
+import { agentWorkbenchRef, useCloudAiStore } from '../stores/cloudAiStore'
+import { AgentWorkbenchCommands } from '../features/ai/agent'
 import { InlineAiCommands } from '../features/ai/inline'
-import { VaultAssistantCommands } from '../features/ai/assistant'
 import { SyncCommands } from '../features/sync'
 import { editorCommands, runEditorCommand } from '../features/editor'
 import { KnowledgeCommands } from '../features/knowledge'
-import { DesktopCommands } from '../features/desktop'
+import { DesktopCommands, useDesktop } from '../features/desktop'
 import { PortabilityCommands } from '../features/portability'
 import { WorkbenchCommands } from '../features/workbench'
 import { isTreePage } from '../stores/workspaceLayout'
@@ -50,6 +50,7 @@ const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [Men
 ]
 
 function Actions() {
+  const { openSettings } = useDesktop()
   const { run, showModal, settings, updateSettings, trash, patch, tags, docs, selectDate, move,
     editor, databaseCommands, canvasCommands, taskCommands, createDoc } = useWorkspace()
   const syncState = useCloudAiStore(state => state.syncState)
@@ -93,7 +94,8 @@ function Actions() {
     {window.hjmnote?.sync && <SyncCommands api={window.hjmnote.sync} state={syncState}
       onStateChange={setSyncState} onOpenAccount={openAccount} onOpenConflicts={openConflicts}
       onDismiss={close} onError={error => useWorkspace.setState({ error: error instanceof Error ? error.message : '同步失败' })} />}
-    {aiEnabled && <VaultAssistantCommands onOpen={openAssistant} onDismiss={close} />}
+    {aiEnabled && <AgentWorkbenchCommands onOpen={openAssistant} onDismiss={close}
+      workbenchRef={agentWorkbenchRef} onOpenSettings={() => openSettings('ai')} />}
     {aiEnabled && editor?.isEditable && <Command.Group heading="写作 AI">
       <InlineAiCommands editor={editor} enabled={aiEnabled} onDismiss={close} />
     </Command.Group>}

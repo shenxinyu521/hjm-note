@@ -113,30 +113,30 @@ test('v1.3 desktop cloud sync, AI settings master switch, ⌘J inline diff and �
     await expect(syncDialog).toHaveCount(0)
     await expect(syncPill).toContainText('已同步')
 
-    // 2. Open Preferences -> AI 副驾驶, verify cloud quota bar & capture Deep Obsidian Dark screenshot
+    // 2. Open Preferences -> AI 与 Agent, verify cloud token quota & capture Deep Obsidian Dark screenshot
     await page.getByRole('button', { name: '偏好设置', exact: true }).click()
     const prefs = page.getByRole('dialog', { name: '偏好设置', exact: true })
     await expect(prefs).toBeVisible()
-    await prefs.getByRole('tab', { name: 'AI 副驾驶' }).click()
+    await prefs.getByRole('tab', { name: 'AI 与 Agent' }).click()
     await expect(prefs).toContainText('deepseek-chat')
-    await expect(prefs).toContainText('0 / 15')
+    await expect(prefs).toContainText(/100(\.0)?K|100,000/)
 
     // Test master switch OFF -> close Preferences and verify zero AI chrome in titlebar, then switch back ON
-    const masterSwitch = prefs.getByRole('switch')
+    const masterSwitch = prefs.getByRole('switch').first()
     await masterSwitch.click()
     await page.keyboard.press('Escape')
     await expect(prefs).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '知识库 AI 副驾驶' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'HJM·Agent 知识代理' })).toHaveCount(0)
 
     await page.getByRole('button', { name: '偏好设置', exact: true }).click()
     await expect(prefs).toBeVisible()
-    await prefs.getByRole('tab', { name: 'AI 副驾驶' }).click()
-    await prefs.getByRole('switch').click()
+    await prefs.getByRole('tab', { name: 'AI 与 Agent' }).click()
+    await prefs.getByRole('switch').first().click()
 
     // Switch theme to Deep Obsidian Dark to inspect AI settings in dark mode
     await prefs.getByRole('tab', { name: '外观与排版' }).click()
     await prefs.getByRole('button', { name: /深邃暗黑/ }).click()
-    await prefs.getByRole('tab', { name: 'AI 副驾驶' }).click()
+    await prefs.getByRole('tab', { name: 'AI 与 Agent' }).click()
     await page.waitForTimeout(350)
     await page.screenshot({ path: join(qaDir, '02-ai-settings-dark.png'), scale: 'device' })
 
@@ -145,7 +145,7 @@ test('v1.3 desktop cloud sync, AI settings master switch, ⌘J inline diff and �
     await prefs.getByRole('button', { name: /纸感浅色/ }).click()
     await page.keyboard.press('Escape')
     await expect(prefs).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '知识库 AI 副驾驶' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'HJM·Agent 知识代理' })).toBeVisible()
 
     // 3. Inline AI (⌘J) with streaming Diff Preview + Replace Selection
     await page.keyboard.press(modifier + '+e')
@@ -164,21 +164,16 @@ test('v1.3 desktop cloud sync, AI settings master switch, ⌘J inline diff and �
     await expect(inlinePopover).toHaveCount(0)
     await expect(editor).toContainText('本地优先桌面知识工作室')
 
-    // 4. Ask My Vault Drawer (⌘⇧A) with grounded clickable [[citation]]
+    // 4. HJM·Agent Workbench Drawer (⌘⇧A)
     await page.keyboard.press(modifier + '+Shift+a')
-    const drawer = page.getByRole('dialog', { name: '知识库副驾驶' })
+    const drawer = page.getByTestId('agent-workbench-drawer')
     await expect(drawer).toBeVisible()
-    const askBox = drawer.getByRole('textbox', { name: '向知识库提问' })
+    const askBox = drawer.getByRole('textbox', { name: '给 Agent 的指令' })
     await askBox.fill('HJM·NOTE 有哪些核心功能？')
     await askBox.press('Enter')
     await expect(drawer).toContainText('本地 SQLite 离线读写', { timeout: 10_000 })
     await page.waitForTimeout(350)
     await page.screenshot({ path: join(qaDir, '04-vault-assistant-drawer.png'), scale: 'device' })
-    // Verify Organize & Review tabs render cleanly too
-    await drawer.getByRole('tab', { name: '智能整理' }).click()
-    await expect(drawer).toContainText(/智能整理|分析/)
-    await drawer.getByRole('tab', { name: '周期复盘' }).click()
-    await expect(drawer).toContainText('今日复盘')
     await page.keyboard.press('Escape')
     await expect(drawer).toHaveCount(0)
     await expect(title(page)).toBeVisible()

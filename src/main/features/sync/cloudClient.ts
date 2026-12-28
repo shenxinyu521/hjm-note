@@ -20,7 +20,10 @@ const payload = z.record(z.string(), z.unknown())
 export const profileSchema = z.object({
   id: entityIdSchema, email: z.string(), displayName: z.string(), role: z.enum(userRoles),
   status: z.enum(userStatuses), storageUsedBytes: count, storageQuotaBytes: count,
-  aiDailyUsed: count, aiDailyQuota: count, createdAt: count
+  aiDailyUsed: count, aiDailyQuota: count,
+  aiDailyTokenQuota: count.optional(), aiDailyTokensUsed: count.optional(),
+  aiBonusTokens: count.optional(), aiUnlimited: z.boolean().optional(),
+  createdAt: count
 })
 export const deviceSchema = z.object({
   id: entityIdSchema, name: z.string(), platform: z.enum(devicePlatforms), lastSeenAt: count,

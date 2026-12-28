@@ -10,6 +10,7 @@ import type { UnifiedSearchIpcContract } from './contracts/search'
 import type { OrganizationIpcContract } from './contracts/organization'
 import type { SyncConnectionState, SyncIpcContract } from './contracts/sync'
 import type { AiIpcContract, AiStreamEvent } from './contracts/ai'
+import type { AgentIpcContract, AgentStreamEvent } from './contracts/agent'
 import type {
   AppSettings, CreateDocumentInput, DocumentDetail, DocumentSummary, SearchHit, SearchOptions,
   TagWithCount, UpdateDocumentInput, VaultStatus
@@ -31,7 +32,7 @@ export interface VaultPulledNotice {
 
 export interface IpcContract extends EditorIpcContract, WorkbenchIpcContract, KnowledgeIpcContract,
   TasksIpcContract, DatabaseIpcContract, CanvasIpcContract, PortabilityIpcContract, DesktopIpcContract,
-  UnifiedSearchIpcContract, OrganizationIpcContract, SyncIpcContract, AiIpcContract {
+  UnifiedSearchIpcContract, OrganizationIpcContract, SyncIpcContract, AiIpcContract, AgentIpcContract {
   'portability:openSaveDialog': (filename: string, format: ExportFormat) => string | null
   'window:openQuickCapture': () => void
   'window:hideQuickCapture': () => void
@@ -72,7 +73,8 @@ export const appEvents = {
   openChangelog: 'window:openChangelog',
   syncState: 'window:syncState',
   vaultPulled: 'window:vaultPulled',
-  aiStreamEvent: 'window:aiStreamEvent'
+  aiStreamEvent: 'window:aiStreamEvent',
+  agentStreamEvent: 'window:agentStreamEvent'
 } as const
 
 export interface HjmNoteApi {
@@ -80,6 +82,7 @@ export interface HjmNoteApi {
   organization: ApiGroup<'organization'>
   sync: ApiGroup<'sync'>
   ai: ApiGroup<'ai'>
+  agent: ApiGroup<'agent'>
   canvases: ApiGroup<'canvases'>
   history: ApiGroup<'history'>
   portability: ApiGroup<'portability'>
@@ -104,5 +107,6 @@ export interface HjmNoteApi {
     onSyncState: (callback: (state: SyncConnectionState) => void) => () => void
     onVaultPulled: (callback: (notice: VaultPulledNotice) => void) => () => void
     onAiStreamEvent: (callback: (event: AiStreamEvent) => void) => () => void
+    onAgentStreamEvent: (callback: (event: AgentStreamEvent) => void) => () => void
   }
 }

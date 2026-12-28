@@ -83,17 +83,26 @@ export function MessageList({ session, skills, onSkill, ...props }: ListProps) {
   const pending = pendingMessage(session)
   useLayoutEffect(() => {
     const element = scroller.current
-    if (!element || !follow.current) return
-    const card = pending && element.querySelector<HTMLElement>('.ag-card')
-    if (card && card.offsetHeight > element.clientHeight) element.scrollTop = card.offsetTop - 12
-    else element.scrollTop = element.scrollHeight
+    if (!element) return
+    if (follow.current) {
+      const card = pending && element.querySelector<HTMLElement>('.ag-card')
+      if (card && card.offsetHeight > element.clientHeight) element.scrollTop = card.offsetTop - 12
+      else element.scrollTop = element.scrollHeight
+    }
+    const overflow = element.scrollHeight - element.clientHeight
+    const nearBottom = overflow - element.scrollTop < 52
+    if (overflow <= 64 || nearBottom) {
+      follow.current = true
+      setShowLatest(false)
+    }
   }, [last, pending])
   return <div className="ag-conversation">
     <div className="ag-scroll" role="region" aria-label="对话记录" tabIndex={0} ref={scroller}
       onScroll={event => {
         const { scrollTop, clientHeight, scrollHeight } = event.currentTarget
-        follow.current = scrollHeight - clientHeight - scrollTop < 52
-        setShowLatest(!follow.current)
+        const overflow = scrollHeight - clientHeight
+        follow.current = overflow - scrollTop < 52
+        setShowLatest(overflow > 64 && !follow.current)
       }}>
       {!messages.length && <section className="ag-welcome">
         <h3>想从哪里开始？</h3>

@@ -39,7 +39,8 @@ export function StudioEditor({ page, active = false, embedded = false, typewrite
   const { run, saveRich, savePage, navigate, createLinkedPage } = useWorkspace.getState()
   const editable = useWorkspace(state => embedded || (active && state.editing))
   const jump = useWorkspace(state => active ? state.jump : null)
-  const aiEnabled = useCloudAiStore(state => state.aiSettings.enabled)
+  const aiSettings = useCloudAiStore(state => state.aiSettings)
+  const aiEnabled = aiSettings.enabled
   const editor = useRef<Editor | null>(null)
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null)
   const headings = useRef<OutlineHeading[]>([])
@@ -102,6 +103,17 @@ export function StudioEditor({ page, active = false, embedded = false, typewrite
       }} />
     {active && !embedded && editorInstance && window.hjmnote?.ai && <InlineAiEditor
       editor={editorInstance} enabled={aiEnabled} docTitle={page.title}
-      api={window.hjmnote.ai} onStreamEvent={window.hjmnote.window.onAiStreamEvent} />}
+      api={window.hjmnote.ai} onStreamEvent={window.hjmnote.window.onAiStreamEvent}
+      customPresets={aiSettings.customInlinePresets}
+      onSavePresets={async presets => {
+        const next = await window.hjmnote.ai.updateSettings({ customInlinePresets: presets })
+        useCloudAiStore.getState().setAiSettings(next)
+      }}
+      onHandoffToAgent={({ selectionText, prompt }) => {
+        useCloudAiStore.getState().handoffToAgent({
+          prompt,
+          context: { type: 'selection', docId: page.id, docTitle: page.title, text: selectionText }
+        })
+      }} />}
   </article>
 }

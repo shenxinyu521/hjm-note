@@ -39,7 +39,7 @@ export const commands = {
   copyMarkdown: ['复制为 Markdown', '⌥⇧C'],
   duplicateDoc: ['创建文档副本', '⌥⇧D'],
   manageTags: ['管理标签…', '⌥⇧G'],
-  aiAssistant: ['知识库 AI 副驾驶', '⇧A'],
+  aiAssistant: ['HJM·Agent 知识代理', '⇧A'],
   cloudSync: ['HJM·Cloud 云同步…', '⌥⇧S']
 } as const satisfies Record<MenuCommand, readonly [string, string]>
 

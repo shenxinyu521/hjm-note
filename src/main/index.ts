@@ -239,6 +239,9 @@ async function start() {
     onAiStreamEvent: event => {
       if (window && !window.isDestroyed()) window.webContents.send(appEvents.aiStreamEvent, event)
     },
+    onAgentStreamEvent: event => {
+      if (window && !window.isDestroyed()) window.webContents.send(appEvents.agentStreamEvent, event)
+    },
     registerDisposer: dispose => {
       app.once('will-quit', dispose)
     }

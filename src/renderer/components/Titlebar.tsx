@@ -21,7 +21,7 @@ export function Titlebar({ showInspector }: { showInspector: boolean }) {
   return <div className="window-actions no-drag">
     {window.hjmnote?.sync && <SyncStatusPill api={window.hjmnote.sync} state={syncState}
       onStateChange={setSyncState} onOpenAccount={openAccount} onOpenConflicts={openConflicts} />}
-    {aiEnabled && <IconButton label="知识库 AI 副驾驶" hotkey="aiAssistant" active={assistantOpen}
+    {aiEnabled && <IconButton label="HJM·Agent 知识代理" hotkey="aiAssistant" active={assistantOpen}
       aria-pressed={assistantOpen} onClick={toggleAssistant}><Sparkles size={15} /></IconButton>}
     <IconButton label={focus ? '退出专注模式' : '专注模式'} hotkey="focus" active={focus}
       onClick={() => run('focus')}>{focus ? <Minimize size={16} /> : <Maximize size={15} />}</IconButton>

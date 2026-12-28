@@ -1,4 +1,5 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
+import type { AgentStreamEvent } from '../../shared/contracts/agent'
 import type { AiStreamEvent } from '../../shared/contracts/ai'
 import type { DatabaseRowRecord } from '../../shared/contracts/database'
 import type { ExportFormat } from '../../shared/contracts/portability'
@@ -7,6 +8,9 @@ import type { Args, Channel, Reply, Result, VaultPulledNotice } from '../../shar
 import { localDateKey } from '../../shared/text'
 import { parseArgs } from '../../shared/validation'
 import type { DocumentDetail } from '../../shared/types'
+import { ProposalExecutor } from '../features/ai/agent/executor'
+import { AgentService } from '../features/ai/agent/runtime'
+import { createVaultAgentTools } from '../features/ai/agent/tools'
 import { AiRuntime } from '../features/ai/providers'
 import { VaultAssistantService } from '../features/ai/rag'
 import { createCanvasHandlers } from '../features/canvas'
@@ -35,26 +39,35 @@ interface NativeServices {
   onSyncStateChange?: (state: SyncConnectionState) => void
   onVaultPulled?: (notice: VaultPulledNotice) => void
   onAiStreamEvent?: (event: AiStreamEvent) => void
+  onAgentStreamEvent?: (event: AgentStreamEvent) => void
   registerDisposer?: (dispose: () => void) => void
 }
 
 export function createHandlers(manager: VaultManager, chooseDirectory: () => Promise<string | null>,
   {
     desktop, saveDialog, openExternal, autoStartSync = false,
-    onSyncStateChange, onVaultPulled, onAiStreamEvent, registerDisposer
+    onSyncStateChange, onVaultPulled, onAiStreamEvent, onAgentStreamEvent, registerDisposer
   }: NativeServices = {}): Handlers {
   const editor = createEditorHandlers(manager)
   const databases = createDatabaseHandlers(manager)
   const workbench = createWorkbenchHandlers(manager)
   const fallbackCipher = process.versions.electron ? undefined : createMemoryCipher()
   const emitAi = (event: AiStreamEvent) => { onAiStreamEvent?.(event) }
+  const emitAgent = (event: AgentStreamEvent) => { onAgentStreamEvent?.(event) }
 
-  let services: { vaultRoot: string; sync: SyncEngine; ai: AiRuntime; assistant: VaultAssistantService } | null = null
+  let services: {
+    vaultRoot: string
+    sync: SyncEngine
+    ai: AiRuntime
+    assistant: VaultAssistantService
+    agent: AgentService
+  } | null = null
 
   function disposeServices() {
     if (!services) return
     const current = services
     services = null
+    void current.agent.dispose()
     current.assistant.dispose()
     current.ai.dispose()
     current.sync.dispose()
@@ -69,14 +82,25 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
       onStateChange: state => onSyncStateChange?.(state),
       onVaultPulled: summary => onVaultPulled?.(summary)
     })
+    let agentRef: AgentService | null = null
     const ai = new AiRuntime({
       vaultRoot: manager.vaultRoot,
       cipher: fallbackCipher,
       getCloudAuth: sync.getCloudAuth,
-      emit: emitAi
+      emit: emitAi,
+      onUsageRecorded: usage => agentRef?.recordUsage(usage)
     })
     const assistant = new VaultAssistantService(manager.db, ai)
-    services = { vaultRoot: manager.vaultRoot, sync, ai, assistant }
+    const executor = new ProposalExecutor({ vault: manager })
+    const agent = new AgentService({
+      vaultRoot: manager.vaultRoot,
+      ai,
+      createToolBundle: () => createVaultAgentTools({ vault: manager }),
+      executor,
+      emit: emitAgent
+    })
+    agentRef = agent
+    services = { vaultRoot: manager.vaultRoot, sync, ai, assistant, agent }
     return services
   }
 
@@ -118,7 +142,6 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
     'ai:updateSettings': patch => currentServices().ai.updateSettings(patch),
     'ai:setByokApiKey': apiKey => currentServices().ai.setByokApiKey(apiKey),
     'ai:testConnection': () => currentServices().ai.testConnection(),
-    'ai:listOllamaModels': baseUrl => currentServices().ai.listOllamaModels(baseUrl),
     'ai:getCloudQuota': () => currentServices().ai.getCloudQuota(),
     'ai:startInlineStream': input => currentServices().ai.startInlineStream(input),
     'ai:askVaultStream': input => currentServices().assistant.askVaultStream(input, emitAi),
@@ -130,6 +153,21 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
       active.assistant.abortStream(requestId)
       return { ok: true } as const
     },
+    'agent:listSessions': () => currentServices().agent.listSessions(),
+    'agent:getSession': sessionId => currentServices().agent.getSession(sessionId),
+    'agent:createSession': input => currentServices().agent.createSession(input),
+    'agent:renameSession': (sessionId, title) => currentServices().agent.renameSession(sessionId, title),
+    'agent:deleteSession': sessionId => currentServices().agent.deleteSession(sessionId),
+    'agent:sendMessage': input => currentServices().agent.sendMessage(input),
+    'agent:resumeInterrupt': input => currentServices().agent.resumeInterrupt(input),
+    'agent:abortRun': sessionId => currentServices().agent.abortRun(sessionId),
+    'agent:rollbackExecution': executionId => currentServices().agent.rollbackExecution(executionId),
+    'agent:listSkills': () => currentServices().agent.listSkills(),
+    'agent:saveSkill': input => currentServices().agent.saveSkill(input),
+    'agent:deleteSkill': skillId => currentServices().agent.deleteSkill(skillId),
+    'agent:listMcpStatus': () => currentServices().agent.listMcpStatus(),
+    'agent:testMcpServer': config => currentServices().agent.testMcpServer(config),
+    'agent:getUsageStats': () => currentServices().agent.getUsageStats(),
     'portability:openSaveDialog': saveDialog ?? (() => null),
     'window:openQuickCapture': () => desktop?.open(),
     'window:hideQuickCapture': () => desktop?.hide(),

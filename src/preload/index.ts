@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AgentStreamEvent } from '../shared/contracts/agent'
 import type { AiStreamEvent } from '../shared/contracts/ai'
 import type { UpdateState } from '../shared/contracts/desktop'
 import type { SyncConnectionState } from '../shared/contracts/sync'
@@ -61,13 +62,29 @@ const api: HjmNoteApi = {
     updateSettings: method('ai:updateSettings'),
     setByokApiKey: method('ai:setByokApiKey'),
     testConnection: method('ai:testConnection'),
-    listOllamaModels: method('ai:listOllamaModels'),
     getCloudQuota: method('ai:getCloudQuota'),
     startInlineStream: method('ai:startInlineStream'),
     askVaultStream: method('ai:askVaultStream'),
     reviewStream: method('ai:reviewStream'),
     organizeDocument: method('ai:organizeDocument'),
     abortStream: method('ai:abortStream')
+  },
+  agent: {
+    listSessions: method('agent:listSessions'),
+    getSession: method('agent:getSession'),
+    createSession: method('agent:createSession'),
+    renameSession: method('agent:renameSession'),
+    deleteSession: method('agent:deleteSession'),
+    sendMessage: method('agent:sendMessage'),
+    resumeInterrupt: method('agent:resumeInterrupt'),
+    abortRun: method('agent:abortRun'),
+    rollbackExecution: method('agent:rollbackExecution'),
+    listSkills: method('agent:listSkills'),
+    saveSkill: method('agent:saveSkill'),
+    deleteSkill: method('agent:deleteSkill'),
+    listMcpStatus: method('agent:listMcpStatus'),
+    testMcpServer: method('agent:testMcpServer'),
+    getUsageStats: method('agent:getUsageStats')
   },
   canvases: {
     list: method('canvases:list'),
@@ -219,6 +236,11 @@ const api: HjmNoteApi = {
       const listener = (_event: Electron.IpcRendererEvent, event: AiStreamEvent) => callback(event)
       ipcRenderer.on(appEvents.aiStreamEvent, listener)
       return () => { ipcRenderer.removeListener(appEvents.aiStreamEvent, listener) }
+    },
+    onAgentStreamEvent(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, event: AgentStreamEvent) => callback(event)
+      ipcRenderer.on(appEvents.agentStreamEvent, listener)
+      return () => { ipcRenderer.removeListener(appEvents.agentStreamEvent, listener) }
     }
   }
 }

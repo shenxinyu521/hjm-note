@@ -1,8 +1,12 @@
-import { useEffect } from 'react'
+import { useEffect, type RefObject } from 'react'
 import { create } from 'zustand'
-import { defaultAiSettings, type AiSettings } from '../../shared/contracts/ai'
+import type { AgentContextRef } from '../../shared/contracts/agent'
+import {
+  defaultAiSettings, type AiCloudQuota, type AiLocalUsageStats, type AiSettings
+} from '../../shared/contracts/ai'
 import { DEFAULT_CLOUD_SERVER_URL, type SyncConnectionState } from '../../shared/contracts/sync'
-import type { VaultAssistantTab } from '../features/ai/assistant'
+import { uuidv7 } from '../../shared/ids'
+import type { AgentWorkbenchHandle } from '../features/ai/agent'
 import { useWorkspace } from './workspaceStore'
 
 const initialSyncState: SyncConnectionState = {
@@ -16,63 +20,126 @@ const initialSyncState: SyncConnectionState = {
   lastError: null
 }
 
+export interface AgentHandoffPayload {
+  id: string
+  prompt?: string
+  context?: AgentContextRef
+}
+
+export const agentWorkbenchRef: RefObject<AgentWorkbenchHandle | null> = { current: null }
+
 interface CloudAiStore {
   syncState: SyncConnectionState
   aiSettings: AiSettings
+  cloudQuota: AiCloudQuota | null
+  localUsageStats: AiLocalUsageStats | null
   accountOpen: boolean
   conflictsOpen: boolean
   assistantOpen: boolean
-  assistantTab: VaultAssistantTab
+  pendingHandoff: AgentHandoffPayload | null
   hydrate: () => Promise<void>
+  refreshQuota: () => Promise<void>
+  refreshUsageStats: () => Promise<void>
   setSyncState: (state: SyncConnectionState) => void
   setAiSettings: (settings: AiSettings) => void
+  setCloudQuota: (quota: AiCloudQuota | null) => void
   openAccount: () => void
   closeAccount: () => void
   openConflicts: () => void
   closeConflicts: () => void
-  openAssistant: (tab?: VaultAssistantTab) => void
+  openAssistant: () => void
   closeAssistant: () => void
   toggleAssistant: () => void
+  handoffToAgent: (input: { prompt?: string; context?: AgentContextRef }) => void
+  consumeHandoff: (id: string) => void
 }
 
 export const useCloudAiStore = create<CloudAiStore>((set, get) => ({
   syncState: initialSyncState,
   aiSettings: defaultAiSettings,
+  cloudQuota: null,
+  localUsageStats: null,
   accountOpen: false,
   conflictsOpen: false,
   assistantOpen: false,
-  assistantTab: 'ask',
+  pendingHandoff: null,
   async hydrate() {
     if (typeof window === 'undefined' || !window.hjmnote) return
-    const [syncState, aiSettings] = await Promise.all([
+    const [syncState, aiSettings, localUsageStats] = await Promise.all([
       window.hjmnote.sync?.getState?.().catch(() => initialSyncState),
-      window.hjmnote.ai?.getSettings?.().catch(() => defaultAiSettings)
+      window.hjmnote.ai?.getSettings?.().catch(() => defaultAiSettings),
+      window.hjmnote.agent?.getUsageStats?.().catch(() => null)
     ])
+    const resolvedSync = syncState ?? get().syncState
+    const resolvedAi = aiSettings ?? get().aiSettings
     set(current => ({
-      syncState: syncState ?? current.syncState,
-      aiSettings: aiSettings ?? current.aiSettings,
-      assistantOpen: (aiSettings ?? current.aiSettings).enabled ? current.assistantOpen : false
+      syncState: resolvedSync,
+      aiSettings: resolvedAi,
+      localUsageStats: localUsageStats ?? current.localUsageStats,
+      assistantOpen: resolvedAi.enabled ? current.assistantOpen : false
     }))
+    if (resolvedAi.enabled && resolvedSync.user && resolvedAi.provider === 'cloud') {
+      void get().refreshQuota()
+    } else if (!resolvedSync.user) {
+      set({ cloudQuota: null })
+    }
   },
-  setSyncState: syncState => set({ syncState }),
-  setAiSettings: aiSettings => set(current => ({
-    aiSettings,
-    assistantOpen: aiSettings.enabled ? current.assistantOpen : false
-  })),
+  async refreshQuota() {
+    if (typeof window === 'undefined' || !window.hjmnote?.ai?.getCloudQuota) return
+    const { aiSettings, syncState } = get()
+    if (!aiSettings.enabled || !syncState.user) {
+      set({ cloudQuota: null })
+      return
+    }
+    const quota = await window.hjmnote.ai.getCloudQuota().catch(() => null)
+    if (quota) set({ cloudQuota: quota })
+  },
+  async refreshUsageStats() {
+    if (typeof window === 'undefined' || !window.hjmnote?.agent?.getUsageStats) return
+    const stats = await window.hjmnote.agent.getUsageStats().catch(() => null)
+    if (stats) set({ localUsageStats: stats })
+  },
+  setSyncState: syncState => {
+    const previousUser = get().syncState.user?.id
+    set({ syncState, ...(!syncState.user ? { cloudQuota: null } : {}) })
+    if (syncState.user && syncState.user.id !== previousUser) {
+      void get().refreshQuota()
+    }
+  },
+  setAiSettings: aiSettings => {
+    set(current => ({
+      aiSettings,
+      assistantOpen: aiSettings.enabled ? current.assistantOpen : false
+    }))
+    if (aiSettings.enabled && aiSettings.provider === 'cloud' && get().syncState.user) {
+      void get().refreshQuota()
+    }
+  },
+  setCloudQuota: cloudQuota => set({ cloudQuota }),
   openAccount: () => set({ accountOpen: true, conflictsOpen: false }),
   closeAccount: () => set({ accountOpen: false }),
   openConflicts: () => set({ conflictsOpen: true, accountOpen: false }),
   closeConflicts: () => set({ conflictsOpen: false }),
-  openAssistant: (tab = 'ask') => {
+  openAssistant: () => {
     if (!get().aiSettings.enabled) return
-    set({ assistantOpen: true, assistantTab: tab })
+    set({ assistantOpen: true })
   },
   closeAssistant: () => set({ assistantOpen: false }),
   toggleAssistant: () => {
     const { aiSettings, assistantOpen } = get()
     if (!aiSettings.enabled) return
     set({ assistantOpen: !assistantOpen })
-  }
+  },
+  handoffToAgent: input => {
+    if (!get().aiSettings.enabled) return
+    set({
+      assistantOpen: true,
+      pendingHandoff: { id: uuidv7(), prompt: input.prompt, context: input.context }
+    })
+  },
+  consumeHandoff: id => set(current => (
+    current.pendingHandoff?.id === id ? { pendingHandoff: null } : current
+  ))
 }))
 
 export function useCloudAiBridge(vaultId: string | undefined) {
@@ -89,6 +156,20 @@ export function useCloudAiBridge(vaultId: string | undefined) {
         void useWorkspace.getState().applyPulledSync(notice.changedDocIds).catch(() => undefined)
       }
     })
+    const offAi = window.hjmnote.window?.onAiStreamEvent?.(event => {
+      if (!active || event.type !== 'done') return
+      if (event.quota) useCloudAiStore.getState().setCloudQuota(event.quota)
+      if (event.usage) void useCloudAiStore.getState().refreshUsageStats()
+    })
+    const offAgent = window.hjmnote.window?.onAgentStreamEvent?.(event => {
+      if (!active) return
+      if ((event.type === 'usage' || event.type === 'done') && event.quota) {
+        useCloudAiStore.getState().setCloudQuota(event.quota)
+      }
+      if (event.type === 'usage' || event.type === 'done') {
+        void useCloudAiStore.getState().refreshUsageStats()
+      }
+    })
     const onFocus = () => {
       const { syncState } = useCloudAiStore.getState()
       const now = Date.now()
@@ -102,6 +183,8 @@ export function useCloudAiBridge(vaultId: string | undefined) {
       window.removeEventListener('focus', onFocus)
       offSync?.()
       offPull?.()
+      offAi?.()
+      offAgent?.()
     }
   }, [vaultId])
 }

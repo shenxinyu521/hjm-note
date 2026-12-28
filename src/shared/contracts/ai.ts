@@ -359,7 +359,6 @@ export interface AiIpcContract {
   'ai:updateSettings': (patch: UpdateAiSettingsInput) => AiSettings
   'ai:setByokApiKey': (apiKey: string) => AiSettings
   'ai:testConnection': () => { ok: boolean; message: string; latencyMs: number }
-  'ai:listOllamaModels': (baseUrl?: string) => OllamaModelInfo[]
   'ai:getCloudQuota': () => AiCloudQuota
   'ai:startInlineStream': (input: AiInlineRequest) => { requestId: string }
   'ai:askVaultStream': (input: AiAskVaultRequest) => { requestId: string; citations: VaultCitation[] }
@@ -379,7 +378,6 @@ export const aiArgValidators = {
   'ai:updateSettings': z.tuple([updateAiSettingsSchema]),
   'ai:setByokApiKey': z.tuple([safeText(512)]),
   'ai:testConnection': empty,
-  'ai:listOllamaModels': z.tuple([ollamaUrlSchema.optional()]),
   'ai:getCloudQuota': empty,
   'ai:startInlineStream': z.tuple([aiInlineRequestSchema]),
   'ai:askVaultStream': z.tuple([aiAskVaultRequestSchema]),

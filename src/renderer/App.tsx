@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { AlertCircle, X } from 'lucide-react'
 import { useWorkspace } from './stores/workspaceStore'
-import { useCloudAiBridge, useCloudAiStore } from './stores/cloudAiStore'
+import { agentWorkbenchRef, useCloudAiBridge, useCloudAiStore } from './stores/cloudAiStore'
 import { SPRING_PANEL } from './motion'
 import { LeftSidebar } from './components/LeftSidebar'
 import { SidebarToggle, Titlebar } from './components/Titlebar'
@@ -12,11 +12,11 @@ import { CommandPalette } from './components/CommandPalette'
 import { VaultSwitcherModal } from './components/VaultSwitcherModal'
 import { IconButton } from './components/common'
 
+import { byokPresetDefaults } from '../shared/contracts/ai'
 import type { PaneTab } from '../shared/contracts/workbench'
-import { richDocToMarkdown } from '../shared/contracts/portability'
 import { localDateKey } from '../shared/text'
-import { VaultAssistantDrawer } from './features/ai/assistant'
-import { DesktopProvider } from './features/desktop'
+import { AgentWorkbenchDrawer, type AgentContextCandidate } from './features/ai/agent'
+import { DesktopProvider, useDesktop } from './features/desktop'
 import { ImportExportModal, VersionHistoryModal } from './features/portability'
 import { ConflictResolverModal, SyncAccountModal } from './features/sync'
 import { TasksView } from './features/tasks'
@@ -120,33 +120,48 @@ function TagManager() {
 }
 
 function CloudAndAiSurfaces({ vaultId }: { vaultId: string }) {
+  const { openSettings } = useDesktop()
   const syncState = useCloudAiStore(state => state.syncState)
-  const aiEnabled = useCloudAiStore(state => state.aiSettings.enabled)
+  const aiSettings = useCloudAiStore(state => state.aiSettings)
+  const cloudQuota = useCloudAiStore(state => state.cloudQuota)
   const accountOpen = useCloudAiStore(state => state.accountOpen)
   const conflictsOpen = useCloudAiStore(state => state.conflictsOpen)
   const assistantOpen = useCloudAiStore(state => state.assistantOpen)
-  const assistantTab = useCloudAiStore(state => state.assistantTab)
-  const { setSyncState, closeAccount, closeConflicts, openConflicts, closeAssistant } = useCloudAiStore.getState()
+  const pendingHandoff = useCloudAiStore(state => state.pendingHandoff)
+  const { setSyncState, closeAccount, closeConflicts, openConflicts, openAssistant, closeAssistant, consumeHandoff } =
+    useCloudAiStore.getState()
   const docs = useWorkspace(state => state.docs)
+  const databases = useWorkspace(state => state.databases)
+  const tags = useWorkspace(state => state.tags)
   const activeId = useWorkspace(state => state.activeId)
-  const activeDoc = docs.find(doc => doc.id === activeId && doc.deletedAt === null)
-  const currentDocument = activeDoc && activeDoc.kind !== 'folder'
-    ? { id: activeDoc.id, title: activeDoc.title } : null
-  const folderDoc = activeDoc
-    ? (activeDoc.kind === 'folder' ? activeDoc : docs.find(doc => doc.id === activeDoc.parentId && doc.kind === 'folder'))
+  const activeDocRow = docs.find(doc => doc.id === activeId && doc.deletedAt === null)
+  const activeDoc = activeDocRow && activeDocRow.kind !== 'folder'
+    ? { id: activeDocRow.id, title: activeDocRow.title, icon: activeDocRow.icon } : null
+  const folderDoc = activeDocRow
+    ? (activeDocRow.kind === 'folder' ? activeDocRow : docs.find(doc => doc.id === activeDocRow.parentId && doc.kind === 'folder'))
     : undefined
-  const currentFolder = folderDoc ? { id: folderDoc.id, title: folderDoc.title } : null
+  const activeFolder = folderDoc ? { id: folderDoc.id, title: folderDoc.title } : null
 
-  async function appendMarkdown(docId: string, block: string, openAfter = false) {
-    const { flush, acceptPage } = useWorkspace.getState()
-    await flush()
-    const doc = await window.hjmnote.documents.get(docId)
-    if (!doc) throw new Error('文档不存在或已被删除')
-    const base = richDocToMarkdown(doc.content, doc.plainText).trimEnd()
-    const next = base ? `${base}\n\n${block}` : block
-    const updated = await window.hjmnote.documents.update(docId, { plainText: next })
-    acceptPage(updated, openAfter)
-  }
+  const candidates = useMemo<AgentContextCandidate>(() => {
+    const liveDocs = docs.filter(doc => doc.deletedAt === null && doc.kind !== 'template')
+    return {
+      documents: liveDocs
+        .filter(doc => doc.kind !== 'folder')
+        .map(doc => ({ id: doc.id, title: doc.title, icon: doc.icon, kind: doc.kind })),
+      folders: liveDocs
+        .filter(doc => doc.kind === 'folder')
+        .map(doc => ({ id: doc.id, title: doc.title })),
+      databases: databases
+        .filter(db => db.deletedAt === null)
+        .map(db => ({ id: db.id, title: db.title || '未命名数据库' })),
+      tags: tags.map(tag => ({ id: tag.id, name: tag.name })),
+      todayDailyKey: localDateKey()
+    }
+  }, [docs, databases, tags])
+
+  const providerLabel = aiSettings.provider === 'byok'
+    ? `BYOK · ${aiSettings.byokModel || byokPresetDefaults[aiSettings.byokPreset].label}`
+    : `HJM·Cloud · ${cloudQuota?.model || '云端代理'}`
 
   return <>
     {window.hjmnote?.sync && <>
@@ -155,36 +170,38 @@ function CloudAndAiSurfaces({ vaultId }: { vaultId: string }) {
       <ConflictResolverModal open={conflictsOpen} api={window.hjmnote.sync} state={syncState}
         onClose={closeConflicts} onStateChange={setSyncState} />
     </>}
-    {aiEnabled && window.hjmnote?.ai && <VaultAssistantDrawer
-      vaultId={vaultId} open={assistantOpen} initialTab={assistantTab}
-      onOpenChange={open => { if (!open) closeAssistant() }}
-      currentDocument={currentDocument} currentFolder={currentFolder}
-      api={window.hjmnote.ai} onStreamEvent={window.hjmnote.window.onAiStreamEvent}
-      onOpenCitation={(docId, blockId) => { void useWorkspace.getState().open(docId, false, blockId ?? undefined) }}
+    {aiSettings.enabled && window.hjmnote?.agent && <AgentWorkbenchDrawer
+      ref={agentWorkbenchRef}
+      vaultId={vaultId}
+      open={assistantOpen}
+      onOpenChange={next => { if (next) openAssistant(); else closeAssistant() }}
+      api={window.hjmnote.agent}
+      onStreamEvent={window.hjmnote.window.onAgentStreamEvent}
+      aiEnabled={aiSettings.enabled}
+      providerLabel={providerLabel}
+      quota={aiSettings.provider === 'cloud' ? cloudQuota : null}
+      activeDoc={activeDoc}
+      activeFolder={activeFolder}
+      candidates={candidates}
+      pendingHandoff={pendingHandoff}
+      onConsumeHandoff={consumeHandoff}
+      onOpenCitation={({ docId, blockId }) => {
+        void useWorkspace.getState().open(docId, false, blockId ?? undefined)
+      }}
+      onOpenEntity={({ kind, id }) => {
+        const ws = useWorkspace.getState()
+        if (kind === 'database') ws.openDatabase(id)
+        else if (kind === 'canvas') ws.openCanvas(id)
+        else void ws.open(id, false)
+      }}
+      onVaultMutated={({ docIds }) => {
+        const ws = useWorkspace.getState()
+        void ws.applyPulledSync(docIds).then(() => ws.refreshTasks()).catch(() => undefined)
+      }}
+      onOpenSettings={() => openSettings('ai')}
       onSaveAsDocument={async (title, markdown) => {
         const created = await window.hjmnote.documents.create({ title, plainText: markdown })
         useWorkspace.getState().acceptPage(created, true)
-      }}
-      onAppendToDaily={async markdown => {
-        const daily = await window.hjmnote.workbench.openOrCreateDaily(localDateKey())
-        await appendMarkdown(daily.id, markdown, true)
-      }}
-      onApplyTags={async (docId, additions) => {
-        const { flush, acceptPage } = useWorkspace.getState()
-        await flush()
-        const doc = await window.hjmnote.documents.get(docId)
-        if (!doc) throw new Error('文档不存在或已被删除')
-        const merged = Array.from(new Set([...doc.tags.map(tag => tag.name), ...additions]))
-        const updated = await window.hjmnote.documents.update(docId, { tagNames: merged })
-        acceptPage(updated)
-      }}
-      onInsertLinks={async (docId, titles) => {
-        const lines = titles.map(title => `- [[${title}]]`).join('\n')
-        await appendMarkdown(docId, `## 相关笔记\n\n${lines}`)
-      }}
-      onAppendTasks={async (docId, tasks) => {
-        const lines = tasks.map(task => `- [ ] ${task}`).join('\n')
-        await appendMarkdown(docId, `## 行动项\n\n${lines}`)
       }}
     />}
   </>

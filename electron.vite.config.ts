@@ -50,6 +50,7 @@ export default defineConfig({
               { name: 'editor-feature', test: /src[\\/]renderer[\\/]features[\\/]editor[\\/]/ },
               { name: 'workbench-feature', test: /src[\\/]renderer[\\/]features[\\/]workbench[\\/]/ },
               { name: 'sync-feature', test: /src[\\/]renderer[\\/]features[\\/]sync[\\/]/ },
+              { name: 'ai-agent', test: /src[\\/]renderer[\\/]features[\\/]ai[\\/]agent[\\/]/ },
               { name: 'ai-feature', test: /src[\\/]renderer[\\/]features[\\/]ai[\\/]/ },
               { name: 'share-card', test: /features[\\/]desktop[\\/](shareCard|shareText|ShareCardModal)\.tsx?$/ },
               { name: 'database-feature', test: /(features[\\/]database|shared[\\/]formula)[\\/]/ },

@@ -17,7 +17,7 @@ import './settings.css'
 
 export const sections = [
   { id: 'appearance', label: '外观与排版', icon: Palette, keyword: 'appearance theme font' },
-  { id: 'ai', label: 'AI 副驾驶', icon: Sparkles, keyword: 'ai llm ollama deepseek openai claude 人工智能 助手 密钥' },
+  { id: 'ai', label: 'AI 与 Agent', icon: Sparkles, keyword: 'ai agent mcp token llm deepseek openai claude 人工智能 助手 密钥' },
   { id: 'snippets', label: '自定义样式', icon: Code2, keyword: 'css snippets' },
   { id: 'plugins', label: '扩展插件', icon: Puzzle, keyword: 'plugin extensions' },
   { id: 'capture', label: '速记与快捷键', icon: Keyboard, keyword: 'capture shortcut' },
@@ -53,7 +53,10 @@ export function SettingsView({
   const [leaving, setLeaving] = useState<SettingsSection | 'close'>()
   const id = useId()
   const aiSettings = useCloudAiStore(store => store.aiSettings)
+  const syncUser = useCloudAiStore(store => store.syncState.user)
+  const localUsageStats = useCloudAiStore(store => store.localUsageStats)
   const setAiSettings = useCloudAiStore(store => store.setAiSettings)
+  const openAccount = useCloudAiStore(store => store.openAccount)
   const reduced = useReducedMotion()
   const transition = useSnappy()
   const selected = sections.find(item => item.id === current)!
@@ -116,7 +119,14 @@ export function SettingsView({
           animate={{ opacity: 1, y: 0 }} transition={reduced ? { duration: 0 } : SPRING_PANEL}>
           {current === 'appearance' && <AppearancePanel state={state} />}
           {current === 'ai' && window.hjmnote?.ai && <AiSettingsPanel api={window.hjmnote.ai}
+            agentApi={window.hjmnote.agent}
             initialSettings={aiSettings} onSettingsChange={setAiSettings}
+            localUsageStats={localUsageStats}
+            cloudLoggedIn={!!syncUser}
+            onOpenCloudLogin={() => {
+              navigate('close')
+              openAccount()
+            }}
             onStreamEvent={window.hjmnote.window.onAiStreamEvent} />}
           {current === 'snippets' && <SnippetsPanel state={state} onDirty={setDirty} />}
           {current === 'plugins' && <PluginsPanel state={state} />}

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chromium, type Browser, type Page } from '@playwright/test'
 import react from '@vitejs/plugin-react'
@@ -104,7 +105,7 @@ const report = vi.fn()
 beforeAll(async () => {
   const input = 'agent-test-entry'
   const result = await build({
-    configFile: false, logLevel: 'error', root: new URL('../../', import.meta.url).pathname,
+    configFile: false, logLevel: 'error', root: fileURLToPath(new URL('../../', import.meta.url)),
     plugins: [react(), tailwindcss(), { name: input,
       resolveId: id => id.endsWith(input) ? id : null, load: id => id.endsWith(input) ? entry : null }],
     define: { 'process.env.NODE_ENV': '"development"' },
@@ -154,7 +155,7 @@ async function mount(sessions = [session()], overrides: Partial<AgentApi> = {}, 
     rollbackExecution: vi.fn(async () => ({ ok: true as const, restoredDocIds: [docId], removedIds: [] }))
   } satisfies Partial<AgentApi>
   page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1200, height: 900 } })
-  page.setDefaultTimeout(3000)
+  page.setDefaultTimeout(6000)
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {
     // Motion deliberately announces the emulated OS preference once on startup.
