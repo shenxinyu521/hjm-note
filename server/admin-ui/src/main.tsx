@@ -1,3 +1,4 @@
+import './api/validation'
 import { createRoot } from 'react-dom/client'
 import { MotionConfig } from 'motion/react'
 import { App } from './App'

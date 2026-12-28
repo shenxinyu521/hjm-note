@@ -1,19 +1,26 @@
 import { z } from 'zod'
-import { formatAuditDetail } from '../utils/audit'
+import { formatAuditEntry } from '../utils/audit'
 import {
-  devicePlatforms, registrationModes, userRoles, userStatuses,
+  adminUpdateRuntimeConfigSchema, devicePlatforms, registrationModes, userRoles, userStatuses,
   type AdminAuditEntry, type AdminBackupResult, type AdminGcResult, type AdminInviteCode,
-  type AdminOverviewStats, type AdminRuntimeConfig, type AdminUserRow, type AuthSessionResponse,
+  type AdminOverviewStats, type AdminRuntimeConfig, type AdminTopAiConsumer, type AdminUserRow, type AuthSessionResponse,
   type CloudDevice, type CloudUserProfile
 } from '../../../../src/shared/contracts/sync'
 
 // Validate the JSON boundary and strip fields that the console must never display or retain.
 const count = z.number().nonnegative()
+const tokens = z.int().nonnegative()
+// Unavailable readings can be absent or JSON null. Keep all other values validated.
+const reading = <T extends z.ZodType>(schema: T) => schema.nullable().transform(value => value ?? undefined).optional()
+const tokenReading = reading(tokens)
+const costReading = reading(count)
 const text = z.string()
 const id = text.min(1)
 const user = z.object({
   id, email: id, displayName: text, role: z.enum(userRoles), status: z.enum(userStatuses),
-  storageUsedBytes: count, storageQuotaBytes: count, aiDailyUsed: count, aiDailyQuota: count, createdAt: count
+  storageUsedBytes: count, storageQuotaBytes: count, aiDailyUsed: count, aiDailyQuota: count, createdAt: count,
+  aiDailyTokenQuota: tokenReading, aiDailyTokensUsed: tokenReading,
+  aiBonusTokens: tokenReading, aiUnlimited: reading(z.boolean())
 }) satisfies z.ZodType<CloudUserProfile>
 
 const device = z.object({
@@ -25,19 +32,36 @@ export const session = identity.extend({
   accessToken: id, refreshToken: id, expiresAt: count
 }) satisfies z.ZodType<AuthSessionResponse>
 
+const consumer = z.object({
+  userId: id, email: id, displayName: text, inputTokens: tokens, outputTokens: tokens,
+  billedTokens: tokens, estimatedCostCny: count, requestCount: count
+}) satisfies z.ZodType<AdminTopAiConsumer>
+
 export const overview = z.object({
   totalUsers: count, activeUsers7d: count, bannedUsers: count, totalDevices: count, totalSyncedEntities: count,
   totalAssetsCount: count, totalStorageUsedBytes: count, deduplicatedBlobBytes: count,
   diskFreeBytes: count.nullable(), diskTotalBytes: count.nullable(), aiRequestsToday: count, aiRequests7d: count,
+  aiInputTokensToday: tokenReading, aiOutputTokensToday: tokenReading,
+  aiBilledTokensToday: tokenReading, aiEstimatedCostCnyToday: costReading,
+  aiInputTokens7d: tokenReading, aiOutputTokens7d: tokenReading,
+  aiBilledTokens7d: tokenReading, aiEstimatedCostCny7d: costReading,
+  aiTopConsumers7d: reading(z.array(consumer)),
   uptimeSeconds: count, dbSizeBytes: count
 }) satisfies z.ZodType<AdminOverviewStats>
 
-const row = user.extend({
-  deviceCount: count, entityCount: count, lastActiveAt: count.nullable()
+export const row = user.extend({
+  deviceCount: count, entityCount: count, lastActiveAt: count.nullable(),
+  aiInputTokensToday: tokenReading, aiOutputTokensToday: tokenReading, aiEstimatedCostCny7d: costReading
 }) satisfies z.ZodType<AdminUserRow>
 export const users = z.object({ items: z.array(row), total: count })
 
+const runtime = adminUpdateRuntimeConfigSchema.shape
 export const config = z.object({
+  aiDefaultDailyTokenQuota: reading(runtime.aiDefaultDailyTokenQuota),
+  aiOutputTokenWeight: reading(runtime.aiOutputTokenWeight),
+  aiInputPricePerMillionCny: reading(runtime.aiInputPricePerMillionCny),
+  aiOutputPricePerMillionCny: reading(runtime.aiOutputPricePerMillionCny),
+  aiMaxStepsPerRun: reading(runtime.aiMaxStepsPerRun),
   registrationMode: z.enum(registrationModes), defaultStorageQuotaBytes: count, maxAssetSizeBytes: count,
   aiProxyEnabled: z.boolean(), aiUpstreamBaseUrl: text, aiUpstreamModel: text,
   aiUpstreamApiKeyConfigured: z.boolean(), aiDefaultDailyQuota: count
@@ -49,8 +73,8 @@ const invite = z.object({
 }) satisfies z.ZodType<AdminInviteCode>
 
 const entry = z.object({
-  id, actorEmail: text, action: text, targetType: text, targetId: text.nullable(), detail: text.transform(formatAuditDetail), createdAt: count
-}) satisfies z.ZodType<AdminAuditEntry>
+  id, actorEmail: text, action: text, targetType: text, targetId: text.nullable(), detail: text, createdAt: count
+}).transform(formatAuditEntry) satisfies z.ZodType<AdminAuditEntry>
 
 export const devices = z.array(device)
 export const invites = z.array(invite)

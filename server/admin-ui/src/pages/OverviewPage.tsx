@@ -1,19 +1,97 @@
 import type { ReactNode } from 'react'
 import {
-  ArrowUpRight, Bot, Database, Files, HardDrive, Layers, MonitorSmartphone, Server, Settings2,
-  UsersRound, type LucideIcon
+  ArrowUpRight, Bot, CalendarDays, Database, Files, HardDrive, Layers, ListOrdered, MonitorSmartphone,
+  Server, Settings2, UsersRound, type LucideIcon
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { AdminOverviewStats, RegistrationMode } from '../../../../src/shared/contracts/sync'
 import type { AdminClient } from '../api/adminClient'
 import { Badge, Button, LoadNotice, PageTitle, RefreshButton, SPRING_PANEL } from '../components/ui'
 import { useResource } from '../components/useRequest'
-import { computeDedupRatio, formatBytes, formatPercent, formatUptime, quotaLevel, quotaRatio } from '../utils/format'
+import {
+  computeDedupRatio, formatBytes, formatCny, formatPercent, formatTokens, formatUptime, quotaLevel, quotaRatio
+} from '../utils/format'
 
 const registration: Record<RegistrationMode, string> = {
   open: '公开开放注册', invite_only: '仅限邀请码', closed: '暂停新注册'
 }
 const count = (value: number) => value.toLocaleString('zh-CN')
+type Navigate = (page: 'users' | 'controls', target?: string) => void
+
+function TokenMetric({ label, icon: Icon, input, output, billed, cost, requests }: {
+  label: string
+  icon: LucideIcon
+  input: number
+  output: number
+  billed: number
+  cost: number
+  requests: number
+}) {
+  const reduce = useReducedMotion()
+  const total = input + output
+  return <article className="card token-metric">
+    <div className="card-heading">
+      <h2><Icon size={18} />{label}</h2>
+      <span className="muted">调用 {count(requests)} 次</span>
+    </div>
+    <dl className="token-readings">
+      <div><dt>折算用量</dt><dd title={`${count(billed)} tokens`}>{formatTokens(billed)} <small>tokens</small></dd></div>
+      <div><dt>预估上游成本</dt><dd className="accent-text">{formatCny(cost)}</dd></div>
+    </dl>
+    <div className="token-split">
+      <span title={`${count(input)} tokens`}>输入 <b>{formatTokens(input)}</b></span>
+      <span title={`${count(output)} tokens`}>输出 <b>{formatTokens(output)}</b></span>
+    </div>
+    <div className="meter token-mix" data-empty={total === 0} aria-hidden>
+      <motion.div initial={false} animate={{ scaleX: quotaRatio(input, total) }}
+        transition={reduce ? { duration: 0 } : SPRING_PANEL} />
+    </div>
+  </article>
+}
+
+export function TokenOverview({ stats, navigate }: { stats: AdminOverviewStats; navigate: Navigate }) {
+  const consumers = stats.aiTopConsumers7d ?? []
+  return <>
+    <div className="two-columns">
+      <TokenMetric label="今日 AI Token" icon={Bot} requests={stats.aiRequestsToday}
+        input={stats.aiInputTokensToday ?? 0} output={stats.aiOutputTokensToday ?? 0}
+        billed={stats.aiBilledTokensToday ?? 0} cost={stats.aiEstimatedCostCnyToday ?? 0} />
+      <TokenMetric label="近 7 日 AI Token" icon={CalendarDays} requests={stats.aiRequests7d}
+        input={stats.aiInputTokens7d ?? 0} output={stats.aiOutputTokens7d ?? 0}
+        billed={stats.aiBilledTokens7d ?? 0} cost={stats.aiEstimatedCostCny7d ?? 0} />
+    </div>
+    <section className="card table-card consumers" id="token-ranking" tabIndex={-1}>
+      <div className="card-heading">
+        <h2><ListOrdered size={18} />近 7 日高消耗用户 Top 排行</h2>
+        <div className="flex gap-1">
+          <Button className="plain small" onClick={() => navigate('controls', 'token-billing')}><Settings2 size={14} />计费设置</Button>
+          <Button className="plain small" onClick={() => navigate('users', 'user-search')}>管理额度<ArrowUpRight size={14} /></Button>
+        </div>
+      </div>
+      {!consumers.length ? <p className="empty">近 7 日暂无 AI Token 消耗记录</p> :
+        <div className="scroll-table">
+          <table className="ranking-table" aria-label="近 7 日高消耗用户排行">
+            <thead><tr>
+              <th>排名</th><th>用户</th><th>输入 Token</th><th>输出 Token</th>
+              <th>折算总 Token</th><th>预估成本</th><th>请求数</th>
+            </tr></thead>
+            <tbody>{consumers.map((user, index) => <tr key={user.userId}>
+              <td>{String(index + 1).padStart(2, '0')}</td>
+              <td>
+                <b className="block truncate" title={user.displayName}>{user.displayName || '未设置昵称'}</b>
+                <span className="block truncate hint" title={user.email}>{user.email}</span>
+              </td>
+              <td data-label="输入" title={count(user.inputTokens)}>{formatTokens(user.inputTokens)}</td>
+              <td data-label="输出" title={count(user.outputTokens)}>{formatTokens(user.outputTokens)}</td>
+              <td data-label="折算总量" title={count(user.billedTokens)}><b>{formatTokens(user.billedTokens)}</b></td>
+              <td data-label="预估成本" className="accent-text">{formatCny(user.estimatedCostCny)}</td>
+              <td data-label="请求数">{count(user.requestCount)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+    </section>
+  </>
+}
 
 function Metric({ icon: Icon, label, value, children, onClick }: {
   icon: LucideIcon
@@ -91,10 +169,7 @@ function DedupPanel({ stats }: { stats: AdminOverviewStats }) {
   </section>
 }
 
-export function OverviewPage({ client, navigate }: {
-  client: AdminClient
-  navigate: (page: 'users' | 'controls') => void
-}) {
+export function OverviewPage({ client, navigate }: { client: AdminClient; navigate: Navigate }) {
   const state = useResource(async () => ({
     stats: await client.getOverview(),
     updated: new Date().toLocaleTimeString('zh-CN', { hourCycle: 'h23' })
@@ -112,6 +187,7 @@ export function OverviewPage({ client, navigate }: {
     </PageTitle>
     <LoadNotice state={state} />
     {stats && <>
+      <TokenOverview stats={stats} navigate={navigate} />
       <div className="metric-grid">
         <Metric icon={UsersRound} label="注册用户" value={count(stats.totalUsers)} onClick={() => navigate('users')}>
           <span>7 日活跃 <b>{count(stats.activeUsers7d)}</b></span><span>封禁 <b>{count(stats.bannedUsers)}</b></span>
@@ -123,9 +199,6 @@ export function OverviewPage({ client, navigate }: {
           <span>去重节省率 <b className="accent-text">{formatPercent(computeDedupRatio(
             stats.totalStorageUsedBytes, stats.deduplicatedBlobBytes
           ))}</b></span>
-        </Metric>
-        <Metric icon={Bot} label="今日 AI 调用" value={count(stats.aiRequestsToday)} onClick={() => navigate('controls')}>
-          <span>近 7 日 <b>{count(stats.aiRequests7d)}</b> 次</span>
         </Metric>
       </div>
       <div className="two-columns">

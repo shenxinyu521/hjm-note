@@ -36,10 +36,13 @@ function Palette({ close, navigate, dark, toggleTheme }: Appearance & {
   navigate: (to: Destination) => void
 }) {
   const shortcuts: Array<Route & { label: string; Icon: LucideIcon }> = [
+    { label: '查看 Token 成本与高消耗用户排行', Icon: Activity, page: 'overview', target: 'token-ranking' },
+    { label: '调整用户 Token 额度、无上限与加油包', Icon: UsersRound, page: 'users', target: 'user-search' },
     { label: '查找用户 · 调整配额、封禁、重置密码或踢出设备', Icon: Search, page: 'users', target: 'user-search' },
     { label: '修改注册策略与默认配额', Icon: Settings2, page: 'controls', target: 'registration' },
     { label: '批量生成邀请码', Icon: Ticket, page: 'controls', target: 'invites' },
     { label: '配置云端 AI 体验代理', Icon: Bot, page: 'controls', target: 'ai-proxy' },
+    { label: '配置 Token 日额、折算倍率、单价与 Agent 步数', Icon: Settings2, page: 'controls', target: 'token-billing' },
     { label: '在线热备份数据库', Icon: DatabaseBackup, page: 'ops', target: 'backup' },
     { label: '清理孤儿附件', Icon: Trash2, page: 'ops', target: 'gc' },
     { label: '查看审计日志', Icon: History, page: 'ops', target: 'audit' }
@@ -159,7 +162,7 @@ export function AdminShell({ client, identity, logout, ...appearance }: ShellPro
       <div className="rail-footer">
         <ShieldCheck size={16} />
         <span className="rail-label">管理控制台</span>
-        <span className="rail-label version">v1.3</span>
+        <span className="rail-label version">v1.4</span>
       </div>
     </motion.aside>
     <div className="workspace">
@@ -181,7 +184,8 @@ export function AdminShell({ client, identity, logout, ...appearance }: ShellPro
       <main className="content" ref={main}>
         <motion.div key={route.page} className="page" initial={{ y: reduce ? 0 : 4, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }} transition={SPRING_PANEL}>
-          {route.page === 'overview' && <OverviewPage client={client} navigate={page => navigate({ page })} />}
+          {route.page === 'overview' && <OverviewPage client={client}
+            navigate={(page, target) => navigate({ page, target })} />}
           {route.page === 'users' && <UsersPage client={client} identity={identity} />}
           {route.page === 'controls' && <ControlsPage client={client} onDirty={setDirty} />}
           {route.page === 'ops' && <OpsAuditPage client={client} />}
