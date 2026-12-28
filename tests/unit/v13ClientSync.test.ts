@@ -187,7 +187,7 @@ beforeEach(() => {
   cpSync(left, right, { recursive: true })
   a.initialize()
   b.initialize()
-  cloud.vaultId = a.vaultId
+  cloud.vaultId = cloud.user.id
   pulls = []
   macA = openEngine(a)
   macB = openEngine(b, { onVaultPulled: summary => pulls.push(summary) })
@@ -757,6 +757,7 @@ describe('batch and account boundaries', () => {
     expect(cloud.pushes).toHaveLength(count + 1)
     await macA.logout()
     cloud.user = { ...cloud.user, id: uuidv7() }
+    cloud.vaultId = cloud.user.id
     await macA.login(credentials)
     await macA.syncNow()
     expect(cloud.pushes).toHaveLength(count + 2)

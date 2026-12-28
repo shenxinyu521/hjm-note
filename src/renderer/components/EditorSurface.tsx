@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
 import type { OutlineHeading } from '../../shared/contracts/editor'
 import type { DocumentDetail } from '../../shared/types'
+import { InlineAiEditor } from '../features/ai/inline'
 import { EmbeddedDatabaseExtension } from '../features/editor/EmbeddedDatabaseExtension'
 import { BlockEditor } from '../features/editor'
 import { createKnowledgeExtensions } from '../features/knowledge'
+import { useCloudAiStore } from '../stores/cloudAiStore'
 import { useWorkspace } from '../stores/workspaceStore'
 
 export function useDocumentDetail(id: string) {
@@ -37,7 +39,9 @@ export function StudioEditor({ page, active = false, embedded = false, typewrite
   const { run, saveRich, savePage, navigate, createLinkedPage } = useWorkspace.getState()
   const editable = useWorkspace(state => embedded || (active && state.editing))
   const jump = useWorkspace(state => active ? state.jump : null)
+  const aiEnabled = useCloudAiStore(state => state.aiSettings.enabled)
   const editor = useRef<Editor | null>(null)
+  const [editorInstance, setEditorInstance] = useState<Editor | null>(null)
   const headings = useRef<OutlineHeading[]>([])
   const current = useRef<string | null>(null)
   const extensions = useMemo(() => [EmbeddedDatabaseExtension, ...createKnowledgeExtensions({
@@ -83,6 +87,7 @@ export function StudioEditor({ page, active = false, embedded = false, typewrite
       onEditorReady={instance => {
         const previous = editor.current
         editor.current = instance
+        setEditorInstance(instance)
         if ((active || embedded) && (instance || useWorkspace.getState().editor === previous)) {
           useWorkspace.setState({ editor: instance })
         }
@@ -95,5 +100,8 @@ export function StudioEditor({ page, active = false, embedded = false, typewrite
         current.current = blockId
         if (active && useWorkspace.getState().activeId === id) useWorkspace.setState({ activeHeading: blockId })
       }} />
+    {active && !embedded && editorInstance && window.hjmnote?.ai && <InlineAiEditor
+      editor={editorInstance} enabled={aiEnabled} docTitle={page.title}
+      api={window.hjmnote.ai} onStreamEvent={window.hjmnote.window.onAiStreamEvent} />}
   </article>
 }

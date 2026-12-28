@@ -9,21 +9,6 @@
   </head>
   <body>
     <div id="root"></div>
-    <script>
-      // A server may serve the mount point directly without a trailing slash.
-      if (!location.pathname.endsWith('/') && !location.pathname.endsWith('/index.html')) {
-        const base = document.createElement('base')
-        base.href = location.origin + location.pathname + '/'
-        document.head.append(base)
-      }
-      try {
-        if (localStorage.getItem('hjm.cloud.theme') === 'deep-obsidian') {
-          document.documentElement.dataset.theme = 'deep-obsidian'
-        }
-      } catch {}
-      const assets = document.getElementById('admin-assets')
-      if (assets) document.head.append(assets.content)
-    </script>
     <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

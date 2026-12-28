@@ -8,6 +8,8 @@ import type { KnowledgeIpcContract } from './contracts/knowledge'
 import type { DatabaseIpcContract } from './contracts/database'
 import type { UnifiedSearchIpcContract } from './contracts/search'
 import type { OrganizationIpcContract } from './contracts/organization'
+import type { SyncConnectionState, SyncIpcContract } from './contracts/sync'
+import type { AiIpcContract, AiStreamEvent } from './contracts/ai'
 import type {
   AppSettings, CreateDocumentInput, DocumentDetail, DocumentSummary, SearchHit, SearchOptions,
   TagWithCount, UpdateDocumentInput, VaultStatus
@@ -20,10 +22,16 @@ export type MenuCommand =
   | 'newFolder' | 'tasks' | 'find' | 'typewriter'
   | 'newCanvas' | 'history' | 'transfer' | 'quickCapture' | 'preferences'
   | 'navigateBack' | 'navigateForward' | 'copyMarkdown' | 'duplicateDoc' | 'manageTags'
+  | 'aiAssistant' | 'cloudSync'
+
+export interface VaultPulledNotice {
+  changedDocIds: string[]
+  changedEntities: number
+}
 
 export interface IpcContract extends EditorIpcContract, WorkbenchIpcContract, KnowledgeIpcContract,
   TasksIpcContract, DatabaseIpcContract, CanvasIpcContract, PortabilityIpcContract, DesktopIpcContract,
-  UnifiedSearchIpcContract, OrganizationIpcContract {
+  UnifiedSearchIpcContract, OrganizationIpcContract, SyncIpcContract, AiIpcContract {
   'portability:openSaveDialog': (filename: string, format: ExportFormat) => string | null
   'window:openQuickCapture': () => void
   'window:hideQuickCapture': () => void
@@ -61,12 +69,17 @@ export const appEvents = {
   confirmClose: 'window:confirmClose',
   updateState: 'window:updateState',
   openUpdates: 'window:openUpdates',
-  openChangelog: 'window:openChangelog'
+  openChangelog: 'window:openChangelog',
+  syncState: 'window:syncState',
+  vaultPulled: 'window:vaultPulled',
+  aiStreamEvent: 'window:aiStreamEvent'
 } as const
 
 export interface HjmNoteApi {
   tasks: ApiGroup<'tasks'>
   organization: ApiGroup<'organization'>
+  sync: ApiGroup<'sync'>
+  ai: ApiGroup<'ai'>
   canvases: ApiGroup<'canvases'>
   history: ApiGroup<'history'>
   portability: ApiGroup<'portability'>
@@ -88,5 +101,8 @@ export interface HjmNoteApi {
     onUpdateState: (callback: (state: UpdateState) => void) => () => void
     onOpenUpdates: (callback: () => void) => () => void
     onOpenChangelog: (callback: () => void) => () => void
+    onSyncState: (callback: (state: SyncConnectionState) => void) => () => void
+    onVaultPulled: (callback: (notice: VaultPulledNotice) => void) => () => void
+    onAiStreamEvent: (callback: (event: AiStreamEvent) => void) => () => void
   }
 }

@@ -15,6 +15,8 @@ import { workbenchArgValidators } from '../../src/shared/contracts/workbench'
 import { knowledgeArgValidators } from '../../src/shared/contracts/knowledge'
 import { organizationArgValidators } from '../../src/shared/contracts/organization'
 import { unifiedSearchArgValidators } from '../../src/shared/contracts/search'
+import { syncArgValidators } from '../../src/shared/contracts/sync'
+import { aiArgValidators } from '../../src/shared/contracts/ai'
 import { databaseArgValidators } from '../../src/shared/contracts/database'
 import type { Channel } from '../../src/shared/ipc'
 
@@ -50,8 +52,8 @@ it('accepts only the active main frame, validates arguments, and routes operatio
     const invoke = (channel: Channel, ...args: unknown[]) => calls.get(channel)!(event, ...args)
     const features = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
       ...taskArgValidators, ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators,
-      ...organizationArgValidators, ...unifiedSearchArgValidators }
-    expect(Object.keys(features)).toHaveLength(84)
+      ...organizationArgValidators, ...unifiedSearchArgValidators, ...syncArgValidators, ...aiArgValidators }
+    expect(Object.keys(features)).toHaveLength(105)
     for (const route of Object.keys(features) as Channel[]) {
       expect(calls.has(route)).toBe(true)
       expect(await invoke(route, null, null, 'extra')).toEqual({ ok: false, message: '请求参数无效' })

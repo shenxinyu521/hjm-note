@@ -1,7 +1,9 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Activity, AlertCircle, ArrowUpCircle, Code2, Folder, Keyboard, Palette, Puzzle, X } from 'lucide-react'
+import { Activity, AlertCircle, ArrowUpCircle, Code2, Folder, Keyboard, Palette, Puzzle, Sparkles, X } from 'lucide-react'
 import type { UpdateState } from '../../../shared/contracts/desktop'
+import { AiSettingsPanel } from '../ai/settings'
+import { useCloudAiStore } from '../../stores/cloudAiStore'
 import { SPRING_PANEL } from '../../motion'
 import { AppearancePanel } from './AppearancePanel'
 import { DesktopDialog, useSnappy } from './controls'
@@ -15,6 +17,7 @@ import './settings.css'
 
 export const sections = [
   { id: 'appearance', label: '外观与排版', icon: Palette, keyword: 'appearance theme font' },
+  { id: 'ai', label: 'AI 副驾驶', icon: Sparkles, keyword: 'ai llm ollama deepseek openai claude 人工智能 助手 密钥' },
   { id: 'snippets', label: '自定义样式', icon: Code2, keyword: 'css snippets' },
   { id: 'plugins', label: '扩展插件', icon: Puzzle, keyword: 'plugin extensions' },
   { id: 'capture', label: '速记与快捷键', icon: Keyboard, keyword: 'capture shortcut' },
@@ -49,6 +52,8 @@ export function SettingsView({
   const [dirty, setDirty] = useState(false)
   const [leaving, setLeaving] = useState<SettingsSection | 'close'>()
   const id = useId()
+  const aiSettings = useCloudAiStore(store => store.aiSettings)
+  const setAiSettings = useCloudAiStore(store => store.setAiSettings)
   const reduced = useReducedMotion()
   const transition = useSnappy()
   const selected = sections.find(item => item.id === current)!
@@ -110,6 +115,9 @@ export function SettingsView({
         <motion.div key={current} className="ds-panel" initial={reduced ? false : { opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }} transition={reduced ? { duration: 0 } : SPRING_PANEL}>
           {current === 'appearance' && <AppearancePanel state={state} />}
+          {current === 'ai' && window.hjmnote?.ai && <AiSettingsPanel api={window.hjmnote.ai}
+            initialSettings={aiSettings} onSettingsChange={setAiSettings}
+            onStreamEvent={window.hjmnote.window.onAiStreamEvent} />}
           {current === 'snippets' && <SnippetsPanel state={state} onDirty={setDirty} />}
           {current === 'plugins' && <PluginsPanel state={state} />}
           {current === 'capture' && <ShortcutPanel state={state} />}

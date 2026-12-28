@@ -49,6 +49,8 @@ export default defineConfig({
               { name: 'workspace-state', test: /src[\\/]renderer[\\/]stores[\\/]/ },
               { name: 'editor-feature', test: /src[\\/]renderer[\\/]features[\\/]editor[\\/]/ },
               { name: 'workbench-feature', test: /src[\\/]renderer[\\/]features[\\/]workbench[\\/]/ },
+              { name: 'sync-feature', test: /src[\\/]renderer[\\/]features[\\/]sync[\\/]/ },
+              { name: 'ai-feature', test: /src[\\/]renderer[\\/]features[\\/]ai[\\/]/ },
               { name: 'share-card', test: /features[\\/]desktop[\\/](shareCard|shareText|ShareCardModal)\.tsx?$/ },
               { name: 'database-feature', test: /(features[\\/]database|shared[\\/]formula)[\\/]/ },
               // The sidebar imports drop helpers eagerly. Keep the board itself lazy.

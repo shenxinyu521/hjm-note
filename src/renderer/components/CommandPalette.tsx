@@ -10,6 +10,10 @@ import { treeTitle } from '../features/workbench/treeModel'
 import { localDateKey } from '../../shared/text'
 import { fontFamilies, themes } from '../../shared/types'
 import { usePage, useWorkspace, type PaletteMode } from '../stores/workspaceStore'
+import { useCloudAiStore } from '../stores/cloudAiStore'
+import { InlineAiCommands } from '../features/ai/inline'
+import { VaultAssistantCommands } from '../features/ai/assistant'
+import { SyncCommands } from '../features/sync'
 import { editorCommands, runEditorCommand } from '../features/editor'
 import { KnowledgeCommands } from '../features/knowledge'
 import { DesktopCommands } from '../features/desktop'
@@ -48,6 +52,9 @@ const actionGroups: Array<{ label: string; requiresPage?: boolean; entries: [Men
 function Actions() {
   const { run, showModal, settings, updateSettings, trash, patch, tags, docs, selectDate, move,
     editor, databaseCommands, canvasCommands, taskCommands, createDoc } = useWorkspace()
+  const syncState = useCloudAiStore(state => state.syncState)
+  const aiEnabled = useCloudAiStore(state => state.aiSettings.enabled)
+  const { setSyncState, openAccount, openConflicts, openAssistant } = useCloudAiStore.getState()
   const page = usePage()
   const article = page && page.kind !== 'folder' ? page : undefined
   const close = () => showModal(null)
@@ -83,6 +90,13 @@ function Actions() {
       onHistory={article ? creating => showModal(creating ? 'checkpoint' : 'history', article.id) : undefined} />
     <DesktopCommands onDismiss={close} editor={editor} onCreateNote={title => createDoc({ title })}
       onOpenDaily={() => selectDate(localDateKey())} onError={error => useWorkspace.setState({ error })} />
+    {window.hjmnote?.sync && <SyncCommands api={window.hjmnote.sync} state={syncState}
+      onStateChange={setSyncState} onOpenAccount={openAccount} onOpenConflicts={openConflicts}
+      onDismiss={close} onError={error => useWorkspace.setState({ error: error instanceof Error ? error.message : '同步失败' })} />}
+    {aiEnabled && <VaultAssistantCommands onOpen={openAssistant} onDismiss={close} />}
+    {aiEnabled && editor?.isEditable && <Command.Group heading="写作 AI">
+      <InlineAiCommands editor={editor} enabled={aiEnabled} onDismiss={close} />
+    </Command.Group>}
     {!editor && !!databaseCommands.length && <Command.Group heading="当前数据库">
       {databaseCommands.map(item => <Command.Item key={item.id} value={item.label} onSelect={() => {
         close()

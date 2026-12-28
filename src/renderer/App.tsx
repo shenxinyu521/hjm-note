@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { AlertCircle, X } from 'lucide-react'
 import { useWorkspace } from './stores/workspaceStore'
+import { useCloudAiBridge, useCloudAiStore } from './stores/cloudAiStore'
 import { SPRING_PANEL } from './motion'
 import { LeftSidebar } from './components/LeftSidebar'
 import { SidebarToggle, Titlebar } from './components/Titlebar'
@@ -12,8 +13,12 @@ import { VaultSwitcherModal } from './components/VaultSwitcherModal'
 import { IconButton } from './components/common'
 
 import type { PaneTab } from '../shared/contracts/workbench'
+import { richDocToMarkdown } from '../shared/contracts/portability'
+import { localDateKey } from '../shared/text'
+import { VaultAssistantDrawer } from './features/ai/assistant'
 import { DesktopProvider } from './features/desktop'
 import { ImportExportModal, VersionHistoryModal } from './features/portability'
+import { ConflictResolverModal, SyncAccountModal } from './features/sync'
 import { TasksView } from './features/tasks'
 import { DatabaseWorkspace } from './features/database'
 import { KnowledgeGraphView } from './features/knowledge'
@@ -114,6 +119,77 @@ function TagManager() {
     api={window.hjmnote.organization} onClose={closeModal} onTagsChange={setTagsState} />
 }
 
+function CloudAndAiSurfaces({ vaultId }: { vaultId: string }) {
+  const syncState = useCloudAiStore(state => state.syncState)
+  const aiEnabled = useCloudAiStore(state => state.aiSettings.enabled)
+  const accountOpen = useCloudAiStore(state => state.accountOpen)
+  const conflictsOpen = useCloudAiStore(state => state.conflictsOpen)
+  const assistantOpen = useCloudAiStore(state => state.assistantOpen)
+  const assistantTab = useCloudAiStore(state => state.assistantTab)
+  const { setSyncState, closeAccount, closeConflicts, openConflicts, closeAssistant } = useCloudAiStore.getState()
+  const docs = useWorkspace(state => state.docs)
+  const activeId = useWorkspace(state => state.activeId)
+  const activeDoc = docs.find(doc => doc.id === activeId && doc.deletedAt === null)
+  const currentDocument = activeDoc && activeDoc.kind !== 'folder'
+    ? { id: activeDoc.id, title: activeDoc.title } : null
+  const folderDoc = activeDoc
+    ? (activeDoc.kind === 'folder' ? activeDoc : docs.find(doc => doc.id === activeDoc.parentId && doc.kind === 'folder'))
+    : undefined
+  const currentFolder = folderDoc ? { id: folderDoc.id, title: folderDoc.title } : null
+
+  async function appendMarkdown(docId: string, block: string, openAfter = false) {
+    const { flush, acceptPage } = useWorkspace.getState()
+    await flush()
+    const doc = await window.hjmnote.documents.get(docId)
+    if (!doc) throw new Error('文档不存在或已被删除')
+    const base = richDocToMarkdown(doc.content, doc.plainText).trimEnd()
+    const next = base ? `${base}\n\n${block}` : block
+    const updated = await window.hjmnote.documents.update(docId, { plainText: next })
+    acceptPage(updated, openAfter)
+  }
+
+  return <>
+    {window.hjmnote?.sync && <>
+      <SyncAccountModal open={accountOpen} api={window.hjmnote.sync} state={syncState}
+        onClose={closeAccount} onStateChange={setSyncState} onOpenConflicts={openConflicts} />
+      <ConflictResolverModal open={conflictsOpen} api={window.hjmnote.sync} state={syncState}
+        onClose={closeConflicts} onStateChange={setSyncState} />
+    </>}
+    {aiEnabled && window.hjmnote?.ai && <VaultAssistantDrawer
+      vaultId={vaultId} open={assistantOpen} initialTab={assistantTab}
+      onOpenChange={open => { if (!open) closeAssistant() }}
+      currentDocument={currentDocument} currentFolder={currentFolder}
+      api={window.hjmnote.ai} onStreamEvent={window.hjmnote.window.onAiStreamEvent}
+      onOpenCitation={(docId, blockId) => { void useWorkspace.getState().open(docId, false, blockId ?? undefined) }}
+      onSaveAsDocument={async (title, markdown) => {
+        const created = await window.hjmnote.documents.create({ title, plainText: markdown })
+        useWorkspace.getState().acceptPage(created, true)
+      }}
+      onAppendToDaily={async markdown => {
+        const daily = await window.hjmnote.workbench.openOrCreateDaily(localDateKey())
+        await appendMarkdown(daily.id, markdown, true)
+      }}
+      onApplyTags={async (docId, additions) => {
+        const { flush, acceptPage } = useWorkspace.getState()
+        await flush()
+        const doc = await window.hjmnote.documents.get(docId)
+        if (!doc) throw new Error('文档不存在或已被删除')
+        const merged = Array.from(new Set([...doc.tags.map(tag => tag.name), ...additions]))
+        const updated = await window.hjmnote.documents.update(docId, { tagNames: merged })
+        acceptPage(updated)
+      }}
+      onInsertLinks={async (docId, titles) => {
+        const lines = titles.map(title => `- [[${title}]]`).join('\n')
+        await appendMarkdown(docId, `## 相关笔记\n\n${lines}`)
+      }}
+      onAppendTasks={async (docId, tasks) => {
+        const lines = tasks.map(task => `- [ ] ${task}`).join('\n')
+        await appendMarkdown(docId, `## 行动项\n\n${lines}`)
+      }}
+    />}
+  </>
+}
+
 function LibraryDialogs() {
   const modal = useWorkspace(state => state.modal)
   const vaultName = useWorkspace(state => state.status?.activeVault.name)
@@ -146,6 +222,7 @@ function useWindowWidth() {
 export function App() {
   const settings = useWorkspace(state => state.settings)
   const vaultId = useWorkspace(state => state.status?.activeVault.id)
+  useCloudAiBridge(vaultId)
   const vaultName = useWorkspace(state => state.status?.activeVault.name)
   const isMac = useWorkspace(state => state.isMac)
   const error = useWorkspace(state => state.error)
@@ -216,6 +293,7 @@ export function App() {
       <LibraryDialogs />
       <UnifiedSearch />
       <TagManager />
+      <CloudAndAiSurfaces vaultId={vaultId} />
       {modal === 'vault' && <VaultSwitcherModal />}
       {(modal === 'palette' || modal === 'switcher' || modal === 'boards' || modal === 'all' ||
         modal === 'favorites' || modal === 'tag') && <CommandPalette key={modal} mode={modal} />}

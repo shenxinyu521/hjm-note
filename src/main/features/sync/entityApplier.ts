@@ -178,17 +178,18 @@ function reserveUniqueKey(db: Connection, meta: SyncMetaStore, collector: Entity
   return change
 }
 
-function writeEntity(db: Connection, change: SyncRemoteChange, assets: Map<string, string>) {
+function writeEntity(db: Connection, change: SyncRemoteChange, assets: Map<string, string>, localVaultId?: string) {
   const { entityId, entityType, updatedAt, deletedAt, revision } = change
   const id = z.uuidv7().parse(entityId)
   const { table, fields } = entities[entityType]
   const payload = mapAssetRefs(change.payload, ref => assets.get(ref) ?? ref)
   if (payload.id !== undefined && payload.id !== id) throw new Error('云端实体标识不匹配')
+  const storedId = entityType === 'vault_settings' && localVaultId ? localVaultId : id
   const createdAt = z.int().nonnegative().parse(payload.created_at ?? updatedAt)
   const columns = Object.keys(fields)
   const values = Object.values(fields).map((field, index) => field.parse(payload[columns[index]!]))
   const names = ['id', 'created_at', 'updated_at', 'deleted_at', 'revision', ...columns]
-  const args = [id, createdAt, updatedAt, deletedAt, revision, ...values]
+  const args = [storedId, createdAt, updatedAt, deletedAt, revision, ...values]
   const placeholders = args.map(() => '?')
   const updates = names.slice(1).map(column => column + '=excluded.' + column)
   if (entityType === 'document') {
@@ -303,7 +304,11 @@ function cloneLocal(vault: VaultManager, local: SyncMutation, now: number) {
 }
 
 export class EntityApplier {
-  constructor(private readonly vault: VaultManager, private readonly meta: SyncMetaStore) {}
+  private readonly cloudVaultId: string
+
+  constructor(private readonly vault: VaultManager, private readonly meta: SyncMetaStore, cloudVaultId?: string) {
+    this.cloudVaultId = cloudVaultId ?? vault.vaultId
+  }
 
   apply(changes: SyncRemoteChange[], options: { cursor?: number; now?: number; force?: boolean } = {}): PullSummary {
     const { db } = this.vault
@@ -319,7 +324,7 @@ export class EntityApplier {
     }
     const ordered = topologicalOrder([...latest.values()])
     const assets = new Map(new AssetService(this.vault).list().map(asset => [asset.sha256, asset.id]))
-    const collector = new EntityCollector(this.vault, this.meta)
+    const collector = new EntityCollector(this.vault, this.meta, this.cloudVaultId)
     // Commit vault.db first. A failed vault transaction rolls back the sidecar
     // too. A crash before the outer commit leaves a replayable old cursor.
     return this.meta.transaction(() => db.transaction(() => {
@@ -327,13 +332,16 @@ export class EntityApplier {
       let changedEntities = 0
       for (const change of ordered) {
         const { entityType: type, entityId: id, revision, payload } = change
-        if (type === 'vault_settings' && id !== this.vault.vaultId) throw new Error('知识库配置标识不匹配')
+        if (type === 'vault_settings' && id !== this.cloudVaultId && id !== this.vault.vaultId) {
+          throw new Error('知识库配置标识不匹配')
+        }
         const synced = this.meta.state(type, id)
         if (!force && synced && revision <= synced.syncedRevision) continue
         const local = collector.read(type, id)
         // Re-read after the last network await. A write made while pull was
         // in flight must be protected, even for a join-table-only change.
-        if (!force && local && entityHash(local.payload) !== synced?.syncedHash) {
+        const freshDefaultSettings = type === 'vault_settings' && !synced && local && local.clientRevision === 1
+        if (!force && !freshDefaultSettings && local && entityHash(local.payload) !== synced?.syncedHash) {
           if (entityHash(payload) === synced?.syncedHash) {
             this.meta.acknowledge(type, id, revision, synced.syncedHash)
           } else {
@@ -347,7 +355,7 @@ export class EntityApplier {
           continue
         }
         const projected = reserveUniqueKey(db, this.meta, collector, change, changedDocIds)
-        writeEntity(db, projected, assets)
+        writeEntity(db, projected, assets, this.vault.vaultId)
         if (type === 'document') changedDocIds.add(id)
         changedEntities++
         this.meta.removeConflict(type, id)
@@ -375,12 +383,13 @@ export class EntityApplier {
   resolve(record: SyncConflictRecord, strategy: ConflictResolutionStrategy, now = Date.now()): PullSummary {
     const { db } = this.vault
     const { entityId: id, entityType: type, remoteRevision, remotePayload } = record
+    const storedId = type === 'vault_settings' ? this.vault.vaultId : id
     return this.meta.transaction(() => db.transaction(() => {
-      const current = new EntityCollector(this.vault, this.meta).read(type, id)
+      const current = new EntityCollector(this.vault, this.meta, this.cloudVaultId).read(type, id)
       if (!current) throw new Error('本机记录已不存在，请重新同步')
       if (strategy === 'keep_local') {
         db.run(`UPDATE ${entities[type].table} SET revision=max(revision,?)+1,updated_at=? WHERE id=?`,
-          remoteRevision, now, id)
+          remoteRevision, now, storedId)
         this.meta.acknowledge(type, id, remoteRevision, entityHash(remotePayload))
         this.meta.removeConflict(type, id)
         return { changedDocIds: type === 'document' ? [id] : [], changedEntities: 1 }

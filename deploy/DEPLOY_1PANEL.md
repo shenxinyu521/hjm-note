@@ -15,7 +15,7 @@
 
 ### 1. 落地机准备目录
 
-用 1Panel 文件管理上传完整发行源码到 `/opt/hjm-note`，保留根目录的 `package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`tsconfig*.json`、`src/shared/contracts/`、`server/` 和 `deploy/`。用 1Panel 终端进入 **deploy 目录** 执行后续命令，构建上下文是其上一级，单独复制编排文件会找不到源码。建议使用独立站点和专用数据目录。
+用 1Panel 文件管理上传完整发行源码到 `/opt/hjm-note`（或直接 `git clone https://github.com/shenxinyu521/hjm-note.git /opt/hjm-note`），保留根目录的 `package.json`、`pnpm-lock.yaml`、`tsconfig*.json`、`src/shared/contracts/`、`server/` 和 `deploy/`。用 1Panel 终端进入 **deploy 目录** 执行后续命令，构建上下文是其上一级，单独复制编排文件会找不到源码。建议使用独立站点和专用数据目录。
 
 ```bash
 cd /opt/hjm-note/deploy
@@ -105,7 +105,7 @@ curl -fsS https://note.sunwell.best/api/v1/health
 curl -sS -o /dev/null -w '%{http_code}\n' https://note.sunwell.best/api/v1/admin/overview
 ```
 
-本分支单独构建时后端和全部管理 API 可用，若缺少 Track 2 则管理台路径返回 404。集成其源码后在落地机重新执行 `docker compose up -d --build --wait --wait-timeout 90`。`ADMIN_PATH` 支持多段路径，修改它后重建容器即可。
+管理台源码（`server/admin-ui`）已完整集成进同一镜像，构建后访问 `https://note.sunwell.best/admin` 即可使用。`ADMIN_PATH` 支持自定义多段路径，修改它后重建容器即可生效。
 
 ## 运行策略和 API 约定
 

@@ -252,7 +252,7 @@
   border-bottom: 1px solid var(--border-subtle);
   background: color-mix(in oklch, var(--bg-sidebar) 65%, var(--bg-canvas));
 }
-.window-actions { display: flex; flex: none; gap: 3px; }
+.window-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 .wb-strip .window-actions { padding-inline: 6px; border-left: 1px solid var(--border-subtle); }
 .inspector {
   display: flex;

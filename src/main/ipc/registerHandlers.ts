@@ -1,10 +1,14 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
-import type { Args, Channel, Reply, Result } from '../../shared/ipc'
+import type { AiStreamEvent } from '../../shared/contracts/ai'
+import type { DatabaseRowRecord } from '../../shared/contracts/database'
+import type { ExportFormat } from '../../shared/contracts/portability'
+import type { SyncConnectionState } from '../../shared/contracts/sync'
+import type { Args, Channel, Reply, Result, VaultPulledNotice } from '../../shared/ipc'
 import { localDateKey } from '../../shared/text'
 import { parseArgs } from '../../shared/validation'
-import type { ExportFormat } from '../../shared/contracts/portability'
-import type { DatabaseRowRecord } from '../../shared/contracts/database'
 import type { DocumentDetail } from '../../shared/types'
+import { AiRuntime } from '../features/ai/providers'
+import { VaultAssistantService } from '../features/ai/rag'
 import { createCanvasHandlers } from '../features/canvas'
 import { createDesktopHandlers, type installDesktopRuntime } from '../features/desktop'
 import { cleanOrphanedAssets, getStorageBreakdown } from '../features/desktop/healthService'
@@ -15,6 +19,7 @@ import {
 import { createDatabaseHandlers } from '../features/database'
 import { createEditorHandlers } from '../features/editor'
 import { createKnowledgeHandlers, syncDocumentLinks } from '../features/knowledge'
+import { createMemoryCipher, createSyncHandlers, SyncEngine } from '../features/sync'
 import { createTaskHandlers } from '../features/tasks'
 import { createWorkbenchHandlers } from '../features/workbench'
 import { getPinnedTagIds, setPinnedTagIds } from '../db/repositories/documentRepo'
@@ -26,13 +31,57 @@ interface NativeServices {
   desktop?: ReturnType<typeof installDesktopRuntime>
   saveDialog?: (filename: string, format: ExportFormat) => Promise<string | null>
   openExternal?: (url: string) => Promise<void> | void
+  autoStartSync?: boolean
+  onSyncStateChange?: (state: SyncConnectionState) => void
+  onVaultPulled?: (notice: VaultPulledNotice) => void
+  onAiStreamEvent?: (event: AiStreamEvent) => void
+  registerDisposer?: (dispose: () => void) => void
 }
 
 export function createHandlers(manager: VaultManager, chooseDirectory: () => Promise<string | null>,
-  { desktop, saveDialog, openExternal }: NativeServices = {}): Handlers {
+  {
+    desktop, saveDialog, openExternal, autoStartSync = false,
+    onSyncStateChange, onVaultPulled, onAiStreamEvent, registerDisposer
+  }: NativeServices = {}): Handlers {
   const editor = createEditorHandlers(manager)
   const databases = createDatabaseHandlers(manager)
   const workbench = createWorkbenchHandlers(manager)
+  const fallbackCipher = process.versions.electron ? undefined : createMemoryCipher()
+  const emitAi = (event: AiStreamEvent) => { onAiStreamEvent?.(event) }
+
+  let services: { vaultRoot: string; sync: SyncEngine; ai: AiRuntime; assistant: VaultAssistantService } | null = null
+
+  function disposeServices() {
+    if (!services) return
+    const current = services
+    services = null
+    current.assistant.dispose()
+    current.ai.dispose()
+    current.sync.dispose()
+  }
+
+  function currentServices() {
+    if (services && services.vaultRoot === manager.vaultRoot) return services
+    disposeServices()
+    const sync = new SyncEngine(manager, {
+      cipher: fallbackCipher,
+      autoStart: autoStartSync,
+      onStateChange: state => onSyncStateChange?.(state),
+      onVaultPulled: summary => onVaultPulled?.(summary)
+    })
+    const ai = new AiRuntime({
+      vaultRoot: manager.vaultRoot,
+      cipher: fallbackCipher,
+      getCloudAuth: sync.getCloudAuth,
+      emit: emitAi
+    })
+    const assistant = new VaultAssistantService(manager.db, ai)
+    services = { vaultRoot: manager.vaultRoot, sync, ai, assistant }
+    return services
+  }
+
+  registerDisposer?.(disposeServices)
+
   // A failed link reconciliation must also roll back the body, FTS rows and block IDs.
   function writeDocument<T extends DocumentDetail | DatabaseRowRecord>(write: () => T) {
     return manager.db.transaction(() => {
@@ -48,7 +97,10 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
       writeDocument(() => databases['databases:updateRow'](id, input))
   })
   function activated(status: ReturnType<VaultManager['getStatus']>) {
+    disposeServices()
     desktop?.syncVault()
+    const next = currentServices()
+    onSyncStateChange?.(next.sync.getState())
     return status
   }
   return {
@@ -61,6 +113,23 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
     ...createCanvasHandlers(manager),
     ...createPortabilityHandlers(manager, { renderPdf: renderHtmlToPdf }),
     ...(desktop?.handlers ?? createDesktopHandlers(manager)),
+    ...createSyncHandlers(() => currentServices().sync),
+    'ai:getSettings': () => currentServices().ai.getSettings(),
+    'ai:updateSettings': patch => currentServices().ai.updateSettings(patch),
+    'ai:setByokApiKey': apiKey => currentServices().ai.setByokApiKey(apiKey),
+    'ai:testConnection': () => currentServices().ai.testConnection(),
+    'ai:listOllamaModels': baseUrl => currentServices().ai.listOllamaModels(baseUrl),
+    'ai:getCloudQuota': () => currentServices().ai.getCloudQuota(),
+    'ai:startInlineStream': input => currentServices().ai.startInlineStream(input),
+    'ai:askVaultStream': input => currentServices().assistant.askVaultStream(input, emitAi),
+    'ai:reviewStream': input => currentServices().assistant.reviewStream(input, emitAi),
+    'ai:organizeDocument': input => currentServices().assistant.organizeDocument(input),
+    'ai:abortStream': requestId => {
+      const active = currentServices()
+      active.ai.abortStream(requestId)
+      active.assistant.abortStream(requestId)
+      return { ok: true } as const
+    },
     'portability:openSaveDialog': saveDialog ?? (() => null),
     'window:openQuickCapture': () => desktop?.open(),
     'window:hideQuickCapture': () => desktop?.hide(),

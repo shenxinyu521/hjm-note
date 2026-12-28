@@ -9,6 +9,8 @@ import { knowledgeArgValidators } from './contracts/knowledge'
 import { databaseArgValidators } from './contracts/database'
 import { unifiedSearchArgValidators } from './contracts/search'
 import { organizationArgValidators } from './contracts/organization'
+import { syncArgValidators } from './contracts/sync'
+import { aiArgValidators } from './contracts/ai'
 import type { Args, Channel } from './ipc'
 import { documentKinds, fontFamilies, fontSizes, lineHeights, themes } from './types'
 
@@ -62,6 +64,8 @@ const validators: { [C in Channel]: z.ZodType<Args<C>> } = {
   ...portabilityArgValidators,
   ...unifiedSearchArgValidators,
   ...organizationArgValidators,
+  ...syncArgValidators,
+  ...aiArgValidators,
   'portability:openSaveDialog': z.tuple([
     text.trim().min(1).max(255).regex(/^[^\\/:*?"<>|\u0000-\u001f\u007f]+$/)
       .refine(value => value !== '.' && value !== '..'),

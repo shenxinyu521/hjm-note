@@ -358,7 +358,7 @@ tr:hover td, tr:focus-within td { background: var(--bg-canvas); }
 .pagination { padding: 12px 20px; border-top: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 12px; }
 .row-menu.button { transition: opacity 120ms; }
 @media (hover: hover) and (pointer: fine) {
-  .users-table tr:not(:hover, :focus-within) .row-menu:not([data-state='open']) { opacity: 0; }
+  .users-table tr:not(:hover, :focus-within) .row-menu:not([data-state='open']) { opacity: .45; }
 }
 .menu {
   z-index: 20;

@@ -20,6 +20,7 @@ import type { DatabaseCommand } from '../features/database'
 import { notifyKnowledgeChanged } from '../features/knowledge/client'
 import { useHistoryStore, type NavigationEntry } from '../features/workbench/historyStore'
 import { persistSplitLayout, useSplitStore } from '../features/workbench/splitStore'
+import { useCloudAiStore } from './cloudAiStore'
 import { branchIds, draft, placeholder, toSummary } from './documentState'
 import { documentTab, isTreePage, reconcileLayout, selectedTab } from './workspaceLayout'
 import { SaveQueue, type SaveState } from './saveQueue'
@@ -1015,6 +1016,13 @@ export const useWorkspace = create<Workspace>((set, get) => {
       case 'navigateForward': void navigateHistory(state.activePaneId, 'forward'); break
       case 'duplicateDoc': if (active && isTreePage(active)) void duplicateDoc(active.id); break
       case 'manageTags': showModal('tagManager'); break
+      case 'aiAssistant': {
+        const ai = useCloudAiStore.getState()
+        if (ai.aiSettings.enabled) ai.toggleAssistant()
+        else showModal('preferences')
+        break
+      }
+      case 'cloudSync': useCloudAiStore.getState().openAccount(); break
       case 'copyMarkdown': {
         if (!activeId) break
         const detail = get().details[activeId]

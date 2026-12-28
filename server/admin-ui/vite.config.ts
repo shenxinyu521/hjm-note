@@ -8,19 +8,7 @@ export default defineConfig({
   base: './',
   plugins: [
     react(),
-    tailwindcss(),
-    {
-      name: 'admin-mount-assets',
-      apply: 'build',
-      // Keep the preload scanner from resolving ./assets against the parent of a slashless mount.
-      // index.html sets the base directory before activating these Vite-generated tags.
-      transformIndexHtml: {
-        order: 'post',
-        handler: html => html
-          .replace('</title>', '</title>\n    <template id="admin-assets">')
-          .replace('</head>', '  </template>\n  </head>')
-      }
-    }
+    tailwindcss()
   ],
   build: {
     outDir: '../dist/admin',

@@ -149,13 +149,25 @@ function select(type: SyncEntityType) {
 
 export class EntityCollector {
   private readonly assets: Map<string, AssetRecord>
+  private readonly cloudVaultId: string
 
-  constructor(private readonly vault: VaultManager, private readonly meta: SyncMetaStore) {
+  constructor(private readonly vault: VaultManager, private readonly meta: SyncMetaStore, cloudVaultId?: string) {
     this.assets = new Map(new AssetService(vault).list().map(asset => [asset.id, asset]))
+    this.cloudVaultId = cloudVaultId ?? vault.vaultId
+  }
+
+  private localId(type: SyncEntityType, entityId: string) {
+    return type === 'vault_settings' && entityId === this.cloudVaultId ? this.vault.vaultId : entityId
+  }
+
+  private remoteId(type: SyncEntityType, localId: string) {
+    return type === 'vault_settings' && localId === this.vault.vaultId ? this.cloudVaultId : localId
   }
 
   private mutation(type: SyncEntityType, row: Row, baseRevision: number): SyncMutation {
     const { revision, updated_at, tags, blocks, ...fields } = row
+    const entityId = this.remoteId(type, row.id)
+    fields.id = entityId
     if (type === 'document') {
       fields.tagIds = JSON.parse(tags!)
       fields.blockIds = JSON.parse(blocks!)
@@ -170,13 +182,13 @@ export class EntityCollector {
     })
     if (refs.size) payload.assets = [...refs.values()]
     return {
-      entityType: type, entityId: row.id, baseRevision, clientRevision: revision,
+      entityType: type, entityId, baseRevision, clientRevision: revision,
       updatedAt: updated_at, deletedAt: row.deleted_at, payload
     }
   }
 
   read(type: SyncEntityType, id: string) {
-    const row = this.vault.db.get<Row>(select(type) + ' WHERE id=?', id)
+    const row = this.vault.db.get<Row>(select(type) + ' WHERE id=?', this.localId(type, id))
     const state = this.meta.state(type, id)
     if (row) return this.mutation(type, row, state?.syncedRevision ?? 0)
     return type === 'tag' && state ? removedTag(id, state.syncedRevision) : undefined
@@ -188,7 +200,8 @@ export class EntityCollector {
     const mutations: SyncMutation[] = []
     for (const type of order) {
       for (const row of this.vault.db.all<Row>(select(type))) {
-        const key = entityKey(type, row.id)
+        const entityId = this.remoteId(type, row.id)
+        const key = entityKey(type, entityId)
         const state = states.get(key)
         states.delete(key)
         if (blocked.has(key)) continue

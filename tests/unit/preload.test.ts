@@ -8,6 +8,8 @@ import { databaseArgValidators } from '../../src/shared/contracts/database'
 import { knowledgeArgValidators } from '../../src/shared/contracts/knowledge'
 import { organizationArgValidators } from '../../src/shared/contracts/organization'
 import { unifiedSearchArgValidators } from '../../src/shared/contracts/search'
+import { syncArgValidators } from '../../src/shared/contracts/sync'
+import { aiArgValidators } from '../../src/shared/contracts/ai'
 import { workbenchArgValidators } from '../../src/shared/contracts/workbench'
 import type { HjmNoteApi } from '../../src/shared/ipc'
 
@@ -28,9 +30,9 @@ it('exposes every validated feature method under its own name without a generic 
   expect(api).not.toHaveProperty('invoke')
   const routes = { ...editorArgValidators, ...workbenchArgValidators, ...knowledgeArgValidators, ...databaseArgValidators,
     ...taskArgValidators, ...canvasArgValidators, ...portabilityArgValidators, ...desktopArgValidators,
-    ...organizationArgValidators, 'portability:openSaveDialog': true }
+    ...organizationArgValidators, ...syncArgValidators, ...aiArgValidators, 'portability:openSaveDialog': true }
   const actual = []
-  for (const group of ['tasks', 'organization', 'editor', 'assets', 'workbench', 'knowledge', 'databases', 'canvases', 'history', 'portability', 'desktop'] as const) {
+  for (const group of ['tasks', 'organization', 'sync', 'ai', 'editor', 'assets', 'workbench', 'knowledge', 'databases', 'canvases', 'history', 'portability', 'desktop'] as const) {
     for (const [method, fn] of Object.entries(api[group])) {
       const channel = group + ':' + method
       actual.push(channel)
@@ -42,7 +44,7 @@ it('exposes every validated feature method under its own name without a generic 
       expect(bridge.invoke).toHaveBeenLastCalledWith(channel, ...args)
     }
   }
-  expect(actual).toHaveLength(84)
+  expect(actual).toHaveLength(105)
   expect(actual.sort()).toEqual(Object.keys(routes).sort())
   expect(unifiedSearchArgValidators).toHaveProperty('search:queryUnified')
   bridge.invoke.mockResolvedValueOnce({ ok: true, value: [] })

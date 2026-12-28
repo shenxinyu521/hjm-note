@@ -1,6 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AiStreamEvent } from '../shared/contracts/ai'
 import type { UpdateState } from '../shared/contracts/desktop'
-import { appEvents, type Args, type Channel, type HjmNoteApi, type MenuCommand, type Reply, type Result } from '../shared/ipc'
+import type { SyncConnectionState } from '../shared/contracts/sync'
+import {
+  appEvents, type Args, type Channel, type HjmNoteApi, type MenuCommand, type Reply, type Result,
+  type VaultPulledNotice
+} from '../shared/ipc'
 
 async function invoke<C extends Channel>(channel: C, ...args: Args<C>): Promise<Result<C>> {
   const reply: Reply<C> = await ipcRenderer.invoke(channel, ...args)
@@ -38,6 +43,31 @@ const api: HjmNoteApi = {
     openBackupFolder: method('organization:openBackupFolder'),
     getStorageBreakdown: method('organization:getStorageBreakdown'),
     cleanOrphanedAssets: method('organization:cleanOrphanedAssets')
+  },
+  sync: {
+    getState: method('sync:getState'),
+    setServerUrl: method('sync:setServerUrl'),
+    register: method('sync:register'),
+    login: method('sync:login'),
+    logout: method('sync:logout'),
+    syncNow: method('sync:syncNow'),
+    listDevices: method('sync:listDevices'),
+    revokeDevice: method('sync:revokeDevice'),
+    listConflicts: method('sync:listConflicts'),
+    resolveConflict: method('sync:resolveConflict')
+  },
+  ai: {
+    getSettings: method('ai:getSettings'),
+    updateSettings: method('ai:updateSettings'),
+    setByokApiKey: method('ai:setByokApiKey'),
+    testConnection: method('ai:testConnection'),
+    listOllamaModels: method('ai:listOllamaModels'),
+    getCloudQuota: method('ai:getCloudQuota'),
+    startInlineStream: method('ai:startInlineStream'),
+    askVaultStream: method('ai:askVaultStream'),
+    reviewStream: method('ai:reviewStream'),
+    organizeDocument: method('ai:organizeDocument'),
+    abortStream: method('ai:abortStream')
   },
   canvases: {
     list: method('canvases:list'),
@@ -174,6 +204,21 @@ const api: HjmNoteApi = {
       const listener = () => callback()
       ipcRenderer.on(appEvents.openChangelog, listener)
       return () => { ipcRenderer.removeListener(appEvents.openChangelog, listener) }
+    },
+    onSyncState(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, state: SyncConnectionState) => callback(state)
+      ipcRenderer.on(appEvents.syncState, listener)
+      return () => { ipcRenderer.removeListener(appEvents.syncState, listener) }
+    },
+    onVaultPulled(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, notice: VaultPulledNotice) => callback(notice)
+      ipcRenderer.on(appEvents.vaultPulled, listener)
+      return () => { ipcRenderer.removeListener(appEvents.vaultPulled, listener) }
+    },
+    onAiStreamEvent(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, event: AiStreamEvent) => callback(event)
+      ipcRenderer.on(appEvents.aiStreamEvent, listener)
+      return () => { ipcRenderer.removeListener(appEvents.aiStreamEvent, listener) }
     }
   }
 }

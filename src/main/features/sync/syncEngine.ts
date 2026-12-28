@@ -117,6 +117,10 @@ export class SyncEngine {
     this.state = { ...this.state, user, device }
   }
 
+  private get cloudVaultId() {
+    return this.state.user?.id ?? this.vault.vaultId
+  }
+
   getState() { return structuredClone(this.state) }
 
   subscribe(listener: StateListener) {
@@ -277,7 +281,7 @@ export class SyncEngine {
     if (!this.state.user) return []
     const records = this.meta.listConflicts()
     if (!records.length) return records
-    const collector = new EntityCollector(this.vault, this.meta)
+    const collector = new EntityCollector(this.vault, this.meta, this.cloudVaultId)
     for (const record of records) {
       const current = collector.read(record.entityType, record.entityId)
       if (current && entityHash(current.payload) !== entityHash(record.localPayload)) {
@@ -307,7 +311,7 @@ export class SyncEngine {
         this.check(signal)
       }
       this.cleanStamp = undefined
-      this.pulled(new EntityApplier(this.vault, this.meta).resolve(record, strategy, this.now()))
+      this.pulled(new EntityApplier(this.vault, this.meta, this.cloudVaultId).resolve(record, strategy, this.now()))
       const conflictCount = this.meta.conflictCount
       this.publish({ conflictCount, status: conflictCount ? 'conflict' : 'idle', lastError: null })
     } finally { this.resolving = false }
@@ -445,12 +449,12 @@ export class SyncEngine {
       active()
       this.publish({ status: 'syncing', lastError: null })
       const client = this.client()
-      const vaultId = this.vault.vaultId
+      const vaultId = this.cloudVaultId
       // total_changes covers this connection. data_version covers other writers.
       // Idle polling should not hash every document or lock vault.db.
       const startStamp = this.changes()
       const { mutations, assets } = this.cleanStamp === startStamp
-        ? { mutations: [], assets: [] } : new EntityCollector(this.vault, this.meta).collect()
+        ? { mutations: [], assets: [] } : new EntityCollector(this.vault, this.meta, vaultId).collect()
       this.publish({ pendingCount: mutations.length + assets.length })
       await uploadAssets(this.vault, this.meta, client, assets, active)
       active()
@@ -478,7 +482,7 @@ export class SyncEngine {
       this.updateProfile(profile.user, profile.device)
       const now = this.now()
       const editedDuringTransfer = startStamp !== this.changes()
-      const summary = new EntityApplier(this.vault, this.meta).apply(changes, { cursor, now })
+      const summary = new EntityApplier(this.vault, this.meta, vaultId).apply(changes, { cursor, now })
       const appliedStamp = this.changes()
       this.lastChange = appliedStamp
       for (const id of summary.changedDocIds) repaired.delete(id)
@@ -487,7 +491,7 @@ export class SyncEngine {
       active()
       let pendingCount = 0
       if (editedDuringTransfer || appliedStamp !== this.changes()) {
-        const pending = new EntityCollector(this.vault, this.meta).collect()
+        const pending = new EntityCollector(this.vault, this.meta, vaultId).collect()
         pendingCount = pending.mutations.length + pending.assets.length
       }
       this.needsAssetCheck = false

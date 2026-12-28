@@ -21,8 +21,8 @@ function commitFocusedField() {
 
 export function runCommand(command: MenuCommand) {
   if (document.querySelector('[data-recording]')) return
-  // Preserve CSS drafts, in-progress transfers and restore confirmations.
-  if (document.querySelector('.ds-surface, .pt-dialog') && command !== 'quickCapture') return
+  // Preserve CSS drafts, in-progress transfers, cloud dialogs and restore confirmations.
+  if (document.querySelector('.ds-surface, .pt-dialog, .sync-dialog') && command !== 'quickCapture') return
   commitFocusedField()
   useWorkspace.getState().run(command)
 }
@@ -32,7 +32,7 @@ function handleKey(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
   const { isMac } = useWorkspace.getState()
   if (!(isMac ? event.metaKey : event.ctrlKey) || (event.target instanceof Element &&
-      event.target.closest('[data-recording], .ds-surface, .pt-dialog'))) return
+      event.target.closest('[data-recording], .ds-surface, .pt-dialog, .sync-dialog, .va-drawer, .ai-inline-layer'))) return
   if (event.code === 'KeyD' && !event.shiftKey && event.target instanceof Element &&
       event.target.closest('.cv-stage')) return
   const punctuation: Record<string, string> = { Backslash: '\\', BracketLeft: '[', BracketRight: ']' }

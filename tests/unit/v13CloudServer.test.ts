@@ -102,7 +102,7 @@ describe('HJM·Cloud configuration and credentials', () => {
     for (const path of ['/../private', '/api/v1', '/%2e%2e', '/', '/admin\\file', '/x?:']) {
       expect(() => start({ env: { ADMIN_PATH: path } })).toThrow(/ADMIN_PATH/)
     }
-    const { db, port, bindHost, app } = start()
+    const { db, port, bindHost, app } = start({ env: { ADMIN_DIST_DIR: join(dir, 'absent-admin-dist') } })
     expect([bindHost, port]).toEqual(['127.0.0.1', 18780])
     expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal')
     expect(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys).toBe(1)

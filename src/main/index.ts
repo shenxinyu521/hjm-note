@@ -142,7 +142,7 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
       action('new'), action('newFolder'), action('child'), action('daily'), action('quickCapture'), separator,
       action('newDatabase'), action('newCanvas'), separator,
       action('save'), action('duplicateDoc'), action('copyMarkdown'), action('favorite'), action('templates'), action('saveTemplate'),
-      action('history'), separator, action('transfer'), action('vault'),
+      action('history'), separator, action('cloudSync'), action('transfer'), action('vault'),
       ...(!isMac ? [action('preferences')] : []), separator, action('closeTab'), { role: 'close', accelerator: 'CmdOrCtrl+Shift+W' }
     ] },
     { label: '编辑', submenu: [
@@ -152,7 +152,7 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
     { label: '视图', submenu: [
       action('palette'), action('switcher'), separator, action('sidebar'), action('inspector'),
       action('focus'), action('typewriter', '打字机聚焦模式'), action('theme'), separator,
-      action('tasks', '今日与待办'), action('graph'), action('manageTags'), action('trashView'),
+      action('tasks', '今日与待办'), action('graph'), action('aiAssistant'), action('manageTags'), action('trashView'),
       separator, action('navigateBack'), action('navigateForward'), separator, action('splitRight'), action('splitDown'), action('previousTab'), action('nextTab'),
       separator, { role: 'togglefullscreen' }
     ] },
@@ -228,7 +228,20 @@ async function start() {
       })
       return result.canceled ? null : result.filePath ?? null
     },
-    openExternal: url => shell.openExternal(url)
+    openExternal: url => shell.openExternal(url),
+    autoStartSync: true,
+    onSyncStateChange: state => {
+      if (window && !window.isDestroyed()) window.webContents.send(appEvents.syncState, state)
+    },
+    onVaultPulled: notice => {
+      if (window && !window.isDestroyed()) window.webContents.send(appEvents.vaultPulled, notice)
+    },
+    onAiStreamEvent: event => {
+      if (window && !window.isDestroyed()) window.webContents.send(appEvents.aiStreamEvent, event)
+    },
+    registerDisposer: dispose => {
+      app.once('will-quit', dispose)
+    }
   })
   // DesktopProvider reads update state after subscribing to both native events.
   // Opening an item repeatedly during launch should show just the last panel.
