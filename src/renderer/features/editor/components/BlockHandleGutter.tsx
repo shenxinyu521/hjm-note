@@ -3,8 +3,13 @@ import type { Editor } from '@tiptap/react'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ArrowDown, ArrowUp, Check, Copy, GripVertical, Link2, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { uuidv7 } from '../../../../shared/ids'
+import { ArrowDown, ArrowUp, Copy, FileCode2, GripVertical, Link2, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { duplicateBlock } from '../blockActions'
+import { panelRequest } from '../commands'
+import { serializeBlockToMarkdown } from '../clipboard'
+import { tonedBlocks } from '../extensions/ToneExtensions'
+import { CopyButton } from './CopyButton'
+import { TonePalette } from './TonePalette'
 import { SPRING_SNAPPY } from '../../../motion'
 import { isComposing, MenuItem, Popover, ToolButton } from './Popover'
 import { TurnIntoMenu } from './SelectionBubbleToolbar'
@@ -87,7 +92,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
   const [target, setTarget] = useState<Target>()
   const [menu, setMenu] = useState<HTMLElement | null>(null)
   const [converting, setConverting] = useState(false)
-  const [copied, setCopied] = useState<boolean>()
+  const [focusTone, setFocusTone] = useState(false)
   const [beam, setBeam] = useState<Drop>()
   const reduced = useReducedMotion()
   const drag = useRef<Drag | null>(null)
@@ -98,7 +103,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
     setMenu(null)
     if (!root()?.matches(':hover, :focus-within')) setTarget(undefined)
     setConverting(false)
-    setCopied(undefined)
+    setFocusTone(false)
   }
   function align(block: Block, parent: HTMLElement) {
     const height = handle.current?.parentElement?.getBoundingClientRect().height || 24
@@ -150,6 +155,14 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
         nudge(editor, block, event.key === 'ArrowUp' ? -1 : 1)
       }
     }
+    function panel(event: Event) {
+      if (!(event instanceof CustomEvent) || event.detail !== 'blockTone') return
+      const block = blocks(editor)[editor.state.selection.$from.index(0)]
+      if (!block || editor.view.composing) return
+      align(block, parent)
+      setFocusTone(true)
+      setMenu(handle.current)
+    }
     function cancel(event: KeyboardEvent) {
       if (event.key === 'Escape' && drag.current && !isComposing(event)) {
         drag.current = null
@@ -165,6 +178,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
     parent.addEventListener('pointermove', hover)
     parent.addEventListener('pointerleave', leave)
     dom.addEventListener('keydown', key, true)
+    dom.addEventListener(panelRequest, panel)
     document.addEventListener('keydown', cancel)
     editor.on('update', update)
     editor.on('selectionUpdate', update)
@@ -172,6 +186,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
       parent.removeEventListener('pointermove', hover)
       parent.removeEventListener('pointerleave', leave)
       dom.removeEventListener('keydown', key, true)
+      dom.removeEventListener(panelRequest, panel)
       document.removeEventListener('keydown', cancel)
       editor.off('update', update)
       editor.off('selectionUpdate', update)
@@ -222,7 +237,7 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
     editor.view.focus()
     close()
   }
-  function action(name: 'turn' | 'duplicate' | 'copy' | 'delete' | 'up' | 'down') {
+  function action(name: 'turn' | 'duplicate' | 'delete' | 'up' | 'down') {
     const block = current()
     if (!block || editor.view.composing) return
     const { node, pos } = block
@@ -236,16 +251,10 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
       setConverting(true)
       return
     }
-    if (name === 'copy') {
-      void navigator.clipboard.writeText('((' + node.attrs.blockId + '))').then(() => setCopied(true), () => setCopied(false))
-      return
-    }
     if (name === 'up' || name === 'down') nudge(editor, block, name === 'up' ? -1 : 1)
+    else if (name === 'duplicate') duplicateBlock(editor, pos)
     else {
-      if (name === 'duplicate') {
-        tr.insert(end, node.type.create({ ...node.attrs, blockId: uuidv7() }, node.content, node.marks))
-        tr.setSelection(Selection.near(tr.doc.resolve(end + 1)))
-      } else tr.delete(pos, end)
+      tr.delete(pos, end)
       editor.view.dispatch(tr.scrollIntoView())
       editor.view.focus()
     }
@@ -266,14 +275,26 @@ export function BlockHandleGutter({ editor }: { editor: Editor }) {
       {beam && <motion.div className="ed-beam" initial={{ opacity: 0 }} animate={{ opacity: 1, top: beam.top }}
         style={{ top: beam.top }} exit={{ opacity: 0 }} transition={reduced ? { duration: 0 } : SPRING_SNAPPY} />}
     </AnimatePresence>
-    <Popover anchor={menu} label="块操作" role="menu" focusFirst onDismiss={close} className="ed-block-menu">
+    <Popover anchor={menu} label="块操作" role="menu" onDismiss={close} className="ed-block-menu"
+      focusFirst={focusTone ? '.ed-swatch[aria-pressed="true"]' : true} returnFocus={editor.view.dom}>
       {converting ? <TurnIntoMenu editor={editor} onDone={close} autoFocus
         wrapOnly={!!selected && wrapOnly(selected.node)} /> : <>
         <div className="ed-micro">块操作</div>
         <MenuItem icon={RefreshCw} label="转换为" shortcut="›" onClick={() => action('turn')} />
-        <MenuItem icon={Copy} label="创建副本" onClick={() => action('duplicate')} />
-        <MenuItem icon={copied ? Check : Link2} label={copied === undefined ? '复制块引用' : copied ? '已复制块引用' : '复制失败'}
-          onClick={() => action('copy')} />
+        <MenuItem icon={Copy} label="创建副本" shortcut="⌘D" onClick={() => action('duplicate')} />
+        {selected && <>
+          <CopyButton menu icon={FileCode2} label="复制为 Markdown"
+            text={() => serializeBlockToMarkdown(selected.node.toJSON())} />
+          <CopyButton menu icon={Link2} label="复制块引用" text={'((' + selected.node.attrs.blockId + '))'} />
+          {tonedBlocks.includes(selected.node.type.name) &&
+            <TonePalette kind="block" active={selected.node.attrs.bgTone} onPick={tone => {
+              const block = current()
+              if (!block || !editor.isEditable || editor.view.composing) return
+              editor.view.dispatch(editor.state.tr.setNodeAttribute(block.pos, 'bgTone', tone))
+              close()
+              editor.view.focus()
+            }} />}
+        </>}
         <MenuItem icon={ArrowUp} label="向上移动" shortcut="⌥⇧↑" disabled={!selected?.pos} onClick={() => action('up')} />
         <MenuItem icon={ArrowDown} label="向下移动" shortcut="⌥⇧↓"
           disabled={!!selected && selected.pos + selected.node.nodeSize === editor.state.doc.content.size}

@@ -1,6 +1,12 @@
 import './editor.css'
 
 export { BlockEditor, type BlockEditorProps, type BlockEditorHandle } from './BlockEditor'
+export { LinkHoverPopover } from './components/LinkHoverPopover'
+export { looksLikeMarkdown, parseMarkdownForPaste } from './markdownPaste'
+export { serializeBlockToMarkdown, serializeDocToMarkdown } from './clipboard'
+export { cloneBlockWithFreshIds, duplicateBlock } from './blockActions'
+export { TextTone, BlockToneExtension, type BlockTone, type Tone } from './extensions/ToneExtensions'
+export { CodeBlockNode, codeLanguages } from './extensions/CodeBlockNode'
 export { SlashCommandMenu } from './components/SlashCommandMenu'
 export { ImageLightbox, type ImageLightboxProps } from './components/ImageLightbox'
 export { createBaseExtensions, FindReplaceExtension, TocBlockExtension, TypewriterExtension } from './extensions'

@@ -161,34 +161,134 @@ export function isEditorLink(href: string): boolean {
   return /^(?:https?:\/\/[^\s<>]+|mailto:[^\s<>]+|action:(?:new|switcher|search|palette))$/i.test(href)
 }
 
-// Wiki syntax stays literal until the optional knowledge extension resolves it.
-// Unsupported Markdown also stays editable, including whitespace and unclosed delimiters.
+// Keep code, wiki references and link destinations opaque while pairing
+// emphasis. A link label may itself contain formatting.
+const inlineTokens = new RegExp([
+  /(?<![\\`])(?<fence>`+)(?!`)(?<code>.+?)(?<!`)\k<fence>(?!`)/,
+  /\[\[[^\[\]]+\]\]/,
+  /(?<!\\)\[(?<label>[^\[\]]+)\]\((?<href>(?:[^()\s]|\([^()\s]*\))+)\)/,
+  /(?<![\\*])\*{1,3}(?!\*)|(?<![\\~])~~(?!~)/
+].map(token => token.source).join('|'), 'g')
+
 function inline(source: string, marks: ProseMirrorMark[] = []): ProseMirrorNode[] {
   const result: ProseMirrorNode[] = []
   const push = (value: string, styles = marks) => {
     if (value) result.push({ type: 'text', text: value, ...(styles.length && { marks: styles }) })
   }
-  const tokens = /`([^`]+)`|\*\*(.+?)\*\*|\[\[[^\]]+\]\]|\[([^\]]+)\]\(([^)\s]+)\)/g
+  // Leave openers as literal text until paired. Each style can be open once,
+  // so even thousands of unfinished markers never rescan the rest of the line.
+  const open: { marker: string; index: number }[] = []
+  function close(marker: string, index: number) {
+    const types = marker === '~~' ? ['strike'] : marker === '*' ? ['italic'] :
+      marker === '**' ? ['bold'] : ['bold', 'italic']
+    result.splice(index, 1)
+    for (let i = index; i < result.length; i++) {
+      const node = result[i]!
+      const existing = node.marks ?? []
+      if (existing.some(mark => mark.type === 'code')) continue
+      const extra = types.filter(type => !existing.some(mark => mark.type === type))
+      node.marks = [...existing, ...extra.map(type => ({ type }))]
+    }
+  }
   let cursor = 0
-  for (const match of source.matchAll(tokens)) {
+  for (const match of source.matchAll(inlineTokens)) {
     push(source.slice(cursor, match.index))
-    const [raw, code, bold, label, href] = match
-    if (code) push(code, [{ type: 'code' }])
-    else if (bold) result.push(...inline(bold, [...marks, { type: 'bold' }]))
-    else if (href && label && isEditorLink(href)) push(label, [...marks, { type: 'link', attrs: { href } }])
-    else push(raw)
+    const raw = match[0]
+    const { code, label, href } = match.groups!
     cursor = match.index + raw.length
+    if (code) {
+      push(code.replace(/^ (`.*) $|^ (.*`) $/, '$1$2'), [{ type: 'code' }])
+    } else if (raw.startsWith('[')) {
+      if (href && label && isEditorLink(href) && !marks.some(mark => mark.type === 'link')) {
+        result.push(...inline(label, [...marks, { type: 'link', attrs: { href } }]))
+      } else push(raw)
+    } else {
+      const before = source[match.index - 1] ?? ''
+      const after = source[cursor] ?? ''
+      if (raw === '*' && /\d/.test(before) && /\d/.test(after)) {
+        push(raw) // Multiplication, e.g. 2*3*4.
+        continue
+      }
+      let marker = raw
+      // A closing *** can finish nested bold and italic in either order.
+      while (marker && /\S/.test(before)) {
+        const last = open.at(-1)
+        if (!last || (marker !== last.marker && !(marker === '***' && last.marker.startsWith('*')))) break
+        close(last.marker, last.index)
+        open.pop()
+        marker = marker.slice(last.marker.length)
+      }
+      if (marker && /\S/.test(after)) {
+        const previous = open.findIndex(item => item.marker === marker)
+        if (previous !== -1) open.splice(previous, 1)
+        open.push({ marker, index: result.length })
+      }
+      push(marker)
+    }
   }
   push(source.slice(cursor))
-  return result
+  // Coalesce unmatched delimiters, preserving M0's separate wiki tokens.
+  const content: ProseMirrorNode[] = []
+  let plain: ProseMirrorNode | undefined
+  for (const node of result) {
+    if (node.marks || node.text!.startsWith('[[')) {
+      content.push(node)
+      plain = undefined
+    } else if (plain) plain.text = plain.text! + node.text!
+    else {
+      content.push(node)
+      plain = node
+    }
+  }
+  return content
 }
 
 function paragraph(line: string): ProseMirrorNode {
   return line ? { type: 'paragraph', content: inline(line) } : { type: 'paragraph' }
 }
 
+/** Share the inline recognizer with the clipboard to keep plain prose untouched. */
+export function hasMarkdownInline(line: string): boolean {
+  return /[`*~\[]/.test(line) && inline(line).some(node => node.marks?.length)
+}
+
+function tableCells(line: string): string[] | null {
+  const source = line.trim()
+  if (!source.includes('|')) return null
+  const cells: string[] = []
+  let cell = ''
+  let separator = false
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i]!
+    if (char === '\\' && source[i + 1] === '|') {
+      cell += '|'
+      i++
+    } else if (char === '|') {
+      if (i > 0) cells.push(cell.trim())
+      cell = ''
+      separator = true
+    } else cell += char
+  }
+  if (cell) cells.push(cell.trim())
+  return separator && cells.length ? cells : null
+}
+
+export function markdownTableHeader(line: string, next?: string): string[] | null {
+  if (!next?.includes('-') || !line.includes('|')) return null
+  const divider = tableCells(next)
+  if (!divider?.every(cell => /^:?-+:?$/.test(cell))) return null
+  const header = tableCells(line)
+  return header?.length === divider.length ? header : null
+}
+
+function tableRow(cells: string[], width: number, type: 'tableHeader' | 'tableCell'): ProseMirrorNode {
+  return { type: 'tableRow', content: Array.from({ length: width }, (_, index) => ({
+    type, content: [paragraph(cells[index] ?? '')]
+  })) }
+}
+
 function listLine(line: string) {
-  const match = /^(\s*)(?:[-*+] |(\d{1,9})\. )(?:\[([ xX])\] )?(.*)$/.exec(line)
+  const match = /^(\s*)(?:[-*+]|(\d{1,9})\.)[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/.exec(line)
   if (!match) return null
   const [, indent, number, task, body] = match
   return {
@@ -203,6 +303,19 @@ export function markdownToRichDoc(markdown: string, lineIds?: readonly string[])
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
   const content: ProseMirrorNode[] = []
   let i = 0
+  const unclosed = new Map<string, number>()
+  function closingFence(marker: string) {
+    const kind = marker[0]!
+    // A missing closer also rules out longer fences of the same kind
+    // throughout the remainder of this document.
+    if (marker.length >= (unclosed.get(kind) ?? Infinity)) return -1
+    for (let end = i + 1; end < lines.length; end++) {
+      const closing = lines[end]!.trim()
+      if (closing.startsWith(marker) && /^(?:`+|~+)$/.test(closing)) return end
+    }
+    unclosed.set(kind, marker.length)
+    return -1
+  }
   function readList(first: NonNullable<ReturnType<typeof listLine>>, depth: number): ProseMirrorNode {
     const items: ProseMirrorNode[] = []
     const isTask = first.type === 'taskList'
@@ -229,25 +342,41 @@ export function markdownToRichDoc(markdown: string, lineIds?: readonly string[])
     const blockId = lineIds?.[i] ?? uuidv7()
     const line = lines[i]!
     const heading = /^(#{1,6})[ \t]+(.+)$/.exec(line)
-    const fence = /^```([\w+-]*)\s*$/.exec(line)
+    const fence = /^ {0,3}(`{3,}|~{3,})[ \t]*([\w#+.-]*)(?:[ \t]+.*)?$/.exec(line)
+    const header = markdownTableHeader(line, lines[i + 1])
     const list = listLine(line)
     let node: ProseMirrorNode
     if (heading) {
       node = { type: 'heading', attrs: { level: Math.min(3, heading[1]!.length) }, content: inline(heading[2]!) }
       i++
-    } else if (fence && lines.indexOf('```', i + 1) !== -1) {
-      const end = lines.indexOf('```', i + 1)
+    } else if (fence) {
+      const end = closingFence(fence[1]!)
+      if (end === -1) {
+        content.push({ ...paragraph(line), attrs: { blockId } })
+        i++
+        continue
+      }
       const source = lines.slice(i + 1, end).join('\n')
-      node = fence[1] === 'mermaid'
+      node = fence[2]!.toLowerCase() === 'mermaid'
         ? { type: 'mermaidBlock', attrs: { source } }
-        : { type: 'codeBlock', attrs: { language: fence[1] || 'plaintext' },
+        : { type: 'codeBlock', attrs: { language: fence[2] || 'plaintext' },
             content: source ? [{ type: 'text', text: source }] : [] }
       i = end + 1
+    } else if (header) {
+      const rows = [tableRow(header, header.length, 'tableHeader')]
+      i += 2
+      while (i < lines.length) {
+        const cells = tableCells(lines[i]!)
+        if (!cells) break
+        rows.push(tableRow(cells, header.length, 'tableCell'))
+        i++
+      }
+      node = { type: 'table', content: rows }
     } else if (list) {
       node = readList(list, 0)
-    } else if (line.startsWith('> ')) {
+    } else if (/^>[ \t]/.test(line)) {
       const children: ProseMirrorNode[] = []
-      while (lines[i]?.startsWith('> ')) children.push(paragraph(lines[i++]!.slice(2)))
+      while (/^>[ \t]/.test(lines[i] ?? '')) children.push(paragraph(lines[i++]!.slice(2)))
       node = { type: 'blockquote', content: children }
     } else {
       node = /^(?:---+|\*\*\*+)$/.test(line) ? { type: 'horizontalRule' } : paragraph(line)

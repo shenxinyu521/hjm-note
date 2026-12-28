@@ -1,70 +1,97 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type ReactNodeViewProps } from '@tiptap/react'
+import type { Node as PMNode } from '@tiptap/pm/model'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { common, createLowlight } from 'lowlight'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Check, ChevronDown, Copy, Search, TriangleAlert } from 'lucide-react'
+import { motion, useReducedMotion } from 'motion/react'
+import { Check, ChevronDown, ListOrdered, Search, WrapText } from 'lucide-react'
 import { SPRING_SNAPPY } from '../../../motion'
+import { CopyButton } from '../components/CopyButton'
 import { isComposing, Popover } from '../components/Popover'
 
-const languages = [
-  'TypeScript', 'JavaScript', 'Python', 'Rust', 'Go', 'SQL', 'Bash', 'JSON', 'Markdown', 'HTML', 'CSS', 'Plaintext'
-]
+// Keep fence names and highlighter aliases together. All are included in common.
+export const codeLanguages = [
+  ['TypeScript', 'typescript', 'ts'], ['TSX', 'tsx'], ['JavaScript', 'javascript', 'js'], ['JSX', 'jsx'],
+  ['Python', 'python', 'py'], ['Rust', 'rust', 'rs'], ['Go', 'go', 'golang'], ['Swift', 'swift'],
+  ['Java', 'java'], ['Kotlin', 'kotlin', 'kt'], ['C', 'c'], ['C++', 'cpp', 'c++'], ['C#', 'csharp', 'c#', 'cs'],
+  ['PHP', 'php'], ['Ruby', 'ruby', 'rb'], ['Lua', 'lua'], ['SQL', 'sql'], ['GraphQL', 'graphql', 'gql'],
+  ['Bash', 'bash', 'sh'], ['Shell', 'shell', 'console'], ['JSON', 'json'], ['YAML', 'yaml', 'yml'], ['INI', 'ini'],
+  ['Markdown', 'markdown', 'md'], ['HTML', 'html'], ['XML', 'xml'], ['CSS', 'css'], ['SCSS', 'scss'],
+  ['Diff', 'diff', 'patch'], ['Plaintext', 'plaintext', 'txt', 'text']
+] as const
+
+// ProseMirror nodes are immutable. Share the offsets between the node view
+// and the decorations, including when edits elsewhere move this code block.
+const offsets = new WeakMap<PMNode, number[]>()
+function lineStarts(node: PMNode) {
+  const cached = offsets.get(node)
+  if (cached) return cached
+  const starts = [0]
+  const text = node.textContent
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1)
+  offsets.set(node, starts)
+  return starts
+}
 
 function CodeBlock({ editor, node, updateAttributes }: ReactNodeViewProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [query, setQuery] = useState('')
-  const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null)
   const editable = useEditorState({ editor, selector: ({ editor }) => editor.isEditable })
   const language: string = node.attrs.language || 'plaintext'
-  const matches = languages.filter(name => name.toLowerCase().includes(query.trim().toLowerCase()))
+  const digits = node.attrs.showLineNumbers ? Math.max(3, String(lineStarts(node).length).length) : 0
+  const selected = codeLanguages.find(([, ...names]) => names.some(name => name === language.toLowerCase()))
+  const matches = codeLanguages.filter(names => names.some(name => name.toLowerCase().includes(query.trim().toLowerCase())))
   const reduced = useReducedMotion()
-  useEffect(() => {
-    if (!feedback) return
-    const timeout = setTimeout(() => setFeedback(null), 1600)
-    return () => clearTimeout(timeout)
-  }, [feedback])
+  const transition = reduced ? { duration: 0 } : SPRING_SNAPPY
   function choose(name: string) {
-    updateAttributes({ language: name.toLowerCase() })
+    if (!editor.isEditable || editor.view.composing) return
+    updateAttributes({ language: name })
     setAnchor(null)
     editor.commands.focus()
   }
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(node.textContent)
-      setFeedback('copied')
-    } catch { setFeedback('failed') }
-  }
-  const Feedback = feedback === 'copied' ? Check : feedback === 'failed' ? TriangleAlert : Copy
-  const copyLabel = feedback === 'copied' ? '已复制' : feedback === 'failed' ? '复制失败' : '复制代码'
-  return <NodeViewWrapper className="ed-card ed-code">
+  return <NodeViewWrapper className="ed-card ed-code" data-line-numbers={node.attrs.showLineNumbers}
+    data-wrap-lines={node.attrs.wrapLines} style={digits ? { '--ed-line-width': digits + 'ch' } : undefined}>
     <div contentEditable={false} className="ed-code-tools">
       <button type="button" className="ed-language" disabled={!editable} aria-label="代码语言" aria-expanded={!!anchor}
         onClick={event => { setAnchor(anchor ? null : event.currentTarget); setQuery('') }}>
-        {languages.find(name => name.toLowerCase() === language) ?? language}
+        {selected?.[0] ?? language}
         {editable && <ChevronDown size={12} />}
       </button>
-      <button type="button" className="ed-tool ed-reveal" aria-label={copyLabel} title={copyLabel} onClick={copy}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.span key={copyLabel} initial={{ opacity: 0, scale: reduced ? 1 : 0.8 }}
-            animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}
-            transition={reduced ? { duration: 0 } : SPRING_SNAPPY}>
-            <Feedback size={14} />
+      <div className="ed-tool-group ed-reveal">
+        {editable && ([
+          ['showLineNumbers', '显示行号', ListOrdered], ['wrapLines', '自动换行', WrapText]
+        ] as const).map(([key, label, Icon]) => <motion.button key={key} type="button" className="ed-tool"
+          aria-label={label} aria-pressed={node.attrs[key]} title={label} transition={transition}
+          whileTap={reduced ? undefined : { scale: .97 }} onMouseDown={event => event.preventDefault()}
+          onClick={() => {
+            if (editor.isEditable && !editor.view.composing) updateAttributes({ [key]: !node.attrs[key] })
+          }}>
+          <motion.span initial={false} animate={{ scale: reduced || !node.attrs[key] ? 1 : 1.08 }} transition={transition}>
+            <Icon size={14} />
           </motion.span>
-        </AnimatePresence>
-      </button>
-      <Popover label="选择代码语言" anchor={anchor} focusFirst className="ed-languages" onDismiss={() => setAnchor(null)}>
+        </motion.button>)}
+        <CopyButton label="复制代码" text={() => node.textContent} />
+      </div>
+      <Popover label="选择代码语言" anchor={editable ? anchor : null} focusFirst className="ed-languages" onDismiss={() => setAnchor(null)}>
         <label className="ed-field"><Search size={14} />
           <input value={query} placeholder="搜索语言" aria-label="搜索语言" onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
               if (isComposing(event.nativeEvent)) return
-              if (event.key === 'Enter' && matches[0]) choose(matches[0])
-              if (event.key === 'ArrowDown') event.currentTarget.closest('.ed-pop')?.querySelector('button')?.focus()
+              if (event.key === 'Enter' && matches[0]) {
+                event.preventDefault()
+                choose(matches[0][1])
+              }
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                event.currentTarget.closest('.ed-pop')?.querySelector('button')?.focus()
+              }
             }} />
         </label>
         <div className="ed-micro">代码语言</div>
-        {matches.map(name => <button type="button" key={name} className="ed-item" onClick={() => choose(name)}>
-          {name}{name.toLowerCase() === language && <Check size={14} />}
+        {matches.map(option => <button type="button" key={option[1]} className="ed-item" onClick={() => choose(option[1])}>
+          {option[0]}{selected === option && <Check size={14} />}
         </button>)}
         {!matches.length && <div className="ed-message">没有匹配的语言</div>}
       </Popover>
@@ -73,7 +100,55 @@ function CodeBlock({ editor, node, updateAttributes }: ReactNodeViewProps) {
   </NodeViewWrapper>
 }
 
+const lineKey = new PluginKey<DecorationSet>('codeLineNumbers')
+
+/** A widget at each logical line start follows native wrapping, syntax spans
+ * and font changes without measuring text or adding numbers to the document. */
+export function codeLineNumbers(doc: PMNode): DecorationSet {
+  const widgets: Decoration[] = []
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'codeBlock' || !node.attrs.showLineNumbers) return !node.isTextblock
+    lineStarts(node).forEach((start, index) => {
+      const number = String(index + 1)
+      widgets.push(Decoration.widget(pos + 1 + start, () => {
+        const gutter = document.createElement('span')
+        gutter.className = 'ed-line-number'
+        gutter.setAttribute('aria-hidden', 'true')
+        gutter.dataset.line = number
+        return gutter
+      }, { side: -1, key: 'line-' + number, marks: [], ignoreSelection: true }))
+    })
+    return false
+  })
+  return DecorationSet.create(doc, widgets)
+}
+
 export const CodeBlockNode = CodeBlockLowlight.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      showLineNumbers: {
+        default: false, validate: 'boolean',
+        parseHTML: element => element.getAttribute('data-line-numbers') === 'true',
+        renderHTML: attrs => attrs.showLineNumbers ? { 'data-line-numbers': 'true' } : {}
+      },
+      wrapLines: {
+        default: false, validate: 'boolean',
+        parseHTML: element => element.getAttribute('data-wrap-lines') === 'true',
+        renderHTML: attrs => attrs.wrapLines ? { 'data-wrap-lines': 'true' } : {}
+      }
+    }
+  },
+  addProseMirrorPlugins() {
+    return [...this.parent?.() ?? [], new Plugin<DecorationSet>({
+      key: lineKey,
+      state: {
+        init: (_, state) => codeLineNumbers(state.doc),
+        apply: (tr, set) => tr.docChanged ? codeLineNumbers(tr.doc) : set
+      },
+      props: { decorations: state => lineKey.getState(state) }
+    })]
+  },
   addNodeView: () => ReactNodeViewRenderer(CodeBlock, { contentDOMElementTag: 'span' })
 }).configure({
   lowlight: createLowlight(common), defaultLanguage: 'plaintext', enableTabIndentation: true, tabSize: 2

@@ -7,6 +7,7 @@
 .ed-content :is(.node-callout,.node-toggleBlock,.node-codeBlock,.node-columns,.node-mathBlock,.node-mermaidBlock,.node-imageBlock,.tableWrapper) {
   margin-block: 14px;
 }
+:is(.ed-pop, .hjm-editor) [data-tone='muted'] { --tint: var(--ed-muted); --ink: var(--ed-muted-ink); }
 :is(.ed-pop, .hjm-editor) [data-tone='note'] { --tint: var(--ed-note); --ink: var(--ed-note-ink); }
 :is(.ed-pop, .hjm-editor) [data-tone='info'] { --tint: var(--ed-info); --ink: var(--ed-info-ink); }
 :is(.ed-pop, .hjm-editor) [data-tone='tip'] { --tint: var(--ed-tip); --ink: var(--ed-tip-ink); }
@@ -56,8 +57,34 @@
   font-variant-ligatures: none;
   tab-size: 2;
 }
-.ed-code pre { margin: 0; padding-top: 22px; overflow-x: auto; font: inherit; }
-.ed-code pre code { display: block; min-height: 1.7em; white-space: pre !important; font: inherit; }
+.ed-code pre { margin: 0; padding-top: 24px; overflow-x: auto; font: inherit; }
+.ed-code pre code {
+  display: block;
+  position: relative;
+  min-height: 1.7em;
+  white-space: pre !important;
+  overflow-wrap: normal;
+  font: inherit;
+}
+.ed-code[data-wrap-lines='true'] pre code { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+.ed-code[data-line-numbers='true'] pre code { padding-inline-start: calc(var(--ed-line-width) + 20px); }
+.ed-line-number {
+  position: absolute;
+  left: 0;
+  width: var(--ed-line-width);
+  letter-spacing: normal;
+  overflow-wrap: normal;
+  user-select: none;
+  pointer-events: none;
+  color: var(--text-secondary);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-style: normal;
+}
+.ed-line-number::before { content: attr(data-line); white-space: nowrap; }
+.ed-code-tools .ed-tool { padding: 0; min-width: 26px; height: 24px; }
+.ed-code-tools .ed-tool span { display: grid; }
+.ed-code-tools .ed-tool-group:has([data-copied]) { opacity: 1; }
 .ed-code-tools {
   position: absolute;
   inset: 5px 8px auto 8px;
@@ -73,7 +100,15 @@
   color: var(--text-secondary);
   font: 500 11.5px/1.3 var(--font-ui);
 }
-.ed-code .ed-language { height: 24px; padding: 0 8px; border-radius: var(--radius-row); opacity: 1; }
+.ed-code .ed-language {
+  max-width: calc(100% - 88px);
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-row);
+  opacity: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
 .ed-code .ed-language:not(:disabled):hover { background: var(--bg-hover); }
 .ed-code :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal,.hljs-tag) { color: var(--ed-danger-ink); }
 .ed-code :is(.hljs-title,.hljs-built_in,.hljs-attr,.hljs-property) { color: var(--ed-info-ink); }

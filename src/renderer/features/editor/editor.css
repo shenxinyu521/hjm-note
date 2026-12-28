@@ -4,6 +4,8 @@
 @import './covers/covers.css';
 
 .hjm-editor, .ed-overlay, .ed-cover-banner {
+  --ed-muted: var(--bg-hover);
+  --ed-muted-ink: var(--text-secondary);
   --ed-note: oklch(0.94 0.033 65);
   --ed-info: oklch(0.94 0.029 241);
   --ed-tip: oklch(0.94 0.033 155);
@@ -103,6 +105,30 @@
 .ed-content a:hover { background: var(--accent-soft); }
 .ed-content a[href^='action:'] { text-decoration: none; font-weight: 550; }
 .ed-content strong { font-weight: 650; }
+.ed-content [data-text-tone='muted'] { color: var(--ed-muted-ink); }
+.ed-content [data-text-tone='note'] { color: var(--ed-note-ink); }
+.ed-content [data-text-tone='info'] { color: var(--ed-info-ink); }
+.ed-content [data-text-tone='tip'] { color: var(--ed-tip-ink); }
+.ed-content [data-text-tone='warn'] { color: var(--ed-warn-ink); }
+.ed-content [data-text-tone='danger'] { color: var(--ed-danger-ink); }
+.ed-content [data-bg-tone='note'] { --ed-block-fill: var(--ed-note); }
+.ed-content [data-bg-tone='info'] { --ed-block-fill: var(--ed-info); }
+.ed-content [data-bg-tone='tip'] { --ed-block-fill: var(--ed-tip); }
+.ed-content [data-bg-tone='warn'] { --ed-block-fill: var(--ed-warn); }
+.ed-content [data-bg-tone='danger'] { --ed-block-fill: var(--ed-danger); }
+/* Paint the extra padding outside the line box to preserve wraps and gutter alignment. */
+.ed-content > [data-bg-tone] { isolation: isolate; border-radius: 8px; }
+.ed-content > [data-bg-tone]::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -1px -8px;
+  border-radius: inherit;
+  background: var(--ed-block-fill);
+  pointer-events: none;
+}
+.ed-content > blockquote[data-bg-tone]::after { left: 0; border-start-start-radius: 0; border-end-start-radius: 0; }
+.ed-content .ed-card[data-bg-tone] { background: var(--ed-block-fill); border-radius: 8px; }
 .ed-content :not(pre) > code {
   padding: .1em .32em;
   border-radius: var(--radius-chip);
