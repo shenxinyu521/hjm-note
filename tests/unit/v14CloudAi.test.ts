@@ -1,0 +1,655 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import type { CloudOptions, CloudServer, CreateCloudServer } from '../../server/src/types.js'
+import type {
+  AiCloudQuota, AiTokenUsage, AiToolDefinition, CloudAiMessage, CloudAiStreamRequest
+} from '../../src/shared/contracts/ai'
+import type {
+  AdminAuditEntry, AdminOverviewStats, AdminRuntimeConfig, AdminUpdateRuntimeConfigInput, AdminUpdateUserInput,
+  AdminUserRow, AuthSessionResponse, CloudUserProfile, SyncPullResponse
+} from '../../src/shared/contracts/sync'
+
+// The root composite project excludes the separately compiled server implementation.
+const { createCloudServer } = await vi.importActual<{ createCloudServer: CreateCloudServer }>('../../server/src/app')
+const { estimateTokensFromText, estimateTokensFromMessages } = await vi.importActual<{
+  estimateTokensFromText(text: string): number
+  estimateTokensFromMessages(messages: CloudAiMessage[], tools?: AiToolDefinition[]): number
+}>('../../server/src/ai/tokens')
+
+const adminEmail = 'admin@example.com'
+const authInput = (email: string) => ({ email, password: 'v14-password', deviceName: 'Mac', platform: 'darwin' })
+const question: CloudAiMessage[] = [{ role: 'user', content: '你好' }]
+const image = 'data:image/png;base64,AAAA'
+const tools: AiToolDefinition[] = [{
+  type: 'function', function: { name: 'search', description: '搜索', parameters: {
+    type: 'object', properties: { term: { type: 'string' } }, required: ['term']
+  } }
+}]
+const frame = (value: object) => 'data: ' + JSON.stringify(value) + '\r\n\r\n'
+const delta = (content: string) => frame({ choices: [{ delta: { content } }] })
+const done = 'data: [DONE]\r\n\r\n'
+const completion = (inputTokens = 4, outputTokens = 2) => new Response(delta('回答') +
+  frame({ choices: [{ delta: {}, finish_reason: 'stop' }] }) +
+  frame({ choices: [], usage: {
+    prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens: inputTokens + outputTokens
+  } }) + done)
+
+let cloud: CloudServer
+let dir: string
+let time: number
+
+beforeEach(() => {
+  dir = mkdtempSync(join(process.cwd(), '.v14-cloud-'))
+  time = Date.parse('2026-12-28T15:59:30Z')
+})
+afterEach(() => {
+  cloud?.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+function start(options: CloudOptions = {}) {
+  cloud?.close()
+  cloud = createCloudServer({
+    now: () => time, fetchImpl: async () => completion(), ...options,
+    env: {
+      DATA_DIR: dir, JWT_SECRET: 'test-only-secret-v14-cloud-metering', ADMIN_EMAILS: adminEmail,
+      AI_PROXY_ENABLED: 'true', AI_UPSTREAM_MODEL: 'cloud-model', AI_UPSTREAM_API_KEY: 'private-key',
+      AI_UPSTREAM_BASE_URL: 'https://upstream.example/v1/', ...options.env
+    }
+  })
+  return cloud.db
+}
+
+async function request(path: string, auth?: AuthSessionResponse, body?: unknown,
+  method = body === undefined ? 'GET' : 'POST', accept = path === '/ai/chat/stream' ? 'text/event-stream' : 'application/json') {
+  return cloud.app.request('/api/v1' + path, {
+    method, body: JSON.stringify(body), headers: {
+      ...(auth && { Authorization: 'Bearer ' + auth.accessToken }),
+      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+      ...(accept && { Accept: accept })
+    }
+  })
+}
+
+async function read<T>(response: Promise<Response>, status = 200): Promise<T> {
+  const res = await response
+  expect(res.status).toBe(status)
+  return await res.json() as T
+}
+
+const register = (email = adminEmail) => read<AuthSessionResponse>(request('/auth/register', undefined, authInput(email)))
+const quota = (user: AuthSessionResponse) => read<AiCloudQuota>(request('/ai/quota', user))
+const overview = (admin: AuthSessionResponse) => read<AdminOverviewStats>(request('/admin/overview', admin))
+const edit = (admin: AuthSessionResponse, user: AuthSessionResponse, patch: AdminUpdateUserInput) =>
+  read<AdminUserRow>(request('/admin/users/' + user.user.id, admin, patch, 'PATCH'))
+const configure = (admin: AuthSessionResponse, patch: AdminUpdateRuntimeConfigInput) =>
+  read<AdminRuntimeConfig>(request('/admin/config', admin, patch, 'PATCH'))
+const chat = (user: AuthSessionResponse, options: Partial<CloudAiStreamRequest> = {}) =>
+  request('/ai/chat/stream', user, { messages: question, ...options })
+
+async function frames(response: Response | Promise<Response>): Promise<unknown[]> {
+  const res = await response
+  expect(res.status).toBe(200)
+  expect(res.headers.get('content-type')).toContain('text/event-stream')
+  return (await res.text()).trim().split('\n\n').map(line => JSON.parse(line.slice(6)) as unknown)
+}
+
+async function generate(user: AuthSessionResponse, options: Partial<CloudAiStreamRequest> = {}) {
+  const last = (await frames(chat(user, options))).at(-1)
+  expect(last).toMatchObject({ done: true, usage: expect.anything(), quota: expect.anything() })
+  return last as { usage: AiTokenUsage; quota: AiCloudQuota; finishReason?: string }
+}
+
+describe('cloud.db v2 migration and configuration', () => {
+  it('upgrades populated v1 tables, preserves accounts, secrets, counts and sync data, and restarts idempotently', async () => {
+    const db = start()
+    const admin = await register()
+    await read(request('/sync/push', admin, { vaultId: 'vault', clientCursor: 0, mutations: [{
+      entityType: 'document', entityId: 'paper', baseRevision: 0, clientRevision: 1,
+      updatedAt: time, deletedAt: null, payload: { title: '存量数据' }
+    }] }))
+    db.prepare(`INSERT INTO ai_usage_daily (user_id, day_key, request_count, created_at, updated_at)
+      VALUES (?, '2026-12-28', 3, ?, ?)`).run(admin.user.id, time, time)
+    const savedKey = db.prepare('SELECT ai_key_encrypted FROM runtime_config').get()
+    // Restore the exact pre-metering table shapes on this disposable populated database.
+    db.exec(`DROP TABLE ai_usage_ledger;
+      ALTER TABLE users DROP COLUMN ai_daily_token_quota;
+      ALTER TABLE users DROP COLUMN ai_bonus_tokens;
+      ALTER TABLE users DROP COLUMN ai_unlimited;
+      ALTER TABLE runtime_config DROP COLUMN ai_default_daily_token_quota;
+      ALTER TABLE runtime_config DROP COLUMN ai_output_token_weight;
+      ALTER TABLE runtime_config DROP COLUMN ai_input_price_per_million_cny;
+      ALTER TABLE runtime_config DROP COLUMN ai_output_price_per_million_cny;
+      ALTER TABLE runtime_config DROP COLUMN ai_max_steps_per_run;
+      ALTER TABLE ai_usage_daily DROP COLUMN input_tokens;
+      ALTER TABLE ai_usage_daily DROP COLUMN output_tokens;
+      ALTER TABLE ai_usage_daily DROP COLUMN billed_tokens;
+      ALTER TABLE ai_usage_daily DROP COLUMN bonus_tokens_spent;
+      ALTER TABLE ai_usage_daily DROP COLUMN estimated_cost_cny;
+      PRAGMA user_version = 1;`)
+    const migrated = start({ env: { AI_UPSTREAM_API_KEY: 'new-key', AI_DEFAULT_DAILY_TOKEN_QUOTA: '120000' } })
+    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(2)
+    expect(migrated.prepare('SELECT ai_key_encrypted FROM runtime_config').get()).toEqual(savedKey)
+    expect(await quota(admin)).toMatchObject({
+      usedToday: 3, dailyTokenLimit: 100000, bonusTokens: 0, unlimited: false, usedTokensToday: 0,
+      inputTokensToday: 0, outputTokensToday: 0, estimatedCostCnyToday: 0
+    })
+    expect((await register('new@example.com')).user.aiDailyTokenQuota).toBe(120000)
+    expect(await read<SyncPullResponse>(request('/sync/pull?vaultId=vault', admin)))
+      .toMatchObject({ cursor: 1, changes: [{ entityId: 'paper', payload: { title: '存量数据' } }] })
+    await edit(admin, admin, { aiDailyTokenQuota: 5, aiBonusTokens: 4 })
+    await configure(admin, { aiOutputTokenWeight: 1.5 })
+    await generate(admin)
+    const ledger = migrated.prepare('SELECT * FROM ai_usage_ledger').all()
+    expect(ledger).toMatchObject([{ run_id: null, billed_tokens: 7, bonus_tokens_spent: 2 }])
+    // A partially upgraded schema may already have some columns and one index.
+    migrated.exec('ALTER TABLE users DROP COLUMN ai_unlimited; DROP INDEX ai_ledger_by_run; PRAGMA user_version = 1')
+    start()
+    const again = start()
+    expect(again.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok')
+    expect(again.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(again.prepare('PRAGMA user_version').get()?.user_version).toBe(2)
+    expect(again.prepare('PRAGMA index_list(ai_usage_ledger)').all().map(row => row.name))
+      .toEqual(expect.arrayContaining(['ai_ledger_by_user_day', 'ai_ledger_by_run']))
+    expect(again.prepare('SELECT * FROM ai_usage_ledger').all()).toEqual(ledger)
+    expect(await quota(admin)).toMatchObject({
+      usedToday: 4, usedTokensToday: 7, dailyTokenLimit: 5, bonusTokens: 2, unlimited: false, outputTokenWeight: 1.5
+    })
+    expect(() => again.exec('UPDATE users SET ai_unlimited = 2')).toThrow()
+    expect(() => again.exec('UPDATE users SET ai_bonus_tokens = -1')).toThrow()
+    expect(() => again.exec('UPDATE ai_usage_daily SET input_tokens = -1')).toThrow()
+    again.exec('PRAGMA user_version = 3')
+    expect(() => start()).toThrow(/不兼容/)
+  })
+
+  it('uses shared defaults and validates environment settings and live updates', async () => {
+    for (const env of [
+      { AI_DEFAULT_DAILY_TOKEN_QUOTA: '-1' }, { AI_OUTPUT_TOKEN_WEIGHT: '0' }, { AI_MAX_STEPS_PER_RUN: '31' },
+      { AI_INPUT_PRICE_PER_MILLION_CNY: 'invalid' }, { AI_OUTPUT_PRICE_PER_MILLION_CNY: '-0.1' }
+    ]) expect(() => start({ env })).toThrow()
+    start()
+    expect(await read(request('/health'))).toEqual({
+      ok: true, version: '1.4.0', registrationMode: 'open', aiProxyEnabled: true
+    })
+    expect(await (await cloud.app.request('/api/v1/health')).json()).toMatchObject({ version: '1.4.0' })
+    const admin = await register()
+    expect(await read(request('/admin/config', admin))).toMatchObject({
+      aiDefaultDailyTokenQuota: 100000, aiOutputTokenWeight: 1, aiInputPricePerMillionCny: 2,
+      aiOutputPricePerMillionCny: 8, aiMaxStepsPerRun: 12
+    })
+    expect(await quota(admin)).toEqual({
+      enabled: true, model: 'cloud-model', dailyLimit: 15, usedToday: 0, dailyTokenLimit: 100000,
+      usedTokensToday: 0, inputTokensToday: 0, outputTokensToday: 0, bonusTokens: 0, unlimited: false,
+      outputTokenWeight: 1, maxStepsPerRun: 12, estimatedCostCnyToday: 0
+    })
+    const patch = {
+      aiDefaultDailyTokenQuota: 500, aiOutputTokenWeight: 2.5, aiInputPricePerMillionCny: 0,
+      aiOutputPricePerMillionCny: 6.25, aiMaxStepsPerRun: 5
+    }
+    expect(await configure(admin, { ...patch, aiUpstreamApiKey: 'changed-secret' })).toMatchObject(patch)
+    expect((await request('/admin/config', admin, { aiMaxStepsPerRun: 0 }, 'PATCH')).status).toBe(400)
+    start()
+    const settings = await read<AdminRuntimeConfig>(request('/admin/config', admin))
+    expect(settings).toMatchObject(patch)
+    expect(settings).not.toHaveProperty('aiUpstreamApiKey')
+    expect((await quota(admin)).dailyTokenLimit).toBe(100000)
+    const user = await register('new@example.com')
+    expect(user.user).toMatchObject({ aiDailyTokenQuota: 500, aiBonusTokens: 0, aiUnlimited: false, aiDailyTokensUsed: 0 })
+    const logs = await read<AdminAuditEntry[]>(request('/admin/audit', admin))
+    expect(logs).toHaveLength(1)
+    expect(logs[0]?.action).toBe('config.update')
+    for (const key of Object.keys(patch)) expect(logs[0]?.detail).toContain(key)
+    expect(JSON.stringify(logs)).not.toContain('changed-secret')
+  })
+})
+
+describe('OpenAI-compatible stream and metering', () => {
+  it('forwards multimodal history and tool choices, streams interleaved calls, and charges the trailing usage frame', async () => {
+    const payload = ': ping\r\n\r\n' + frame({ choices: [{ delta: { role: 'assistant' } }], usage: null }) +
+      delta('查询🌙') + frame({ choices: [{ delta: { content: null, tool_calls: [
+        { index: 0, id: 'call-1', type: 'function', function: { name: 'search', arguments: '{"term":' } },
+        { index: 1, id: 'call-2', type: 'function', function: { name: 'search', arguments: '' } }
+      ] } }] }) + frame({ choices: [{ delta: { tool_calls: [
+        { index: 1, function: { arguments: '{"term":"乙"}' } }, { index: 0, function: { arguments: '"甲"}' } }
+      ] }, finish_reason: 'tool_calls' }] }) +
+      frame({ choices: [], usage: { prompt_tokens: 1001, completion_tokens: 101, total_tokens: 1102 } }) + done
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of Buffer.from(payload)) controller.enqueue(Uint8Array.of(byte))
+        controller.close()
+      }
+    })))
+    const db = start({ fetchImpl, env: {
+      AI_DEFAULT_DAILY_TOKEN_QUOTA: '2000', AI_OUTPUT_TOKEN_WEIGHT: '2.5', AI_MAX_STEPS_PER_RUN: '4',
+      AI_INPUT_PRICE_PER_MILLION_CNY: '2.25', AI_OUTPUT_PRICE_PER_MILLION_CNY: '8.5'
+    } })
+    const user = await register()
+    const messages: CloudAiMessage[] = [
+      { role: 'system', content: '使用工具' },
+      { role: 'user', content: [{ type: 'text', text: '图' }, { type: 'image_url', image_url: { url: image, detail: 'high' } }] },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'prior', type: 'function', function: { name: 'search', arguments: '{}' } }] },
+      { role: 'tool', name: 'search', tool_call_id: 'prior', content: 'result' }
+    ]
+    const toolChoice = { type: 'function' as const, function: { name: 'search' } }
+    const input = { messages, tools, tool_choice: toolChoice, runId: 'test-run', stepIndex: 1, temperature: 0.3 }
+    const events = await frames(request('/ai/chat/stream', user, input, 'POST', ''))
+    const [url, init] = fetchImpl.mock.calls[0]!
+    expect(url).toBe('https://upstream.example/v1/chat/completions')
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer private-key')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: 'cloud-model', messages, tools, tool_choice: toolChoice, temperature: 0.3, stream: true,
+      max_tokens: 4096, stream_options: { include_usage: true }
+    })
+    const current = await quota(user)
+    expect(current).toMatchObject({
+      dailyTokenLimit: 2000, outputTokenWeight: 2.5, maxStepsPerRun: 4, usedToday: 1,
+      inputTokensToday: 1001, outputTokensToday: 101, usedTokensToday: 1254, estimatedCostCnyToday: 0.003111
+    })
+    expect(events).toEqual([
+      { delta: '查询🌙' },
+      { toolCallDelta: { index: 0, id: 'call-1', name: 'search', argumentsDelta: '{"term":' } },
+      { toolCallDelta: { index: 1, id: 'call-2', name: 'search', argumentsDelta: '' } },
+      { toolCallDelta: { index: 1, argumentsDelta: '{"term":"乙"}' } },
+      { toolCallDelta: { index: 0, argumentsDelta: '"甲"}' } },
+      { done: true, finishReason: 'tool_calls', quota: current,
+        usage: { inputTokens: 1001, outputTokens: 101, totalTokens: 1102, billedTokens: 1254, estimated: false } }
+    ])
+    const row = db.prepare('SELECT * FROM ai_usage_ledger').get()!
+    z.uuidv7().parse(row.id)
+    expect(row).toMatchObject({
+      user_id: user.user.id, day_key: '2026-12-28', run_id: 'test-run', step_index: 1,
+      model: 'cloud-model', input_tokens: 1001, output_tokens: 101, billed_tokens: 1254,
+      bonus_tokens_spent: 0, estimated_cost_cny: 0.003111, estimated: 0,
+      created_at: time, updated_at: time, deleted_at: null, revision: 1
+    })
+    expect(JSON.stringify(row)).not.toContain('查询')
+  })
+
+  it('accounts for CJK, ASCII, tools, and fixed-cost images without rounding each output fragment', async () => {
+    expect(estimateTokensFromText('')).toBe(0)
+    expect(estimateTokensFromText('中国カナ한글')).toBe(9)
+    expect(estimateTokensFromText('a'.repeat(100))).toBe(28)
+    expect(estimateTokensFromText('中文abcd')).toBe(5)
+    const messages: CloudAiMessage[] = [{ role: 'user', content: [
+      { type: 'text', text: '你好' }, { type: 'image_url', image_url: { url: image } }
+    ] }]
+    expect(estimateTokensFromMessages(messages)).toBe(771)
+    const expected = estimateTokensFromMessages(messages, tools)
+    expect(expected).toBeGreaterThan(771)
+    const toolOutput = (args: string, name?: string) =>
+      frame({ choices: [{ delta: { tool_calls: [{ index: 0, function: { name, arguments: args } }] } }] })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(delta('中') + delta('文') + [...'abcd'].map(delta).join('') + done))
+      .mockResolvedValueOnce(new Response(toolOutput('{"term":', 'search') + toolOutput('"中"}') +
+        frame({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }).trim()))
+    const db = start({ fetchImpl })
+    const user = await register()
+    const text = await generate(user, { messages, tools, tool_choice: 'auto', maxTokens: 300 })
+    expect(text.usage).toEqual({
+      inputTokens: expected, outputTokens: 5, totalTokens: expected + 5, billedTokens: expected + 5, estimated: true
+    })
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body))).toMatchObject({ max_tokens: 300, tool_choice: 'auto' })
+    const tool = await generate(user, { tools, runId: 'call-only' })
+    expect(tool).toMatchObject({
+      finishReason: 'tool_calls', usage: { outputTokens: estimateTokensFromText('search{"term":"中"}'), estimated: true }
+    })
+    expect(db.prepare('SELECT estimated FROM ai_usage_ledger').all()).toEqual([{ estimated: 1 }, { estimated: 1 }])
+  })
+
+  it('uses reported zeros and alternate usage names, estimates only missing counts, and bills at least one', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+    for (const usage of [
+      { input_tokens: 0, output_tokens: 0 }, { prompt_tokens: 25 }, { completion_tokens: 17 },
+      { prompt_tokens: -1, completion_tokens: Number.MAX_SAFE_INTEGER }
+    ]) {
+      fetchImpl.mockResolvedValueOnce(new Response(delta('回答') + frame({ choices: [], usage }) + done))
+    }
+    start({ fetchImpl })
+    const user = await register()
+    expect((await generate(user)).usage).toEqual({
+      inputTokens: 0, outputTokens: 0, totalTokens: 0, billedTokens: 1, estimated: false
+    })
+    expect((await generate(user)).usage).toEqual({
+      inputTokens: 25, outputTokens: 3, totalTokens: 28, billedTokens: 28, estimated: true
+    })
+    expect((await generate(user)).usage).toEqual({
+      inputTokens: 3, outputTokens: 17, totalTokens: 20, billedTokens: 20, estimated: true
+    })
+    expect((await generate(user)).usage).toEqual({
+      inputTokens: 3, outputTokens: 3, totalTokens: 6, billedTokens: 6, estimated: true
+    })
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body))).toMatchObject({ stream_options: { include_usage: true } })
+  })
+
+  it('keeps the legacy plain JSON response small while sharing the same token balance with current clients', async () => {
+    const db = start({ env: { AI_DEFAULT_DAILY_TOKEN_QUOTA: '6' } })
+    const user = await register()
+    const oldRequest = () => request('/ai/chat/stream', user, { messages: question }, 'POST', '')
+    expect(await frames(oldRequest())).toEqual([
+      { delta: '回答' },
+      { done: true, quota: { enabled: true, usedToday: 1, dailyLimit: 15, model: 'cloud-model' } }
+    ])
+    expect(await quota(user)).toMatchObject({ usedToday: 1, usedTokensToday: 6, dailyTokenLimit: 6 })
+    expect((await chat(user, { runId: 'modern' })).status).toBe(429)
+    expect((await oldRequest()).status).toBe(429)
+    expect(db.prepare('SELECT billed_tokens FROM ai_usage_ledger').all()).toEqual([{ billed_tokens: 6 }])
+  })
+
+  it('uses an explicit usage tail even without visible text, and merges partial provider counts across frames', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(frame({ choices: [{ delta: {}, finish_reason: 'length' }] }) +
+        frame({ choices: [], usage: { prompt_tokens: 90, completion_tokens: 10 } }) + done))
+      .mockResolvedValueOnce(new Response(frame({ choices: [{ delta: { content: '你好' } }], usage: { input_tokens: 20 } }) +
+        frame({ choices: [], usage: { output_tokens: 30, total_tokens: 50 } })))
+    start({ fetchImpl })
+    const user = await register()
+    expect(await generate(user)).toMatchObject({
+      finishReason: 'length', usage: { inputTokens: 90, outputTokens: 10, billedTokens: 100, estimated: false }
+    })
+    expect(await generate(user)).toMatchObject({
+      usage: { inputTokens: 20, outputTokens: 30, billedTokens: 50, estimated: false },
+      quota: { usedTokensToday: 150, usedToday: 2 }
+    })
+  })
+
+  it('accepts large valid images while enforcing both individual and aggregate body limits before admission', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+    start({ fetchImpl })
+    const user = await register()
+    const multimodal = (...urls: string[]) => chat(user, { messages: [{
+      role: 'user', content: urls.map(url => ({ type: 'image_url', image_url: { url } }))
+    }] })
+    const large = image + 'A'.repeat(4_300_000)
+    expect((await frames(multimodal(large, large))).at(-1)).toMatchObject({ done: true })
+    expect((await multimodal(large, large, large)).status).toBe(413)
+    expect((await multimodal(image + 'A'.repeat(6_000_000))).status).toBe(400)
+    expect((await multimodal('https://example.com/image.jpg')).status).toBe(400)
+    expect((await chat(user, { runId: 'invalid.id' })).status).toBe(400)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect((await quota(user)).usedToday).toBe(1)
+  })
+})
+
+describe('Atomic quota and run accounting', () => {
+  it('spends the daily allowance before bonus, clamps overflow, and meters unlimited calls without touching bonus', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+    const db = start({ fetchImpl })
+    const admin = await register()
+    const user = await register('reader@example.com')
+    await edit(admin, user, { aiDailyTokenQuota: 8, aiBonusTokens: 7 })
+    for (const [i, balance] of [7, 3, 0].entries()) {
+      expect((await generate(user)).quota).toMatchObject({
+        usedToday: i + 1, usedTokensToday: 6 * (i + 1), bonusTokens: balance
+      })
+    }
+    expect(await read(chat(user), 429)).toMatchObject({ error: '今日云端 Token 额度已用完，可明天继续、联系管理员增加额度包或切换自带 API Key' })
+    expect(db.prepare('SELECT bonus_tokens_spent FROM ai_usage_ledger ORDER BY rowid').all())
+      .toEqual([0, 4, 3].map(bonus_tokens_spent => ({ bonus_tokens_spent })))
+    await edit(admin, user, { aiDailyQuota: 0, aiDailyTokenQuota: 0, aiBonusTokensDelta: 10 })
+    expect((await chat(user)).status).toBe(429)
+    await edit(admin, user, { aiUnlimited: true })
+    expect((await generate(user)).quota).toMatchObject({
+      unlimited: true, usedToday: 4, usedTokensToday: 24, inputTokensToday: 16,
+      outputTokensToday: 8, estimatedCostCnyToday: 0.000096, bonusTokens: 10
+    })
+    expect(db.prepare('SELECT * FROM ai_usage_daily').get()).toMatchObject({
+      request_count: 4, input_tokens: 16, output_tokens: 8, billed_tokens: 24, bonus_tokens_spent: 7,
+      estimated_cost_cny: 0.000096
+    })
+    const expected: Partial<CloudUserProfile> = {
+      aiDailyQuota: 0, aiDailyUsed: 4, aiDailyTokenQuota: 0, aiDailyTokensUsed: 24, aiBonusTokens: 10, aiUnlimited: true
+    }
+    expect(await read(request('/auth/me', user))).toMatchObject({ user: expected })
+    expect(await read(request('/auth/login', undefined, authInput(user.user.email)))).toMatchObject({ user: expected })
+    expect(fetchImpl).toHaveBeenCalledTimes(4)
+  })
+
+  it('counts a run once, never trusts a replayed stepIndex, and enforces the cap across restarts even for unlimited users', async () => {
+    const db = start({ env: { AI_DEFAULT_DAILY_QUOTA: '1', AI_MAX_STEPS_PER_RUN: '2' } })
+    const admin = await register()
+    const other = await register('other@example.com')
+    const runId = 'same-run'
+    await generate(admin, { runId, stepIndex: 0 })
+    expect((await chat(admin, { runId: 'another' })).status).toBe(429)
+    expect((await chat(admin)).status).toBe(429)
+    expect((await generate(admin, { runId, stepIndex: 1 })).quota).toMatchObject({ usedToday: 1, usedTokensToday: 12 })
+    await generate(other, { runId, stepIndex: 0 })
+    expect(db.prepare('SELECT step_index FROM ai_usage_ledger WHERE user_id = ? ORDER BY rowid').all(admin.user.id))
+      .toEqual([{ step_index: 0 }, { step_index: 1 }])
+    await edit(admin, admin, { aiUnlimited: true })
+    start()
+    expect(await read(chat(admin, { runId, stepIndex: 0 }), 429))
+      .toMatchObject({ error: '单次 Agent 任务已达到最大步数上限' })
+    expect((await quota(other)).usedToday).toBe(1)
+    expect((await generate(admin, { runId: 'different' })).quota.usedToday).toBe(2)
+  })
+
+  it('keeps a single in-flight run count, settles parallel calls against current balances and snapshots pricing', async () => {
+    const first = Promise.withResolvers<Response>()
+    const second = Promise.withResolvers<Response>()
+    const entered = Promise.withResolvers<void>()
+    const both = Promise.withResolvers<void>()
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockImplementationOnce(async () => { entered.resolve(); return first.promise })
+      .mockImplementationOnce(async () => { both.resolve(); return second.promise })
+    const db = start({ fetchImpl, env: { AI_DEFAULT_DAILY_QUOTA: '1', AI_MAX_STEPS_PER_RUN: '2' } })
+    const admin = await register()
+    await edit(admin, admin, { aiDailyTokenQuota: 4, aiBonusTokens: 3 })
+    const runId = 'concurrent'
+    const a = chat(admin, { runId, stepIndex: 0 })
+    await entered.promise
+    const b = chat(admin, { runId, stepIndex: 1 })
+    await both.promise
+    expect((await chat(admin, { runId, stepIndex: 2 })).status).toBe(429)
+    expect(await quota(admin)).toMatchObject({ usedToday: 1, usedTokensToday: 0, bonusTokens: 3 })
+    await edit(admin, admin, { aiBonusTokensDelta: 5 })
+    await configure(admin, { aiOutputTokenWeight: 5, aiInputPricePerMillionCny: 27, aiUpstreamModel: 'another-model' })
+    second.resolve(completion())
+    expect((await frames(b)).at(-1)).toMatchObject({ quota: { bonusTokens: 6 } })
+    first.resolve(completion())
+    expect((await frames(a)).at(-1)).toMatchObject({ quota: { usedTokensToday: 12, bonusTokens: 0 } })
+    expect(db.prepare('SELECT * FROM ai_usage_daily').get()).toMatchObject({
+      billed_tokens: 12, request_count: 1, bonus_tokens_spent: 8, estimated_cost_cny: 0.000048
+    })
+    expect(db.prepare('SELECT model, step_index, bonus_tokens_spent FROM ai_usage_ledger ORDER BY rowid').all())
+      .toEqual([{ model: 'cloud-model', step_index: 1, bonus_tokens_spent: 2 },
+        { model: 'cloud-model', step_index: 0, bonus_tokens_spent: 6 }])
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps pending and settled daily charges on the UTC+8 day of admission', async () => {
+    const pending = Promise.withResolvers<Response>()
+    const entered = Promise.withResolvers<void>()
+    const fetchImpl = vi.fn<typeof fetch>(async () => completion(1, 0))
+      .mockImplementationOnce(async () => { entered.resolve(); return pending.promise })
+    const db = start({ fetchImpl, env: { AI_DEFAULT_DAILY_TOKEN_QUOTA: '1' } })
+    const user = await register()
+    const late = chat(user)
+    await entered.promise
+    time += 30_000
+    const next = await chat(user)
+    pending.resolve(completion(1, 0))
+    await frames(late)
+    expect((await frames(next)).at(-1)).toMatchObject({ quota: { usedToday: 1, usedTokensToday: 1 } })
+    expect(db.prepare('SELECT day_key, billed_tokens FROM ai_usage_daily ORDER BY day_key').all()).toEqual([
+      { day_key: '2026-12-28', billed_tokens: 1 }, { day_key: '2026-12-29', billed_tokens: 1 }
+    ])
+  })
+
+  it('holds the last available token during a pending request and rolls back all settlement writes on a ledger error', async () => {
+    const pending = Promise.withResolvers<Response>()
+    const entered = Promise.withResolvers<void>()
+    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+      .mockImplementationOnce(async () => { entered.resolve(); return pending.promise })
+    const db = start({ fetchImpl })
+    const admin = await register()
+    await edit(admin, admin, { aiDailyTokenQuota: 0, aiBonusTokens: 1 })
+    const first = chat(admin)
+    await entered.promise
+    expect((await chat(admin)).status).toBe(429)
+    db.exec(`CREATE TEMP TRIGGER fail_ledger BEFORE INSERT ON ai_usage_ledger
+      BEGIN SELECT RAISE(ABORT, 'rollback test'); END;`)
+    pending.resolve(completion())
+    expect((await frames(first)).at(-1)).toMatchObject({ error: expect.stringContaining('中断') })
+    expect(await quota(admin)).toMatchObject({
+      usedToday: 0, bonusTokens: 1, usedTokensToday: 0, inputTokensToday: 0, outputTokensToday: 0, estimatedCostCnyToday: 0
+    })
+    expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toHaveLength(0)
+    db.exec('DROP TRIGGER fail_ledger')
+    expect((await generate(admin)).quota).toMatchObject({ usedToday: 1, usedTokensToday: 6, bonusTokens: 0 })
+  })
+})
+
+describe('Stream failure and cancellation', () => {
+  it('refunds connection failures, empty streams and malformed frames without leaking secrets or erasing prior steps', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+      .mockRejectedValueOnce(new Error('private-key'))
+      .mockResolvedValueOnce(new Response('private-key', { status: 401 }))
+      .mockResolvedValueOnce(new Response(null))
+      .mockResolvedValueOnce(new Response(': heartbeat\n\n' + done))
+      .mockResolvedValueOnce(new Response(frame({ choices: [{ delta: { role: 'assistant' } }] }) + 'data: {invalid\n\n'))
+      .mockResolvedValueOnce(new Response(frame({ error: { message: 'private-key' } })))
+    const db = start({ fetchImpl, env: { AI_DEFAULT_DAILY_QUOTA: '1', AI_MAX_STEPS_PER_RUN: '2' } })
+    const user = await register()
+    const run = { runId: 'retry' }
+    for (let i = 0; i < 3; i++) {
+      expect(await read(chat(user, run), 502)).toMatchObject({ error: expect.not.stringContaining('private-key') })
+    }
+    for (let i = 0; i < 3; i++) {
+      expect(await frames(chat(user, run))).toEqual([{ error: 'AI 响应中断，请稍后重试' }])
+    }
+    expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toEqual([])
+    expect(await quota(user)).toMatchObject({ usedToday: 0, usedTokensToday: 0 })
+    await generate(user, run)
+    fetchImpl.mockRejectedValueOnce(new Error('connection lost'))
+    expect((await chat(user, run)).status).toBe(502)
+    expect(await quota(user)).toMatchObject({ usedToday: 1, usedTokensToday: 6 })
+    await generate(user, run)
+    expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toHaveLength(2)
+  })
+
+  it('refunds a shared reservation only when every overlapping step failed', async () => {
+    const first = Promise.withResolvers<Response>()
+    const entered = Promise.withResolvers<void>()
+    const second = Promise.withResolvers<Response>()
+    const both = Promise.withResolvers<void>()
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockImplementationOnce(async () => { entered.resolve(); return first.promise })
+      .mockImplementationOnce(async () => { both.resolve(); return second.promise })
+    start({ fetchImpl, env: { AI_DEFAULT_DAILY_QUOTA: '1' } })
+    const user = await register()
+    const a = chat(user, { runId: 'pending', stepIndex: 0 })
+    await entered.promise
+    const b = chat(user, { runId: 'pending', stepIndex: 1 })
+    await both.promise
+    first.reject(new Error('connection lost'))
+    expect((await a).status).toBe(502)
+    expect((await quota(user)).usedToday).toBe(1)
+    second.resolve(new Response(done))
+    expect(await frames(b)).toEqual([{ error: 'AI 响应中断，请稍后重试' }])
+    expect((await quota(user)).usedToday).toBe(0)
+  })
+
+  it('meters partial tool output once on interruption and cancels an idle upstream on reader disconnect', async () => {
+    const call = frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call', function: { name: 'search' } }] } }] })
+    const cancelled = Promise.withResolvers<void>()
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(call + frame({ error: 'private-key' })))
+      .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(Buffer.from(delta('回答'))) },
+        cancel() { cancelled.resolve() }
+      })))
+    const db = start({ fetchImpl })
+    const user = await register()
+    expect(await frames(chat(user, { tools }))).toEqual([
+      { toolCallDelta: { index: 0, id: 'call', name: 'search' } }, { error: 'AI 响应中断，请稍后重试' }
+    ])
+    const reader = (await chat(user)).body!.getReader()
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('回答')
+    await reader.cancel()
+    await cancelled.promise
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(db.prepare('SELECT estimated, output_tokens FROM ai_usage_ledger ORDER BY rowid').all())
+      .toEqual([{ estimated: 1, output_tokens: 2 }, { estimated: 1, output_tokens: 3 }])
+    expect((await quota(user)).usedToday).toBe(2)
+  })
+})
+
+describe('Admin governance and reporting', () => {
+  it('applies absolute and relative top-ups atomically, clamps deductions and audits the resulting balance', async () => {
+    start()
+    const admin = await register()
+    const user = await register('reader@example.com')
+    const patch = (body: AdminUpdateUserInput) => edit(admin, user, body)
+    expect(await patch({ aiDailyTokenQuota: 12, aiBonusTokens: 100, aiUnlimited: true })).toMatchObject({
+      aiDailyTokenQuota: 12, aiBonusTokens: 100, aiUnlimited: true, aiDailyTokensUsed: 0, aiEstimatedCostCny7d: 0
+    })
+    await Promise.all([patch({ aiBonusTokensDelta: 25 }), patch({ aiBonusTokensDelta: 10 })])
+    expect((await quota(user)).bonusTokens).toBe(135)
+    expect(await patch({ aiBonusTokensDelta: -150, aiUnlimited: false })).toMatchObject({ aiBonusTokens: 0, aiUnlimited: false })
+    expect(await patch({ aiBonusTokens: 20, aiBonusTokensDelta: -5 })).toMatchObject({ aiBonusTokens: 15 })
+    expect((await request('/admin/users/' + user.user.id, admin, { aiBonusTokens: -1 }, 'PATCH')).status).toBe(400)
+    const logs = await read<AdminAuditEntry[]>(request('/admin/audit', admin))
+    expect(logs).toHaveLength(5)
+    expect(logs.every(log => log.action === 'user.update' && log.targetId === user.user.id && log.actorEmail === adminEmail)).toBe(true)
+    const detail = logs.map(log => log.detail).join('\n')
+    for (const phrase of ['每日 Token 额度设为 12', '加油包设为 100', '+25', '+10', '-150', '余额 0', '开启 AI 无上限', '关闭 AI 无上限']) {
+      expect(detail).toContain(phrase)
+    }
+  })
+
+  it('uses UTC+8 calendar days for profiles, run continuations, overview, and seven-day per-user costs', async () => {
+    const db = start()
+    const admin = await register()
+    const user = await register('reader@example.com')
+    expect(await overview(admin)).toMatchObject({
+      aiRequestsToday: 0, aiBilledTokens7d: 0, aiEstimatedCostCny7d: 0, aiTopConsumers7d: []
+    })
+    await generate(user, { runId: 'midnight' })
+    time += 30_000
+    expect(await quota(user)).toMatchObject({ usedToday: 0, usedTokensToday: 0, estimatedCostCnyToday: 0 })
+    await generate(user, { runId: 'midnight', stepIndex: 1 })
+    await generate(user)
+    await generate(admin)
+    const insert = db.prepare(`INSERT INTO ai_usage_daily (day_key, user_id, request_count,
+      input_tokens, output_tokens, billed_tokens, estimated_cost_cny, created_at, updated_at)
+      VALUES (?, ?, 3, 10, 5, 20, 0.0001, ?, ?)`)
+    for (const day of ['2026-12-22', '2026-12-23', '2026-12-30']) insert.run(day, user.user.id, time, time)
+    const expected = {
+      aiDailyTokenQuota: 100000, aiDailyUsed: 1, aiDailyTokensUsed: 12, aiInputTokensToday: 8,
+      aiOutputTokensToday: 4, aiBonusTokens: 0, aiUnlimited: false, aiEstimatedCostCny7d: 0.000172
+    }
+    const updated = await edit(admin, user, { displayName: '读者' })
+    expect(updated).toMatchObject(expected)
+    expect(await read(request('/admin/users?q=reader', admin))).toEqual({ total: 1, items: [updated] })
+    const stats = await overview(admin)
+    expect(stats).toMatchObject({
+      aiRequestsToday: 2, aiRequests7d: 6,
+      aiInputTokensToday: 12, aiOutputTokensToday: 6, aiBilledTokensToday: 18, aiEstimatedCostCnyToday: 0.000072,
+      aiInputTokens7d: 26, aiOutputTokens7d: 13, aiBilledTokens7d: 44, aiEstimatedCostCny7d: 0.000196
+    })
+    expect(stats.aiTopConsumers7d).toEqual([
+      { userId: user.user.id, email: user.user.email, displayName: '读者', inputTokens: 22, outputTokens: 11,
+        billedTokens: 38, estimatedCostCny: 0.000172, requestCount: 5 },
+      { userId: admin.user.id, email: adminEmail, displayName: 'admin', inputTokens: 4, outputTokens: 2,
+        billedTokens: 6, estimatedCostCny: 0.000024, requestCount: 1 }
+    ])
+  })
+
+  it('ranks at most eight consumers by billed tokens, excluding empty reservations', async () => {
+    const db = start()
+    const admin = await register()
+    for (let n = 0; n <= 10; n++) {
+      const user = db.prepare(`INSERT INTO users (email, password_hash, display_name, role,
+        storage_quota_bytes, ai_daily_quota, created_at, updated_at)
+        VALUES (?, 'disabled', ?, 'user', 0, 0, ?, ?) RETURNING id`).get(`user${n}@example.com`, String(n), time, time)!
+      db.prepare(`INSERT INTO ai_usage_daily (user_id, day_key, request_count, billed_tokens, created_at, updated_at)
+        VALUES (?, '2026-12-28', 0, ?, ?, ?)`).run(String(user.id), n, time, time)
+    }
+    const result = await overview(admin)
+    expect(result.aiBilledTokens7d).toBe(55)
+    expect(result.aiTopConsumers7d?.map(entry => entry.billedTokens)).toEqual([10, 9, 8, 7, 6, 5, 4, 3])
+  })
+})

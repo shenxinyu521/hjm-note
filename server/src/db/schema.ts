@@ -2,7 +2,7 @@ import { randomUUIDv7 } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { ServerConfig } from '../config.js'
+import type { InitialConfig, ServerConfig } from '../config.js'
 
 // Composite protocol keys stay unique independently of the internal UUID.
 const metadata = `
@@ -11,6 +11,29 @@ const metadata = `
   updated_at INTEGER NOT NULL,
   deleted_at INTEGER,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)`
+
+// Keep fresh installs and individual ALTERs on exactly the same column definitions.
+const meteringColumns = {
+  users: [
+    'ai_daily_token_quota INTEGER NOT NULL DEFAULT 100000 CHECK (ai_daily_token_quota >= 0)',
+    'ai_bonus_tokens INTEGER NOT NULL DEFAULT 0 CHECK (ai_bonus_tokens >= 0)',
+    'ai_unlimited INTEGER NOT NULL DEFAULT 0 CHECK (ai_unlimited IN (0, 1))'
+  ],
+  runtime_config: [
+    'ai_default_daily_token_quota INTEGER NOT NULL DEFAULT 100000',
+    'ai_output_token_weight REAL NOT NULL DEFAULT 1.0',
+    'ai_input_price_per_million_cny REAL NOT NULL DEFAULT 2.0',
+    'ai_output_price_per_million_cny REAL NOT NULL DEFAULT 8.0',
+    'ai_max_steps_per_run INTEGER NOT NULL DEFAULT 12'
+  ],
+  ai_usage_daily: [
+    'input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0)',
+    'output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0)',
+    'billed_tokens INTEGER NOT NULL DEFAULT 0 CHECK (billed_tokens >= 0)',
+    'bonus_tokens_spent INTEGER NOT NULL DEFAULT 0 CHECK (bonus_tokens_spent >= 0)',
+    'estimated_cost_cny REAL NOT NULL DEFAULT 0 CHECK (estimated_cost_cny >= 0)'
+  ]
+}
 
 const schema = `
   CREATE TABLE users (
@@ -23,6 +46,7 @@ const schema = `
     storage_quota_bytes INTEGER NOT NULL CHECK (storage_quota_bytes >= 0),
     ai_daily_quota INTEGER NOT NULL CHECK (ai_daily_quota >= 0),
     last_active_at INTEGER,
+    ${meteringColumns.users.join(',\n    ')},
     PRIMARY KEY (id)
   ) STRICT;
 
@@ -98,7 +122,8 @@ const schema = `
     ai_upstream_base_url TEXT NOT NULL,
     ai_upstream_model TEXT NOT NULL,
     ai_key_encrypted TEXT NOT NULL,
-    ai_default_daily_quota INTEGER NOT NULL
+    ai_default_daily_quota INTEGER NOT NULL,
+    ${meteringColumns.runtime_config.join(',\n    ')}
   ) STRICT;
 
   CREATE TABLE ai_usage_daily (
@@ -106,6 +131,7 @@ const schema = `
     user_id TEXT NOT NULL REFERENCES users(id),
     day_key TEXT NOT NULL,
     request_count INTEGER NOT NULL CHECK (request_count >= 0),
+    ${meteringColumns.ai_usage_daily.join(',\n    ')},
     PRIMARY KEY (user_id, day_key)
   ) STRICT;
   CREATE INDEX usage_by_day ON ai_usage_daily(day_key);
@@ -120,8 +146,49 @@ const schema = `
     PRIMARY KEY (id)
   ) STRICT;
   CREATE INDEX recent_audit ON audit_logs(created_at DESC);
-  PRAGMA user_version = 1;
 `
+
+const ledgerSchema = `
+  CREATE TABLE IF NOT EXISTS ai_usage_ledger (
+    ${metadata},
+    user_id TEXT NOT NULL REFERENCES users(id),
+    day_key TEXT NOT NULL,
+    run_id TEXT,
+    step_index INTEGER NOT NULL DEFAULT 0,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL CHECK (input_tokens >= 0),
+    output_tokens INTEGER NOT NULL CHECK (output_tokens >= 0),
+    billed_tokens INTEGER NOT NULL CHECK (billed_tokens >= 0),
+    bonus_tokens_spent INTEGER NOT NULL CHECK (bonus_tokens_spent >= 0),
+    estimated_cost_cny REAL NOT NULL CHECK (estimated_cost_cny >= 0),
+    estimated INTEGER NOT NULL DEFAULT 0 CHECK (estimated IN (0, 1)),
+    PRIMARY KEY (id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS ai_ledger_by_user_day ON ai_usage_ledger(user_id, day_key, created_at);
+  CREATE INDEX IF NOT EXISTS ai_ledger_by_run ON ai_usage_ledger(user_id, run_id);
+`
+
+function addMissingColumns(db: DatabaseSync, initial: InitialConfig): void {
+  // Only seed settings that didn't exist yet. Saved settings always win on restart.
+  const defaults: Record<string, number> = {
+    ai_default_daily_token_quota: initial.aiDefaultDailyTokenQuota,
+    ai_output_token_weight: initial.aiOutputTokenWeight,
+    ai_input_price_per_million_cny: initial.aiInputPricePerMillionCny,
+    ai_output_price_per_million_cny: initial.aiOutputPricePerMillionCny,
+    ai_max_steps_per_run: initial.aiMaxStepsPerRun
+  }
+  for (const [table, definitions] of Object.entries(meteringColumns)) {
+    const existing = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name))
+    for (const definition of definitions) {
+      const name = definition.split(' ', 1)[0]!
+      if (existing.has(name)) continue
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`)
+      if (table === 'runtime_config') {
+        db.prepare(`UPDATE runtime_config SET ${name} = ? WHERE singleton = 1`).run(defaults[name]!)
+      }
+    }
+  }
+}
 
 /** No asynchronous work while the single writer lock is held. */
 export function transaction<T>(db: DatabaseSync, work: () => T): T {
@@ -147,7 +214,10 @@ export function openDatabase(config: ServerConfig, now: number): DatabaseSync {
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1) throw new Error('无法打开不兼容的 cloud.db 版本')
+      else if (version === 1 || version === 2) addMissingColumns(db, config.initial)
+      else throw new Error('无法打开不兼容的 cloud.db 版本')
+      db.exec(ledgerSchema)
+      if (version !== 2) db.exec('PRAGMA user_version = 2')
       const promote = db.prepare(`UPDATE users SET role = 'admin', updated_at = ?, revision = revision + 1
         WHERE email = ? AND role <> 'admin' AND deleted_at IS NULL`)
       for (const email of config.adminEmails) promote.run(now, email)

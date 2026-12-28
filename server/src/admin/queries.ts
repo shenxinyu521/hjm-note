@@ -1,13 +1,42 @@
 import { statfsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
 import { userStatuses, type AdminOverviewStats, type AdminUserRow } from '../../../src/shared/contracts/sync.js'
-import { profileColumns } from '../auth/accounts.js'
+import { profileColumns, profileFrom, profileFromRow } from '../auth/accounts.js'
 import { dayKey, dayMs } from '../db/runtime.js'
 import type { Services } from '../services.js'
 
-export function overview(s: Services): AdminOverviewStats {
+const usageTotals = `COALESCE(sum(request_count), 0) AS requestCount,
+  COALESCE(sum(input_tokens), 0) AS inputTokens, COALESCE(sum(output_tokens), 0) AS outputTokens,
+  COALESCE(sum(billed_tokens), 0) AS billedTokens, round(total(estimated_cost_cny), 6) AS estimatedCostCny`
+
+function aiStats(db: DatabaseSync, time: number) {
+  const day = dayKey(time)
+  const start = dayKey(time - 6 * dayMs)
+  const totals = db.prepare(`SELECT ${usageTotals} FROM ai_usage_daily WHERE day_key BETWEEN ? AND ?`)
+  const today = totals.get(day, day)!
+  const week = totals.get(start, day)!
+  const top = db.prepare(`SELECT u.id, u.email, u.display_name, ${usageTotals}
+    FROM ai_usage_daily d JOIN users u ON u.id = d.user_id
+    WHERE d.day_key BETWEEN ? AND ? AND u.deleted_at IS NULL
+    GROUP BY d.user_id HAVING billedTokens > 0 ORDER BY billedTokens DESC, u.id LIMIT 8`).all(start, day)
+  return {
+    aiRequestsToday: Number(today.requestCount), aiRequests7d: Number(week.requestCount),
+    aiInputTokensToday: Number(today.inputTokens), aiOutputTokensToday: Number(today.outputTokens),
+    aiBilledTokensToday: Number(today.billedTokens), aiEstimatedCostCnyToday: Number(today.estimatedCostCny),
+    aiInputTokens7d: Number(week.inputTokens), aiOutputTokens7d: Number(week.outputTokens),
+    aiBilledTokens7d: Number(week.billedTokens), aiEstimatedCostCny7d: Number(week.estimatedCostCny),
+    aiTopConsumers7d: top.map(row => ({
+      userId: String(row.id), email: String(row.email), displayName: String(row.display_name),
+      inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens),
+      billedTokens: Number(row.billedTokens), estimatedCostCny: Number(row.estimatedCostCny),
+      requestCount: Number(row.requestCount)
+    }))
+  }
+}
+
+export function overview(s: Services): Required<AdminOverviewStats> {
   const time = s.now()
   const dir = s.config.dataDir
   const stats = s.db.prepare(`SELECT count(*) AS totalUsers,
@@ -17,11 +46,9 @@ export function overview(s: Services): AdminOverviewStats {
     (SELECT count(*) FROM sync_entities WHERE deleted_at IS NULL) AS totalSyncedEntities,
     (SELECT count(*) FROM user_assets) AS totalAssetsCount,
     COALESCE((SELECT sum(size_bytes) FROM user_assets), 0) AS totalStorageUsedBytes,
-    COALESCE((SELECT sum(size_bytes) FROM blobs), 0) AS deduplicatedBlobBytes,
-    COALESCE((SELECT sum(request_count) FROM ai_usage_daily WHERE day_key = ?), 0) AS aiRequestsToday,
-    COALESCE((SELECT sum(request_count) FROM ai_usage_daily WHERE day_key BETWEEN ? AND ?), 0) AS aiRequests7d
+    COALESCE((SELECT sum(size_bytes) FROM blobs), 0) AS deduplicatedBlobBytes
     FROM users WHERE deleted_at IS NULL`)
-    .get(time - 7 * dayMs, dayKey(time), dayKey(time - 6 * dayMs), dayKey(time))!
+    .get(time - 7 * dayMs)!
   let diskFreeBytes = null
   let diskTotalBytes = null
   try {
@@ -36,7 +63,7 @@ export function overview(s: Services): AdminOverviewStats {
     bannedUsers: Number(stats.bannedUsers), totalDevices: Number(stats.totalDevices),
     totalSyncedEntities: Number(stats.totalSyncedEntities), totalAssetsCount: Number(stats.totalAssetsCount),
     totalStorageUsedBytes: Number(stats.totalStorageUsedBytes), deduplicatedBlobBytes: Number(stats.deduplicatedBlobBytes),
-    aiRequestsToday: Number(stats.aiRequestsToday), aiRequests7d: Number(stats.aiRequests7d),
+    ...aiStats(s.db, time),
     diskFreeBytes, diskTotalBytes, uptimeSeconds: Math.max(0, Math.floor((time - s.startedAt) / 1000)),
     dbSizeBytes: statSync(join(dir, 'cloud.db')).size
   }
@@ -50,9 +77,21 @@ export const userQuery = z.strictObject({
 })
 
 const userSelect = `SELECT ${profileColumns}, u.last_active_at AS lastActiveAt,
+  COALESCE(today.input_tokens, 0) AS aiInputTokensToday, COALESCE(today.output_tokens, 0) AS aiOutputTokensToday,
+  (SELECT round(total(estimated_cost_cny), 6) FROM ai_usage_daily
+    WHERE user_id = u.id AND day_key BETWEEN ? AND ?) AS aiEstimatedCostCny7d,
   (SELECT count(*) FROM devices WHERE user_id = u.id AND revoked_at IS NULL) AS deviceCount,
   (SELECT count(*) FROM sync_entities WHERE user_id = u.id AND deleted_at IS NULL) AS entityCount
-  FROM users u WHERE u.deleted_at IS NULL`
+  ${profileFrom}`
+
+function adminUser(row: Record<string, SQLOutputValue>): Required<AdminUserRow> {
+  return {
+    ...profileFromRow(row), lastActiveAt: row.lastActiveAt === null ? null : Number(row.lastActiveAt),
+    deviceCount: Number(row.deviceCount), entityCount: Number(row.entityCount),
+    aiInputTokensToday: Number(row.aiInputTokensToday), aiOutputTokensToday: Number(row.aiOutputTokensToday),
+    aiEstimatedCostCny7d: Number(row.aiEstimatedCostCny7d)
+  }
+}
 
 export function users(db: DatabaseSync, now: number, query: z.infer<typeof userQuery>) {
   const { q, page, pageSize } = query
@@ -62,10 +101,10 @@ export function users(db: DatabaseSync, now: number, query: z.infer<typeof userQ
   const params = [status, status, q, q]
   const total = db.prepare('SELECT count(*) AS n FROM users u WHERE u.deleted_at IS NULL' + filter).get(...params)!
   const rows = db.prepare(userSelect + filter + ' ORDER BY u.created_at DESC, u.rowid DESC LIMIT ? OFFSET ?')
-    .all(dayKey(now), ...params, pageSize, (page - 1) * pageSize)
-  return { total: Number(total.n), items: rows as unknown as AdminUserRow[] }
+    .all(dayKey(now - 6 * dayMs), dayKey(now), dayKey(now), ...params, pageSize, (page - 1) * pageSize)
+  return { total: Number(total.n), items: rows.map(adminUser) }
 }
 
-export function userRow(db: DatabaseSync, now: number, id: string): AdminUserRow {
-  return db.prepare(userSelect + ' AND u.id = ?').get(dayKey(now), id) as unknown as AdminUserRow
+export function userRow(db: DatabaseSync, now: number, id: string): Required<AdminUserRow> {
+  return adminUser(db.prepare(userSelect + ' AND u.id = ?').get(dayKey(now - 6 * dayMs), dayKey(now), dayKey(now), id)!)
 }
