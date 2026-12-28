@@ -6,6 +6,7 @@ import { ImportExportService } from './importExportService'
 import { SnapshotService, captureSnapshot } from './snapshotService'
 import type { RenderPdf } from './pdf'
 
+export * from './autoBackupService'
 export { SnapshotService, captureSnapshot, getSnapshot, listSnapshots, restoreSnapshot } from './snapshotService'
 export { ImportExportService, exportDocument, exportVaultMarkdown, importFolder } from './importExportService'
 export { renderHtmlToPdf, type RenderPdf } from './pdf'

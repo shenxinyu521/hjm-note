@@ -1,3 +1,14 @@
+import { join } from 'node:path'
+import { generateNKeysBetween } from 'fractional-indexing'
+import { richTextRuns } from '../../../shared/contracts/knowledge'
+import type { ProseMirrorNode } from '../../../shared/contracts/editor'
+import {
+  duplicateDocumentSchema, MAX_DUPLICATE_DOCUMENTS, mergeTagsSchema, pinnedTagIdsSchema, renameTagSchema,
+  tagColorSchema, type TagColorToken
+} from '../../../shared/contracts/organization'
+import { directory, publish, readLocal, stat } from '../../features/desktop/extensionFiles'
+import { pageLookup, syncDocumentLinks } from '../../features/knowledge/linkRepo'
+import type { VaultManager } from '../../vault/vaultManager'
 import { rankBetween, uuidv7 } from '../../../shared/ids'
 import { localDateKey, wordCount } from '../../../shared/text'
 import type {
@@ -25,6 +36,72 @@ function summary({ isFavorite, isPinned, tagJson, fullWidth, ...row }: Row): Doc
 }
 
 const indexes = ['documents_fts_trigram', 'documents_fts_unicode'] as const
+
+// The editor stores nested blocks in JSON, and older vaults also have separate
+// child rows. Rewrite the freshly decoded tree once so both mirrors agree.
+function cloneBlocks(source: DocumentDetail) {
+  const ids = new Map(source.blocks.map(block => [block.id, uuidv7()]))
+  const nodes = new Map<string, ProseMirrorNode>()
+  const roots = source.blocks.filter(block => !block.parentBlockId)
+  const nested = new Set(source.blocks.filter(block => block.parentBlockId).map(block => block.id))
+  const inline = new Set(['text', 'hardBreak', 'mathInline', 'wikiLink', 'blockRef', 'blockReference'])
+  function visit(node: ProseMirrorNode, rowId?: string) {
+    const old = node.attrs?.blockId
+    if (!rowId && typeof old === 'string' && nested.has(old) && !nodes.has(old)) rowId = old
+    if (rowId) nodes.set(rowId, node)
+    // Legacy Markdown line nodes have text directly on them. Adding attrs would
+    // make the knowledge reader interpret them as structured rich text.
+    if (node.text === undefined && (!inline.has(node.type) || rowId || old)) {
+      const attrs = node.attrs ??= {}
+      // Older inline references used blockId as a destination, not an identity.
+      if (old && !attrs.targetBlockId && richTextRuns({ type: node.type, attrs })[0]?.link?.targetBlockId === old) {
+        attrs.targetBlockId = old
+      }
+      attrs.blockId = rowId ? ids.get(rowId) : uuidv7()
+    }
+    for (const child of node.content ?? []) visit(child)
+  }
+
+  const content = source.content
+  if ((content.content?.length ?? 0) !== roots.length) throw new Error('原文档的内容块不完整，请先保存文档')
+  content.content?.forEach((node, index) => {
+    const root = roots[index]!
+    if (node.attrs?.blockId && node.attrs.blockId !== root.id) throw new Error('原文档的内容块与正文不一致')
+    visit(node, root.id)
+  })
+  const blocks = source.blocks.map(block => {
+    const parent = block.parentBlockId
+    if (parent && !ids.has(parent)) throw new Error('原文档缺少上级内容块')
+    if (!nodes.has(block.id)) visit(block.content, block.id)
+    return {
+      ...block, id: ids.get(block.id)!, parentBlockId: parent ? ids.get(parent)! : null,
+      content: nodes.get(block.id)!
+    }
+  })
+  return { content, blocks }
+}
+
+// Pins belong to this vault, independent of tag colors and the strict app settings schema.
+function pinFile(manager: VaultManager) {
+  return join(directory(manager.vaultRoot, '.hjmnote'), 'pinned-tags.json')
+}
+
+function livePins(manager: VaultManager, ids: string[]) {
+  const current = new Set(manager.db.all<{ id: string }>('SELECT id FROM tags WHERE deleted_at IS NULL').map(t => t.id))
+  return ids.filter(id => current.has(id))
+}
+
+export function getPinnedTagIds(manager: VaultManager): string[] {
+  const file = pinFile(manager)
+  if (!stat(file)) return []
+  return livePins(manager, pinnedTagIdsSchema.parse(JSON.parse(readLocal(file, 4 * 1024 * 1024).text)))
+}
+
+export function setPinnedTagIds(manager: VaultManager, ids: string[]): string[] {
+  const pinned = livePins(manager, pinnedTagIdsSchema.parse(ids))
+  publish(pinFile(manager), JSON.stringify(pinned) + '\n')
+  return pinned
+}
 
 export class DocumentRepo {
   constructor(private readonly db: Connection) {}
@@ -120,6 +197,81 @@ export class DocumentRepo {
       if (input.tagNames) this.setTags(id, input.tagNames, now)
       this.reindex(id, true)
       return this.requireDoc(id)
+    })
+  }
+
+  duplicate(id: string, options: { recursive?: boolean } = {}): DocumentDetail {
+    duplicateDocumentSchema.parse({ docId: id, ...options })
+    return this.db.transaction(() => {
+      const root = this.requireDoc(id)
+      const parentMap = new Map([[id, uuidv7()]])
+      // Finish the bounded traversal before inserting anything. Also descend
+      // through pages, which can own subpages and folders.
+      if (root.kind === 'folder' && options.recursive !== false) {
+        for (const parent of parentMap.keys()) {
+          const children = this.db.all<{ id: string }>(`SELECT id FROM documents
+            WHERE parent_id=? AND deleted_at IS NULL ORDER BY rank,id LIMIT ?`,
+          parent, MAX_DUPLICATE_DOCUMENTS - parentMap.size + 1)
+          for (const child of children) {
+            if (parentMap.has(child.id)) throw new Error('目录存在循环引用，无法创建副本')
+            if (parentMap.size >= MAX_DUPLICATE_DOCUMENTS) throw new Error('一次最多复制 500 篇文档（含文件夹）')
+            parentMap.set(child.id, uuidv7())
+          }
+        }
+      }
+
+      const siblings = this.db.all<{ title: string; rank: string; id: string }>(`SELECT title,rank,id FROM documents
+        WHERE parent_id IS ? AND deleted_at IS NULL ORDER BY rank,id`, root.parentId)
+      const now = Date.now()
+      const next = siblings.findIndex(row => row.id === id) + 1
+      let end = next
+      while (siblings[end]?.rank === root.rank) end++
+      let upper = siblings[end]?.rank ?? null
+      // A restored sibling may have reclaimed a rank still in use. Move only
+      // the tied suffix, keeping the source and unrelated siblings untouched.
+      if (end > next) {
+        const ranks = generateNKeysBetween(root.rank, upper, end - next)
+        const update = this.db.prepare('UPDATE documents SET rank=?, revision=revision+1, updated_at=? WHERE id=?')
+        for (let i = next; i < end; i++) update.run(ranks[i - next]!, now, siblings[i]!.id)
+        upper = ranks[0]!
+      }
+      const rank = rankBetween(root.rank, upper)
+      const taken = new Set(siblings.map(row => row.title))
+      const base = root.title.trim() || (root.kind === 'folder' ? '未命名文件夹' : '未命名文档')
+      let title = ''
+      for (let n = 1; !title || taken.has(title); n++) {
+        const suffix = n === 1 ? ' 副本' : ' 副本 ' + n
+        title = base.slice(0, 1024 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix
+      }
+
+      const insert = this.db.prepare(`INSERT INTO documents
+        (id, parent_id, kind, title, rank, icon, cover, font_family, full_width, is_favorite, is_pinned,
+          word_count, plain_text, content_json, created_at, updated_at, search_rowid)
+        SELECT ?, ?, CASE WHEN kind IN ('daily','database_row') THEN 'page' ELSE kind END,
+          ?, ?, icon, cover, font_family, full_width, is_favorite, is_pinned, word_count, plain_text,
+          ?, ?, ?, (SELECT coalesce(max(search_rowid), 0) + 1 FROM documents) FROM documents WHERE id=?`)
+      const insertBlock = this.db.prepare(`INSERT INTO blocks
+        (id, doc_id, parent_block_id, type, rank, content_json, plain_text, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      const copyTags = this.db.prepare(`INSERT INTO document_tags(doc_id, tag_id) SELECT ?, dt.tag_id
+        FROM document_tags dt JOIN tags t ON t.id=dt.tag_id WHERE dt.doc_id=? AND t.deleted_at IS NULL`)
+      for (const [oldId, newId] of parentMap) {
+        const doc = oldId === id ? root : this.requireDoc(oldId)
+        const { content, blocks } = cloneBlocks(doc)
+        const parent = oldId === id ? root.parentId : parentMap.get(doc.parentId!)!
+        insert.run(newId, parent, oldId === id ? title : doc.title, oldId === id ? rank : doc.rank,
+          JSON.stringify(content), now, now, oldId)
+        for (const block of blocks) {
+          insertBlock.run(block.id, newId, block.parentBlockId, block.type, block.rank,
+            JSON.stringify(block.content), block.plainText, now, now)
+        }
+        copyTags.run(newId, oldId)
+        this.reindex(newId, true)
+      }
+      const lookup = pageLookup(this.db.all<{ id: string; title: string }>(
+        'SELECT id,title FROM documents WHERE deleted_at IS NULL ORDER BY id'))
+      for (const newId of parentMap.values()) syncDocumentLinks(this.db, newId, lookup)
+      return this.requireDoc(parentMap.get(id)!)
     })
   }
 
@@ -248,12 +400,72 @@ export class DocumentRepo {
     }
   }
 
-  listTags(): TagWithCount[] {
+  private requireTag(tagId: string) {
+    if (!this.db.get('SELECT 1 FROM tags WHERE id=? AND deleted_at IS NULL', tagId)) {
+      throw new Error('标签不存在或已被删除')
+    }
+  }
+
+  renameTag(tagId: string, nextName: string): TagWithCount[] {
+    const parsed = renameTagSchema.safeParse({ tagId, name: nextName })
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '标签名称无效')
+    const { name } = parsed.data
+    return this.db.transaction(() => {
+      this.requireTag(tagId)
+      // SQLite trim() alone misses full-width spaces common in imported tags.
+      if (this.db.all<{ name: string }>('SELECT name FROM tags WHERE id<>?', tagId).some(tag => tag.name.trim() === name)) {
+        throw new Error(`标签“${name}”已存在，请改用合并功能`)
+      }
+      this.db.run('UPDATE tags SET name=?, updated_at=?, revision=revision+1 WHERE id=?', name, Date.now(), tagId)
+      return this.listTags(true)
+    })
+  }
+
+  mergeTags(sourceTagId: string, targetTagId: string): TagWithCount[] {
+    const parsed = mergeTagsSchema.safeParse({ sourceTagId, targetTagId })
+    if (!parsed.success) throw new Error('请选择两个不同的标签，不能将标签合并到自身')
+    return this.db.transaction(() => {
+      this.requireTag(sourceTagId)
+      this.requireTag(targetTagId)
+      // Include trashed documents so a later restore cannot revive the old tag.
+      this.db.run(`INSERT OR IGNORE INTO document_tags(doc_id, tag_id)
+        SELECT doc_id, ? FROM document_tags WHERE tag_id=?`, targetTagId, sourceTagId)
+      this.db.run('UPDATE tags SET updated_at=?, revision=revision+1 WHERE id=?', Date.now(), targetTagId)
+      this.removeTag(sourceTagId)
+      return this.listTags(true)
+    })
+  }
+
+  setTagColor(tagId: string, color: TagColorToken): TagWithCount[] {
+    if (!tagColorSchema.nullable().safeParse(color).success) throw new Error('标签色标无效')
+    return this.db.transaction(() => {
+      this.requireTag(tagId)
+      this.db.run('UPDATE tags SET color=?, updated_at=?, revision=revision+1 WHERE id=?', color, Date.now(), tagId)
+      return this.listTags(true)
+    })
+  }
+
+  private removeTag(tagId: string) {
+    this.db.run('DELETE FROM document_tags WHERE tag_id=?', tagId)
+    this.db.run('DELETE FROM tags WHERE id=?', tagId)
+  }
+
+  deleteTag(tagId: string) {
+    return this.db.transaction(() => {
+      this.requireTag(tagId)
+      this.removeTag(tagId)
+      return { ok: true } as const
+    })
+  }
+
+  // The sidebar shows only used tags. The manager can also remove unused names.
+  listTags(includeUnused = false): TagWithCount[] {
     return this.db.all(`
       SELECT t.id, t.name, t.color, t.created_at AS createdAt, t.updated_at AS updatedAt,
-        t.deleted_at AS deletedAt, t.revision, count(*) AS count
-      FROM tags t JOIN document_tags dt ON t.id=dt.tag_id JOIN documents d ON dt.doc_id=d.id
-      WHERE d.deleted_at IS NULL AND t.deleted_at IS NULL
-      GROUP BY t.id ORDER BY count DESC, t.id`)
+        t.deleted_at AS deletedAt, t.revision, count(d.id) AS count
+      FROM tags t LEFT JOIN document_tags dt ON t.id=dt.tag_id
+      LEFT JOIN documents d ON dt.doc_id=d.id AND d.deleted_at IS NULL
+      WHERE t.deleted_at IS NULL GROUP BY t.id HAVING ? OR count(d.id)>0 ORDER BY count DESC, t.id`,
+    Number(includeUnused))
   }
 }

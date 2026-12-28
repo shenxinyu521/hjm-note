@@ -4,14 +4,15 @@ import {
   DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors,
   type CollisionDetection, type DragMoveEvent, type Modifier
 } from '@dnd-kit/core'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { motion } from 'motion/react'
-import { ChevronRight, FilePlus2, Folder, FolderOpen, FolderPlus, PanelsTopLeft, Table2 } from 'lucide-react'
+import { ChevronRight, FilePlus2, Folder, FolderOpen, FolderPlus, PanelsTopLeft, Pencil, Table2 } from 'lucide-react'
 import type { CanvasSummary } from '../../../shared/contracts/canvas'
 import type { DatabaseSummary } from '../../../shared/contracts/database'
 import type { MoveDocumentInput } from '../../../shared/contracts/workbench'
 import type { DocumentSummary } from '../../../shared/types'
-import { PageIcon } from '../../components/common'
+import { MenuAction, PageIcon } from '../../components/common'
 import { useWorkbenchMotion } from './useWorkbenchMotion'
 import { errorMessage, workbenchApi } from './api'
 import {
@@ -40,6 +41,70 @@ export interface DraggableDocTreeProps {
   onDocumentsChange?: (docs: DocumentSummary[]) => void
   renderActions?: (doc: DocumentSummary) => ReactNode
   defaultCollapsed?: string[]
+  renamingId?: string | null
+  onStartRename?: (item: UnifiedTreeItem) => void
+  onCommitRename?: (item: UnifiedTreeItem, nextTitle: string) => Promise<void> | void
+  onCancelRename?: () => void
+  sortMode?: 'manual' | 'updated' | 'title'
+  expandSignal?: { mode: 'expand' | 'collapse'; token: number }
+}
+
+const titleOrder = new Intl.Collator('zh-Hans-CN-u-co-pinyin', { numeric: true, sensitivity: 'base' })
+
+function entity(item: UnifiedTreeItem) {
+  return item.entityType === 'document' ? item.doc : item.entityType === 'database' ? item.database : item.canvas
+}
+
+interface InlineRenameProps {
+  title: string
+  label: string
+  maxLength?: number
+  onFinish: (value: string | null, keyboard: boolean) => void
+}
+
+/** One completion per edit, including Enter followed by blur and IME blur before compositionend. */
+export function InlineRenameInput({ title, label, maxLength = 1024, onFinish }: InlineRenameProps) {
+  const input = useRef<HTMLInputElement>(null)
+  const composing = useRef(false)
+  const blurred = useRef(false)
+  const finished = useRef(false)
+  const { spring, reduced } = useWorkbenchMotion()
+  useLayoutEffect(() => {
+    input.current?.focus({ preventScroll: true })
+    input.current?.select()
+  }, [])
+
+  function finish(field: HTMLInputElement, keyboard: boolean, cancel = false) {
+    if (finished.current) return
+    finished.current = true
+    const value = field.value.trim()
+    onFinish(cancel || !value || value === title ? null : value, keyboard)
+  }
+
+  return <motion.input ref={input} className="wb-inline-rename" aria-label={label} data-commit-on-blur
+    initial={reduced ? false : { opacity: 0, scale: .98 }} animate={{ opacity: 1, scale: 1 }} transition={spring}
+    defaultValue={title} maxLength={maxLength} autoComplete="off" spellCheck={false} draggable={false}
+    onPointerDown={event => event.stopPropagation()}
+    onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+    onDragStartCapture={event => { event.preventDefault(); event.stopPropagation() }}
+    onContextMenu={event => event.stopPropagation()}
+    onCompositionStart={() => { composing.current = true }}
+    onCompositionEnd={event => {
+      composing.current = false
+      if (blurred.current) finish(event.currentTarget, false)
+    }}
+    onFocus={() => { blurred.current = false }}
+    onBlur={event => {
+      blurred.current = true
+      if (!composing.current) finish(event.currentTarget, false)
+    }}
+    onKeyDown={event => {
+      event.stopPropagation()
+      if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (event.key !== 'Enter' && event.key !== 'Escape') return
+      event.preventDefault()
+      finish(event.currentTarget, true, event.key === 'Escape')
+    }} />
 }
 
 const rowHeight = 32
@@ -84,6 +149,9 @@ interface RowProps {
   nativeDrag?: (event: DragEvent<HTMLButtonElement>) => void
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void
   nativeActive: boolean
+  editing: boolean
+  onRename?: () => void
+  onFinish: InlineRenameProps['onFinish']
   actions?: ReactNode
   onFocus: () => void
   onOpen: () => void
@@ -107,31 +175,54 @@ function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, inst
   const { reduced, spring } = motionSettings
   const folder = item.entityType === 'document' && item.doc.kind === 'folder'
   const { title } = item
+  const click = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => () => window.clearTimeout(click.current), [item.id, events.editing])
+  const treeItem = {
+    'data-entity': item.entityType, 'data-tree-index': index, 'aria-level': depth + 1,
+    'aria-selected': selected, 'aria-posinset': position, 'aria-setsize': count,
+    'aria-expanded': hasChildren ? expanded : undefined, 'aria-describedby': instructions
+  }
+
+  function open(event: MouseEvent<HTMLButtonElement>) {
+    window.clearTimeout(click.current)
+    // Only defer editable title clicks. Icons, keyboard navigation and legacy
+    // callers still open immediately, and a double-click doesn't open a tab.
+    if (!events.onRename || !event.detail || !(event.target instanceof Element && event.target.closest('.wb-clip'))) {
+      return events.onOpen()
+    }
+    if (event.detail === 1) click.current = window.setTimeout(events.onOpen, 250)
+  }
 
   return <div role="none" ref={drop.setNodeRef} className="wb-tree-row" data-zone={zone}
-    onContextMenu={events.onContextMenu} data-dragging={isDragging || events.nativeActive} data-active={selected} style={{ paddingLeft: 4 + 16 * Math.min(depth, 6) }}>
+    onContextMenu={events.editing ? undefined : events.onContextMenu} data-dragging={isDragging || events.nativeActive} data-active={selected} style={{ paddingLeft: 4 + 16 * Math.min(depth, 6) }}>
     {hasChildren ? <button type="button" tabIndex={-1} className="wb-icon wb-tree-toggle"
       aria-label={(expanded ? '收起 ' : '展开 ') + title} onClick={onToggle}>
       <motion.span initial={false} animate={{ rotate: expanded ? 90 : 0 }}
         transition={spring}><ChevronRight size={13} /></motion.span>
     </button> : <span className="wb-tree-toggle" />}
-    <button ref={setNodeRef} type="button" role="treeitem" tabIndex={tabbable ? 0 : -1}
-      data-entity={item.entityType} data-tree-index={index} aria-level={depth + 1} aria-selected={selected} aria-posinset={position}
-      aria-setsize={count} aria-expanded={hasChildren ? expanded : undefined} aria-describedby={instructions}
-      className="wb-tree-open" title={title} onClick={events.onOpen}
+    {events.editing ? <div role="treeitem" {...treeItem} className="wb-tree-open wb-tree-editing">
+      <TreeIcon item={item} expanded={hasChildren && expanded} />
+      <InlineRenameInput title={entity(item).title} label={'重命名 ' + title} onFinish={events.onFinish} />
+    </div> : <button ref={setNodeRef} type="button" role="treeitem" tabIndex={tabbable ? 0 : -1}
+      {...treeItem} className="wb-tree-open" title={title} onClick={open}
       onFocus={events.onFocus} onKeyDown={events.onKeyDown}
-      draggable={!disabled && !!events.nativeDrag} onDragStart={events.nativeDrag}
+      draggable={!disabled && !!events.nativeDrag} onDragStart={disabled ? event => event.preventDefault() : events.nativeDrag}
       onPointerDown={event => {
+        if (disabled) return
         // A pointer sensor cancels the native dragstart. Keep it for touch and
         // pen, while desktop drags can cross into a separate canvas surface.
         if (events.nativeDrag && event.pointerType === 'mouse') events.onNativePress()
         else listeners?.onPointerDown?.(event)
       }}>
       <TreeIcon item={item} expanded={hasChildren && expanded} />
-      <span className="wb-clip">{title}</span>
+      <span className="wb-clip" onDoubleClick={events.onRename && (event => {
+        event.preventDefault()
+        window.clearTimeout(click.current)
+        events.onRename?.()
+      })}>{title}</span>
       {folder && <span className="wb-tree-count" aria-label={childCount + ' 个子项'}>{childCount}</span>}
-    </button>
-    {actions && <div className="wb-tree-actions">{actions}</div>}
+    </button>}
+    {!events.editing && actions && <div className="wb-tree-actions">{actions}</div>}
     {zone && zone !== 'inside' && <motion.span aria-hidden className="wb-beam"
       style={{ left: 8 + Math.min(depth, 6) * 16 }} initial={reduced ? false : { opacity: 0, scaleX: .92 }}
       animate={{ opacity: 1, scaleX: 1 }} transition={spring} />}
@@ -146,7 +237,11 @@ interface Placement { target: string; zone: DropZone; move: TreeMove }
 export function DraggableDocTree({ documents, databases, canvases, activeId, activeItem, onOpen, onMove,
   onOpenDatabase, onOpenCanvas, onMoveDatabase, onMoveCanvas, onDocumentsChange, renderActions,
   renderCollectionActions, onCollectionContextMenu, defaultCollapsed, onCreatePage, onCreateFolder,
-  onContextMenu, onExportDrag }: DraggableDocTreeProps) {
+  onContextMenu, onExportDrag, onStartRename, onCommitRename, onCancelRename, renamingId, sortMode = 'manual',
+  expandSignal }: DraggableDocTreeProps) {
+  const [localRename, setLocalRename] = useState<string | null>(null)
+  const [renamed, setRenamed] = useState<{ id: string; title: string }>()
+  const [menu, setMenu] = useState<{ item: UnifiedTreeItem; x: number; y: number }>()
   const [collapsed, setCollapsed] = useState(() => new Set(defaultCollapsed))
   const [focused, setFocused] = useState<string | null>(null)
   const [dragging, setDragging] = useState<UnifiedTreeItem>()
@@ -157,6 +252,7 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
   const [error, setError] = useState('')
   const ref = useRef<HTMLDivElement>(null)
   const requestedFocus = useRef<string | null>(null)
+  const appliedSignal = useRef<DraggableDocTreeProps['expandSignal']>(undefined)
   const pressed = useRef<string | null>(null)
   const instructions = useId()
   const motionSettings = useWorkbenchMotion()
@@ -165,14 +261,38 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
   const docs = saved?.base === documents ? saved.docs : documents
   const selected = activeItem === undefined && activeId ? { kind: 'document', id: activeId } : activeItem
   const preview = pending?.entityType === 'document' ? pending.input : undefined
-  const tree = useMemo(() => indexUnifiedTree(docs, databases, canvases, preview), [docs, databases, canvases, preview])
+  const tree = useMemo(() => {
+    const index = indexUnifiedTree(docs, databases, canvases, preview)
+    if (renamed) {
+      const item = index.byId.get(renamed.id)
+      if (item) item.title = renamed.title
+    }
+    if (sortMode !== 'manual') {
+      for (const siblings of index.groups.values()) {
+        siblings.sort((a, b) => sortMode === 'updated'
+          ? entity(b).updatedAt - entity(a).updatedAt
+          : titleOrder.compare(a.title, b.title))
+      }
+    }
+    return index
+  }, [docs, databases, canvases, preview, sortMode, renamed])
+  const requestedRename = renamingId === undefined ? localRename : renamingId
+  const editingId = onCommitRename && requestedRename && tree.byId.has(requestedRename) ? requestedRename : null
+  const canMove = !pending && sortMode === 'manual' && !editingId
+  const canRename = !!(onStartRename || onCommitRename) && !pending && !renamed
   const rows = useMemo(() => visibleUnifiedRows(tree, collapsed), [tree, collapsed])
+  const editingIndex = editingId ? rows.findIndex(row => row.item.id === editingId) : -1
   const cursor = rows.some(row => row.item.id === focused) ? focused :
     rows.some(row => row.item.id === selected?.id) ? selected?.id : rows[0]?.item.id
   const virtual = rows.length > 100
   const viewport = useVirtualizer({
     count: rows.length, getScrollElement: () => ref.current, estimateSize: () => rowHeight,
-    getItemKey: index => rows[index]!.item.id, overscan: 8, enabled: virtual
+    getItemKey: index => rows[index]!.item.id, overscan: 8, enabled: virtual,
+    rangeExtractor: range => {
+      const indices = defaultRangeExtractor(range)
+      if (editingIndex >= 0 && !indices.includes(editingIndex)) indices.push(editingIndex)
+      return indices
+    }
   })
 
   function focusRow(index: number) {
@@ -183,7 +303,7 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
     setFocused(row.item.id)
   }
   useLayoutEffect(() => {
-    if (!requestedFocus.current) return
+    if (!requestedFocus.current || editingId) return
     const index = rows.findIndex(row => row.item.id === requestedFocus.current)
     const button = ref.current?.querySelector<HTMLButtonElement>(`[data-tree-index="${index}"]`)
     if (button) {
@@ -195,7 +315,8 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
 
   // A jump from a tab, backlink or search result reveals its path without
   // re-opening folders that the user later collapses by hand.
-  const parentId = selected && tree.byId.get(selected.id)?.parentId
+  const revealId = editingId ?? selected?.id
+  const parentId = revealId && tree.byId.get(revealId)?.parentId
   useLayoutEffect(() => {
     if (!parentId) return
     const ancestors = new Set<string>()
@@ -208,7 +329,72 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
       if (![...ancestors].some(id => previous.has(id))) return previous
       return new Set([...previous].filter(id => !ancestors.has(id)))
     })
-  }, [selected?.id, parentId])
+  }, [revealId, parentId])
+
+  // Signals are edge-triggered. Re-renders and edits must not continually
+  // re-apply a previous "collapse all" over the user's manual toggles.
+  useLayoutEffect(() => {
+    if (!expandSignal) {
+      appliedSignal.current = undefined
+      return
+    }
+    const applied = appliedSignal.current
+    if (applied?.mode === expandSignal.mode && applied.token === expandSignal.token) return
+    if (editingId) {
+      // A keyboard command may collapse a branch without first blurring
+      // its input. Keep it mounted until blur (or IME compositionend) commits.
+      ref.current?.querySelector<HTMLInputElement>('.wb-inline-rename')?.blur()
+      return
+    }
+    appliedSignal.current = expandSignal
+    const ids = [...tree.groups.keys()].filter(id => id !== null)
+    setCollapsed(new Set(expandSignal.mode === 'expand' ? [] : ids))
+  }, [expandSignal?.mode, expandSignal?.token, editingId])
+
+  useLayoutEffect(() => {
+    if (editingIndex < 0) return
+    if (virtual) viewport.scrollToIndex(editingIndex)
+    else ref.current?.querySelector('.wb-tree-editing')?.scrollIntoView({ block: 'nearest' })
+  }, [editingIndex, editingId, virtual])
+
+  useLayoutEffect(() => {
+    if (!canMove) clear()
+  }, [canMove])
+
+  function startRename(item: UnifiedTreeItem) {
+    if (!canRename) return
+    setError('')
+    clear()
+    setFocused(item.id)
+    if (renamingId === undefined && onCommitRename) setLocalRename(item.id)
+    onStartRename?.(item)
+  }
+
+  async function finishRename(item: UnifiedTreeItem, title: string | null, keyboard: boolean) {
+    setLocalRename(null)
+    if (keyboard) requestedFocus.current = item.id
+    if (!title || !onCommitRename) {
+      onCancelRename?.()
+      return
+    }
+    setRenamed({ id: item.id, title })
+    try {
+      await onCommitRename(item, title)
+    } catch (reason) {
+      setError(errorMessage(reason))
+      onCancelRename?.()
+    } finally {
+      setRenamed(undefined)
+    }
+  }
+
+  function contextMenu(item: UnifiedTreeItem, event: MouseEvent<HTMLDivElement>) {
+    if (item.entityType === 'document' && onContextMenu) return onContextMenu(item.doc, event)
+    if (item.entityType !== 'document' && onCollectionContextMenu) return onCollectionContextMenu(item, event)
+    if (!canRename) return
+    event.preventDefault()
+    setMenu({ item, x: event.clientX, y: event.clientY })
+  }
 
   function toggle(id: string) {
     setCollapsed(previous => {
@@ -220,7 +406,7 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
   }
 
   async function commit(move: TreeMove, keyboard = false) {
-    if (pending) return
+    if (!canMove) return
     const { input, entityType } = move
     setError('')
     setPending(move)
@@ -242,6 +428,7 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
   }
 
   function placementFor(id: string, target: string, zone: DropZone): Placement | undefined {
+    if (!canMove) return
     const source = tree.byId.get(id)
     const over = tree.byId.get(target)
     if (!source || !over || id === target) return
@@ -260,8 +447,15 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
 
   function keyDown(event: KeyboardEvent, row: UnifiedTreeRow, index: number) {
     const { item, hasChildren } = row
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (event.key === 'F2' && canRename) {
+      event.preventDefault()
+      startRename(item)
+      return
+    }
     if (event.altKey && event.key.startsWith('Arrow')) {
       event.preventDefault()
+      if (!canMove) return
       if (item.entityType === 'document') {
         const input = keyboardMove(tree.documents, item.doc, event.key)
         if (input) void commit({ entityType: 'document', input }, true)
@@ -309,7 +503,7 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
     // Chromium hit-tests the original pointer coordinates again at dragstart.
     // Scrolling or a save-induced reorder must not pick up the neighbouring row.
     const source = pressed.current ? tree.byId.get(pressed.current) : item
-    if (!source || !onExportDrag) {
+    if (!canMove || !source || !onExportDrag) {
       event.preventDefault()
       return
     }
@@ -358,11 +552,12 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
     const open = entityType === 'document' ? onOpen : entityType === 'database' ? onOpenDatabase : onOpenCanvas
     return <DocRow key={id} row={row} index={index} selected={selected?.kind === entityType && selected.id === id}
       tabbable={cursor === id} nativeActive={native === id}
-      onContextMenu={event => item.entityType === 'document'
-        ? onContextMenu?.(item.doc, event) : onCollectionContextMenu?.(item, event)}
+      editing={editingId === id} onRename={canRename ? () => startRename(item) : undefined}
+      onFinish={(title, keyboard) => void finishRename(item, title, keyboard)}
+      onContextMenu={event => contextMenu(item, event)}
       onNativePress={() => { pressed.current = id }}
       nativeDrag={onExportDrag && (event => startNativeDrag(event, item))}
-      disabled={!!pending} expanded={!collapsed.has(id)} zone={placement?.target === id ? placement.zone : undefined}
+      disabled={!canMove} expanded={!collapsed.has(id)} zone={placement?.target === id ? placement.zone : undefined}
       motionSettings={motionSettings} instructions={instructions} actions={actionsFor(item)} onFocus={() => setFocused(id)}
       onOpen={() => open?.(id)} onKeyDown={event => keyDown(event, row, index)} onToggle={() => toggle(id)} />
   }
@@ -379,8 +574,10 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
       clear()
       if (result) void commit(result.move)
     }}>
-    <span className="sr-only" id={instructions}>方向键浏览、展开或收起。按住 Option 或 Alt，按上下键排序文档，左右键调整层级。</span>
-    <div className="wb-tree" role="tree" aria-label="知识目录" ref={ref} data-virtual={virtual} aria-busy={!!pending}
+    <span className="sr-only" id={instructions}>方向键浏览、展开或收起。{canRename && '按 F2 重命名。'}
+      {sortMode === 'manual' ? '按住 Option 或 Alt，按上下键排序文档，左右键调整层级。' : '切换回手动排序后可拖动项目。'}
+    </span>
+    <div className="wb-tree" role="tree" aria-label="知识目录" ref={ref} data-sort={sortMode} data-virtual={virtual} aria-busy={!!pending}
       onPointerUp={release} onPointerCancel={release}
       onDragOver={event => {
         if (!native) return
@@ -407,6 +604,18 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
           style={{ position: 'absolute', top: item.start, width: '100%' }}>{render(rows[item.index]!, item.index)}</div>)}
       </div> : rows.map(render)}
     </div>
+    {menu && <Menu.Root open modal={false} onOpenChange={open => { if (!open) setMenu(undefined) }}>
+      <Menu.Trigger aria-hidden tabIndex={-1} className="wb-menu-anchor" style={{ left: menu.x, top: menu.y }} />
+      <Menu.Portal>
+        <Menu.Content aria-label="目录项目操作" align="start" collisionPadding={10} asChild
+          onCloseAutoFocus={event => event.preventDefault()}>
+          <motion.div className="popup" initial={reduced ? false : { opacity: 0, scale: .97, y: 4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }} transition={spring}>
+            <MenuAction icon={Pencil} label="重命名" onSelect={() => startRename(menu.item)} />
+          </motion.div>
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>}
     {!rows.length && <div className="empty-hint">目录还是空的，按 ⌘N 新建文档</div>}
     {error && <p className="wb-error" role="alert">{error}</p>}
     {createPortal(<DragOverlay dropAnimation={null} zIndex={70} adjustScale={false} modifiers={[floatBesidePointer]}>

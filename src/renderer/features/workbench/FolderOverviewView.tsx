@@ -1,12 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ArrowUpRight, ChevronDown, FilePlus2, Folder, FolderOpen, FolderPlus, LayoutGrid, List, PanelsTopLeft, Plus, Search, Table2
+  ArrowUpRight, ChevronDown, Copy, Ellipsis, FilePlus2, Folder, FolderOpen, FolderPlus, LayoutGrid, List,
+  PanelsTopLeft, Pencil, Plus, Search, Table2
 } from 'lucide-react'
 import { motion } from 'motion/react'
 import type { CanvasSummary } from '../../../shared/contracts/canvas'
 import type { DatabaseSummary } from '../../../shared/contracts/database'
 import type { DocumentSummary } from '../../../shared/types'
 import { MenuAction, PageIcon, Popup } from '../../components/common'
+import { InlineRenameInput } from './DraggableDocTree'
+import { errorMessage } from './api'
 import { DocumentMeta, MiniCover, TagStrip } from './DocumentMeta'
 import { folderItemCounts, indexUnifiedTree, treeTitle, type UnifiedEntityType, type UnifiedTreeItem } from './treeModel'
 import { useWorkbenchMotion } from './useWorkbenchMotion'
@@ -25,7 +28,8 @@ export interface FolderOverviewViewProps {
   onOpen: (id: string) => void
   onCreatePage: (parentId: string) => void
   onCreateFolder: (parentId: string) => void
-  onRename: (id: string, title: string) => void
+  onRename?: (id: string, title: string) => void
+  onDuplicate?: (id: string) => void
 }
 
 const filters = [['all', '全部'], ['document', '文档'], ['database', '数据库'], ['canvas', '白板']] as const
@@ -36,11 +40,11 @@ function EditableTitle({ folder, onRename }: Pick<FolderOverviewViewProps, 'fold
   const [draft, setDraft] = useState<string>()
   const cancelled = useRef(false)
   return <h1>
-    <input data-commit-on-blur autoFocus={!folder.title} aria-label="文件夹名称" placeholder="未命名文件夹" maxLength={1024} autoComplete="off" spellCheck={false}
+    <input data-commit-on-blur readOnly={!onRename} autoFocus={!!onRename && !folder.title} aria-label="文件夹名称" placeholder="未命名文件夹" maxLength={1024} autoComplete="off" spellCheck={false}
       title={treeTitle(folder)} value={draft ?? folder.title} onChange={event => setDraft(event.target.value)}
       onFocus={event => { cancelled.current = false; event.currentTarget.select() }}
       onKeyDown={event => {
-        if (event.nativeEvent.isComposing || !['Escape', 'Enter'].includes(event.key)) return
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !['Escape', 'Enter'].includes(event.key)) return
         event.preventDefault()
         event.stopPropagation()
         cancelled.current = event.key === 'Escape'
@@ -48,7 +52,7 @@ function EditableTitle({ folder, onRename }: Pick<FolderOverviewViewProps, 'fold
       }}
       onBlur={() => {
         const title = draft?.trim()
-        if (!cancelled.current && title && title !== folder.title) onRename(folder.id, title)
+        if (!cancelled.current && title && title !== folder.title) onRename?.(folder.id, title)
         setDraft(undefined)
       }} />
   </h1>
@@ -75,7 +79,11 @@ function itemInfo(item: UnifiedTreeItem, counts: Map<string, number>) {
 }
 
 function FolderContent({ folder, childrenDocs, allDocs, databases, canvases, onOpen, onOpenDatabase,
-  onOpenCanvas, onCreatePage, onCreateFolder, onCreateDatabase, onCreateCanvas, onRename }: FolderOverviewViewProps) {
+  onOpenCanvas, onCreatePage, onCreateFolder, onCreateDatabase, onCreateCanvas, onRename, onDuplicate }: FolderOverviewViewProps) {
+  const [editing, setEditing] = useState<string>()
+  const [pending, setPending] = useState<{ id: string; title?: string }>()
+  const [error, setError] = useState('')
+  const cards = useRef<HTMLUListElement>(null)
   const [view, setView] = useState<View>('grid')
   const [filter, setFilter] = useState<'all' | UnifiedEntityType>('all')
   const [query, setQuery] = useState('')
@@ -103,6 +111,18 @@ function FolderContent({ folder, childrenDocs, allDocs, databases, canvases, onO
     const timer = window.setInterval(() => setNow(Date.now()), 60_000)
     return () => window.clearInterval(timer)
   }, [])
+
+  async function act(id: string, title?: string) {
+    if (pending) return
+    setError('')
+    setPending({ id, title })
+    try {
+      if (title) await onRename?.(id, title)
+      else await onDuplicate?.(id)
+    } catch (reason) {
+      setError(errorMessage(reason))
+    } finally { setPending(undefined) }
+  }
 
   const create = [
     ['新建文档', FilePlus2, onCreatePage], ['新建子文件夹', FolderPlus, onCreateFolder],
@@ -145,25 +165,44 @@ function FolderContent({ folder, childrenDocs, allDocs, databases, canvases, onO
           </motion.button>)}
         </div>
       </div>}
-      {visible.length ? <motion.ul key={view} className="wb-folder-items" data-view={view}
+      {error && <p role="alert" className="wb-error">{error}</p>}
+      {visible.length ? <motion.ul ref={cards} key={view} className="wb-folder-items" data-view={view}
         initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={spring}>
         {visible.map(item => {
           const { icon, label, count, updatedAt } = itemInfo(item, counts)
           const doc = item.entityType === 'document' ? item.doc : null
           const open = item.entityType === 'document' ? onOpen : item.entityType === 'database' ? onOpenDatabase : onOpenCanvas
-          return <li key={item.id}>
-            <motion.button type="button" className="wb-folder-item" onClick={() => open?.(item.id)}
-              data-entity={item.entityType} title={item.title} whileHover={reduced || view === 'list' ? undefined : { y: -3 }}
-              whileTap={reduced ? undefined : { scale: .97 }} transition={spring}>
+          const renaming = editing === item.id
+          const title = pending?.id === item.id ? pending.title ?? item.title : item.title
+          const Card = renaming ? motion.div : motion.button
+          return <li key={item.id} data-card-id={item.id} aria-busy={pending?.id === item.id}>
+            <Card type={renaming ? undefined : 'button'} className="wb-folder-item"
+              onClick={renaming ? undefined : () => open?.(item.id)} data-entity={item.entityType} title={title}
+              whileHover={reduced || renaming || view === 'list' ? undefined : { y: -3 }}
+              whileTap={reduced || renaming ? undefined : { scale: .97 }} transition={spring}>
               {view === 'grid' && doc && doc.kind !== 'folder' && <MiniCover cover={doc.cover} />}
               <span className="wb-folder-symbol" data-accent={!!label}>
                 {icon}{label && <span className="wb-kind-badge">{label}</span>}
               </span>
-              <span className="wb-folder-label">{item.title}</span>
+              {renaming && doc ? <InlineRenameInput title={doc.title} label={'重命名 ' + item.title}
+                onFinish={(next, keyboard) => {
+                  setEditing(undefined)
+                  if (next) void act(doc.id, next)
+                  if (keyboard) requestAnimationFrame(() => cards.current
+                    ?.querySelector<HTMLButtonElement>(`[data-card-id="${doc.id}"] .wb-folder-item`)?.focus())
+                }} /> : <span className="wb-folder-label">{title}</span>}
               {doc && <TagStrip tags={doc.tags} />}
               <DocumentMeta label={count} updatedAt={updatedAt} now={now} />
               <ArrowUpRight size={15} className="wb-folder-arrow" aria-hidden />
-            </motion.button>
+            </Card>
+            {doc && !renaming && (onRename || onDuplicate) && <Popup label={'管理 ' + item.title} trigger={
+              <motion.button type="button" className="wb-icon wb-folder-menu" aria-label={'更多操作 ' + item.title}
+                disabled={!!pending} whileTap={reduced ? undefined : { scale: .97 }} transition={spring}>
+                <Ellipsis size={16} />
+              </motion.button>}>
+              {onRename && <MenuAction icon={Pencil} label="重命名" onSelect={() => setEditing(doc.id)} />}
+              {onDuplicate && <MenuAction icon={Copy} label="创建副本" onSelect={() => void act(doc.id)} />}
+            </Popup>}
           </li>
         })}
       </motion.ul> : <motion.div className="wb-folder-empty" initial={reduced ? false : { opacity: 0, y: 4 }}

@@ -1,0 +1,161 @@
+/* A tag's persistent value is a semantic key. The same ink/surface pair
+   is used by the label and picker, independent of the shell's accent hue. */
+.wb-tag-tone {
+  --tag-dot: var(--text-muted);
+  --tag-ink: var(--text-primary);
+  --tag-paper: var(--bg-hover);
+}
+.wb-tag-tone[data-color=terracotta] { --tag-hue: 43; }
+.wb-tag-tone[data-color=amber] { --tag-hue: 82; }
+.wb-tag-tone[data-color=sage] { --tag-hue: 155; }
+.wb-tag-tone[data-color=sky] { --tag-hue: 245; }
+.wb-tag-tone[data-color=lavender] { --tag-hue: 303; }
+.wb-tag-tone[data-color=slate] { --tag-hue: 260; --tag-chroma: .027; --tag-tint: .008; }
+.wb-tag-tone[data-color] {
+  --tag-ink: oklch(.42 var(--tag-chroma, .105) var(--tag-hue));
+  --tag-dot: oklch(.6 var(--tag-chroma, .12) var(--tag-hue));
+  --tag-paper: oklch(.94 var(--tag-tint, .035) var(--tag-hue));
+}
+[data-theme=deep-obsidian] .wb-tag-tone[data-color] {
+  --tag-ink: oklch(.82 var(--tag-chroma, .105) var(--tag-hue));
+  --tag-dot: oklch(.78 var(--tag-chroma, .12) var(--tag-hue));
+  --tag-paper: oklch(.275 var(--tag-tint, .046) var(--tag-hue) / .9);
+}
+.wb-tags {
+  width: min(548px, calc(100vw - 40px));
+  height: min(492px, calc(100dvh - 64px));
+  display: flex;
+  flex-direction: column;
+  font: 450 13px/1.42 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  -webkit-app-region: no-drag;
+}
+.wb-tags:has(.wb-tag-review) { height: fit-content; width: min(432px, calc(100vw - 40px)); }
+.wb-tag-body { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.wb-tag-filter, .wb-tag-foot, .wb-tag-row, .wb-tag-target, .wb-tag-actions, .wb-tag-buttons, .wb-tag-reset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wb-tag-filter, .wb-tag-foot {
+  flex: none;
+  justify-content: space-between;
+  padding: 14px 20px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.wb-tag-filter .wb-search { flex: 1; min-width: 0; }
+.wb-tag-filter > span { margin-left: 4px; white-space: nowrap; }
+.wb-tag-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  list-style: none;
+  padding: 2px 12px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
+}
+.wb-tag-row, .wb-tag-target {
+  min-height: 42px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-row);
+}
+.wb-tag-row:is(:hover, :focus-within, :has([aria-expanded=true])), .wb-tag-target:hover {
+  background: color-mix(in oklch, var(--bg-hover) 62%, transparent);
+}
+.wb-tag-edit {
+  display: flex;
+  min-width: 0;
+  border-radius: var(--radius-chip);
+  text-align: left;
+  transform-origin: left;
+}
+.wb-tag-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 8px;
+  vertical-align: middle;
+  border-radius: var(--radius-chip);
+  color: var(--tag-ink);
+  background: var(--tag-paper);
+  font: 550 13px/1.4 var(--font-ui);
+  box-shadow: var(--shadow-highlight);
+}
+.wb-tag-name > [aria-hidden] { opacity: .68; }
+.wb-tag-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--tag-dot); }
+.wb-tag-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.wb-tag-row .wb-inline-rename { flex: 1; height: 28px; }
+.wb-tag-actions { flex: none; gap: 2px; }
+.wb-tag-actions [aria-pressed=true] { color: var(--accent); }
+@media (hover: hover) {
+  .wb-tag-row:not(:hover, :focus-within, :has([aria-expanded=true])) .wb-tag-actions button:not([aria-pressed=true]) {
+    opacity: 0;
+  }
+}
+.wb-tag-empty { text-align: center; padding: 56px 16px; color: var(--text-secondary); }
+.wb-tag-foot { border-top: 1px solid var(--border-subtle); padding-block: 12px; }
+.wb-tag-foot > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-tag-foot > span:last-child { flex: none; }
+.wb-tag-foot kbd { margin-right: 4px; }
+.wb-tags .wb-error { padding: 10px 20px; border-top: 1px solid var(--border-subtle); }
+
+.wb-tag-palette {
+  z-index: calc(var(--layer-modal) + 3);
+  padding: 4px;
+  background: color-mix(in oklch, var(--bg-elevated) 92%, transparent);
+  backdrop-filter: blur(12px);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-popover), var(--shadow-highlight);
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+  -webkit-app-region: no-drag;
+}
+.wb-tag-palette [role=group] { display: grid; grid-template-columns: repeat(6, 30px); }
+.wb-tag-palette [role=menuitemradio] {
+  height: 30px;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+}
+.wb-tag-palette button { position: relative; display: grid; place-items: center; }
+.wb-tag-palette [data-highlighted] { background: var(--bg-hover); }
+.wb-tag-palette [data-highlighted]:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+.wb-tag-palette .wb-tag-dot { width: 18px; height: 18px; }
+.wb-tag-palette button [data-state=checked] { position: absolute; color: var(--bg-elevated); }
+.wb-tag-palette button svg { stroke-width: 3; }
+.wb-tag-reset {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding-inline: 8px;
+  margin-top: 4px;
+}
+.wb-tag-target { padding-inline: 12px; }
+.wb-tag-target[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.wb-tag-merge { gap: 12px; flex-wrap: wrap; }
+.wb-tag-merge p { flex: 1 1 200px; min-width: 0; max-height: 100px; overflow: auto; overflow-wrap: anywhere; line-height: 1.65; }
+.wb-tag-review { padding: 24px; overflow: auto; }
+.wb-tag-review h3 { font-size: 16px; font-weight: 600; }
+.wb-tag-review .wb-tag-name { max-width: calc(100% - 64px); }
+.wb-tag-review p { margin: 12px 0 24px; color: var(--text-secondary); line-height: 1.65; }
+.wb-tag-buttons { justify-content: flex-end; margin-left: auto; }
+@media (max-width: 480px) {
+  .wb-tag-list { padding-inline: 6px; }
+  .wb-tag-row { gap: 4px; padding-inline: 4px; }
+  .wb-tag-actions { gap: 0; }
+  .wb-tag-filter, .wb-tag-foot { padding-inline: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-tags .wb-icon:active, .wb-tags .wb-action:active { scale: 1; }
+}
