@@ -66,6 +66,7 @@
     "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
+    "@hono/node-server": "^2.2.0",
     "@playwright/test": "^1.57.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/d3-force": "^3.0.10",
@@ -77,6 +78,7 @@
     "electron": "45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "hono": "^5.0.6",
     "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",
     "vite": "^8.0.0",

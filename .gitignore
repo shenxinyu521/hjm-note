@@ -16,6 +16,8 @@ coverage/
 
 # Local vaults & databases
 .hjmnote/
+server/data/
+deploy/data/
 *.db
 *.db-shm
 *.db-wal
