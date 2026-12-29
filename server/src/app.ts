@@ -8,23 +8,38 @@ import { authRoutes } from './auth/routes.js'
 import { loadConfig } from './config.js'
 import { RuntimeConfig } from './db/runtime.js'
 import { openDatabase } from './db/schema.js'
+import { FeedbackService, feedbackRoutes } from './feedback/index.js'
 import { ApiError } from './middleware/http.js'
 import { rateLimit } from './middleware/rateLimit.js'
+import { NotificationService, notificationRoutes } from './notifications/index.js'
 import type { Services } from './services.js'
 import { syncRoutes } from './sync/routes.js'
 import type { CloudEnv, CreateCloudServer } from './types.js'
+import { publicUpdateRoutes, UpdateGovernanceService } from './updates/index.js'
 
 export const createCloudServer: CreateCloudServer = (options = {}) => {
-  const config = loadConfig(options.env ?? process.env)
+  const env = options.env ?? process.env
+  const config = loadConfig(env)
   const now = options.now ?? Date.now
   const startedAt = now()
   const db = openDatabase(config, startedAt)
   const passwords = new Passwords()
   try {
+    const notifications = new NotificationService(db, now)
+    const feedback = new FeedbackService(db, config.dataDir, now, notifications)
     const services: Services = {
       db, config, now, startedAt, passwords, fetchImpl: options.fetchImpl ?? fetch,
-      runtime: new RuntimeConfig(db, config, startedAt)
+      runtime: new RuntimeConfig(db, config, startedAt),
+      notifications,
+      feedback
     }
+    const updates = new UpdateGovernanceService(services, {
+      repo: env.UPDATE_GITHUB_REPO,
+      apiBase: env.UPDATE_GITHUB_API_BASE,
+      feedUrl: env.UPDATE_PUBLIC_FEED_URL,
+      token: env.UPDATE_GITHUB_TOKEN
+    })
+    services.updates = updates
     const app = new Hono<CloudEnv>()
     app.use('*', async (c, next) => {
       c.header('X-Content-Type-Options', 'nosniff')
@@ -40,6 +55,8 @@ export const createCloudServer: CreateCloudServer = (options = {}) => {
     })
 
     const api = new Hono<CloudEnv>()
+    // Public update gateway endpoints must mount before authRoutes registers catch-all requireLogin.
+    publicUpdateRoutes(api, services, updates)
     authRoutes(api, services, options.rateLimits)
     for (const scope of ['sync', 'assets', 'ai'] as const) {
       api.use(`/${scope}/*`, rateLimit(scope, now, options.rateLimits))
@@ -47,6 +64,8 @@ export const createCloudServer: CreateCloudServer = (options = {}) => {
     syncRoutes(api, services)
     assetRoutes(api, services)
     aiRoutes(api, services)
+    feedbackRoutes(api, services, feedback)
+    notificationRoutes(api, services, notifications)
     adminRoutes(api, services)
     app.route('/api/v1', api)
     serveAdmin(app, config)

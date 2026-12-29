@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { changelogEntries } from '../../../shared/changelog'
 import type { UpdateState } from '../../../shared/contracts/desktop'
+import { UpdatePolicyBanner, UpdateSourceSetting } from '../community'
 import { errorText } from './client'
 import { Toggle, useSnappy } from './controls'
 import type { DesktopState } from './useDesktopState'
@@ -85,6 +86,9 @@ export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall
     }
   }
 
+  const updateSource = state.preferences.updateSource ?? 'cloud'
+  const sourceLabel = updateSource === 'github' ? 'GitHub Releases（备用）' : '官方加速通道'
+
   return <>
     <div className="ds-card-heading">
       <h3>版本与更新</h3>
@@ -104,7 +108,7 @@ export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall
         <div className="ds-grow">
           <strong>HJM·NOTE v{update.currentVersion}</strong>
           <p>
-            macOS Universal · GitHub Releases
+            macOS Universal · {sourceLabel}
             {update.checkedAt ? ' · 上次检查 ' + new Date(update.checkedAt).toLocaleString('zh-CN', { hour12: false }) : ''}
           </p>
         </div>
@@ -112,6 +116,14 @@ export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall
           {badge.icon}{badge.label}
         </span>
       </div>
+
+      {(update.mandatory || Boolean(update.customNotes?.trim())) && (
+        <div className="ds-row">
+          <div className="ds-grow">
+            <UpdatePolicyBanner update={update} />
+          </div>
+        </div>
+      )}
 
       <AnimatePresence initial={false}>
         {(update.status === 'available' || update.status === 'downloading' || update.status === 'downloaded') && (
@@ -174,7 +186,7 @@ export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall
 
       {update.status === 'unavailable' && (
         <div className="ds-row ds-update-footnote">
-          <p>当前运行于本地开发模式或未打包更新清单。使用打包后的正式版 macOS 应用打开时，将自动启用 GitHub Releases 在线检查与一键更新。</p>
+          <p>当前运行于本地开发模式或未打包更新清单。使用打包后的正式版 macOS 应用打开时，将自动启用在线检查与一键更新（默认走官方加速通道，并支持切换 GitHub 备用源）。</p>
         </div>
       )}
 
@@ -193,6 +205,13 @@ export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall
 
     {actionError && <p className="ds-warning" role="alert">{actionError}</p>}
 
+    <h3>更新源</h3>
+    <UpdateSourceSetting
+      value={updateSource}
+      disabled={state.busy || state.loading || downloading}
+      onChange={next => void state.configure({ updateSource: next })}
+    />
+
     <h3>更新偏好</h3>
     <div className="ds-group">
       <div className="ds-row">
@@ -205,7 +224,7 @@ export function UpdatePanel({ state, updateState, onCheck, onDownload, onInstall
       </div>
     </div>
     <p className="ds-caption ds-update-privacy">
-      遵循本地优先原则：检查更新仅向 GitHub Releases 读取版本元数据，不上传任何文档、双链、附件或设备识别信息。
+      遵循本地优先原则：支持官方加速通道（HJM·Cloud）与 GitHub Releases 备用源，安装包均严格通过 Apple 正式公证与 SHA-512 完整性校验，不上传任何文档或隐私内容。
     </p>
 
     <div className="ds-card-heading">

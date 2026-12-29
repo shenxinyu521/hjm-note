@@ -74,15 +74,28 @@ export function authenticate(c: Context<CloudEnv>, services: Services): Principa
   return { userId: sub, deviceId, email: String(row.email), role: row.role as Principal['role'] }
 }
 
+export function parseAppVersionHeader(c: Context<CloudEnv>): string | null {
+  const raw = c.req.header('x-hjm-app-version')?.trim()
+  if (!raw || raw.length > 64 || !/^[0-9A-Za-z._+-]+$/.test(raw)) return null
+  return raw
+}
+
 export function requireLogin(services: Services): MiddlewareHandler<CloudEnv> {
   return async (c, next) => {
     const principal = authenticate(c, services)
     c.set('principal', principal)
     const { db, now } = services
     const time = now()
-    // Coalesce activity writes during large sync bursts.
-    db.prepare(`UPDATE devices SET last_seen_at = ?, updated_at = ?, revision = revision + 1
-      WHERE id = ? AND last_seen_at <= ?`).run(time, time, principal.deviceId, time - 60_000)
+    const appVersion = parseAppVersionHeader(c)
+    // Coalesce activity writes during large sync bursts while recording newly reported client versions immediately.
+    if (appVersion) {
+      db.prepare(`UPDATE devices SET last_seen_at = ?, app_version = ?, updated_at = ?, revision = revision + 1
+        WHERE id = ? AND (last_seen_at <= ? OR COALESCE(app_version, '') != ?)`)
+        .run(time, appVersion, time, principal.deviceId, time - 60_000, appVersion)
+    } else {
+      db.prepare(`UPDATE devices SET last_seen_at = ?, updated_at = ?, revision = revision + 1
+        WHERE id = ? AND last_seen_at <= ?`).run(time, time, principal.deviceId, time - 60_000)
+    }
     db.prepare(`UPDATE users SET last_active_at = ?, updated_at = ?, revision = revision + 1
       WHERE id = ? AND last_active_at <= ?`).run(time, time, principal.userId, time - 60_000)
     await next()

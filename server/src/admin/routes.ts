@@ -10,9 +10,12 @@ import { collectBlobs } from '../assets/gc.js'
 import { authenticate, listDevices, profile, revoke } from '../auth/accounts.js'
 import { dayMs } from '../db/runtime.js'
 import { toMicros, transaction } from '../db/schema.js'
+import { adminFeedbackRoutes } from '../feedback/index.js'
 import { ApiError, jsonBody, parse } from '../middleware/http.js'
+import { adminNotificationRoutes } from '../notifications/index.js'
 import type { Services } from '../services.js'
 import type { CloudEnv, Principal } from '../types.js'
+import { adminUpdateRoutes } from '../updates/index.js'
 import { backup } from './backup.js'
 import { overview, userQuery, userRow, users } from './queries.js'
 
@@ -80,7 +83,8 @@ export function adminRoutes(api: Hono<CloudEnv>, s: Services): void {
     const detail = (row: Required<AdminUserRow>) => userChanges(patch, row)
     return c.json(write(c, 'user.update', 'user', id, detail, (actor, time) => {
       if (id === actor.userId && patch.status === 'banned') throw new ApiError(400, '不能封禁当前管理员')
-      const user = { ...profile(db, id, time), ...patch }
+      const prev = profile(db, id, time)
+      const user = { ...prev, ...patch }
       const bonus = Math.max(0, user.aiBonusTokens + (patch.aiBonusTokensDelta ?? 0))
       if (!Number.isSafeInteger(bonus)) throw new ApiError(400, '加油包余额超出范围')
       const baseMicros = toMicros(patch.aiCreditBalance !== undefined ? patch.aiCreditBalance : user.aiCreditBalance)
@@ -95,7 +99,24 @@ export function adminRoutes(api: Hono<CloudEnv>, s: Services): void {
         .run(user.status, user.storageQuotaBytes, user.aiDailyQuota, user.aiDailyTokenQuota, bonus,
           creditMicros, Number(user.aiUnlimited), user.displayName, user.role, time, id)
       if (user.status === 'banned') revoke(db, id, time)
-      return userRow(db, time, id)
+      const updated = userRow(db, time, id)
+      if (s.notifications) {
+        const symbol = updated.aiBillingCurrency === 'USD' ? '$' : '¥'
+        if ((patch.aiCreditBalanceDelta ?? 0) > 0) {
+          s.notifications.notifySystemEvent({
+            userId: id, kind: 'billing', title: 'AI 账户余额已充值',
+            body: `管理员已为你充值 ${symbol}${patch.aiCreditBalanceDelta!.toFixed(2)}，当前可用余额 ${symbol}${updated.aiCreditBalance.toFixed(2)}。`,
+            actionType: 'open_ai_settings', actorUserId: null
+          })
+        } else if (patch.aiUnlimited === true && !prev.aiUnlimited) {
+          s.notifications.notifySystemEvent({
+            userId: id, kind: 'billing', title: '已为你开通 AI 无限额度',
+            body: '管理员已为你的账号开启 AI 无限额度权限，可在 HJM·Agent 中畅享云端模型。',
+            actionType: 'open_ai_settings', actorUserId: null
+          })
+        }
+      }
+      return updated
     }))
   })
 
@@ -244,5 +265,8 @@ export function adminRoutes(api: Hono<CloudEnv>, s: Services): void {
     audit(c.get('principal'), 'ops.gc', 'blob', null, JSON.stringify(result))
     return c.json(result)
   })
+  if (s.updates) adminUpdateRoutes(admin, s, s.updates)
+  if (s.feedback) adminFeedbackRoutes(admin, s, s.feedback)
+  if (s.notifications) adminNotificationRoutes(admin, s, s.notifications)
   api.route('/admin', admin)
 }

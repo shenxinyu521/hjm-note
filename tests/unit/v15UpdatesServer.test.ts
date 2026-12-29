@@ -450,7 +450,7 @@ describe('governance and telemetry', () => {
   it('validates and audits partial patches, persists across restart and resolves pins in either spelling', async () => {
     const { db } = cloud
     expect(db.prepare("PRAGMA table_list('update_governance')").get()?.strict).toBe(1)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(5)
     for (const patch of [{ pinnedTag: 'main' }, { paused: 1 }, { minRequiredVersion: '1' },
       { customNotes: 'x'.repeat(16_001) }, { other: 'field' }]) {
       expect((await admin('/policy', 'PATCH', patch)).status).toBe(400)
@@ -497,6 +497,7 @@ describe('governance and telemetry', () => {
 
   it('supports unmigrated devices and groups trimmed, unknown and active versions at the inclusive 7-day cutoff', async () => {
     const { db } = cloud
+    db.exec('ALTER TABLE devices DROP COLUMN app_version')
     expect(updates.getClientVersions()).toEqual([])
     db.exec(`ALTER TABLE devices ADD COLUMN app_version TEXT;
       PRAGMA user_version = 5;

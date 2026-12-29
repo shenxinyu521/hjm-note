@@ -27,6 +27,7 @@ export interface AgentHandoffPayload {
 }
 
 export const agentWorkbenchRef: RefObject<AgentWorkbenchHandle | null> = { current: null }
+export const notificationBellRef: RefObject<HTMLButtonElement | null> = { current: null }
 
 interface CloudAiStore {
   syncState: SyncConnectionState
@@ -36,6 +37,10 @@ interface CloudAiStore {
   accountOpen: boolean
   conflictsOpen: boolean
   assistantOpen: boolean
+  feedbackOpen: boolean
+  feedbackTab: 'submit' | 'history'
+  feedbackFocusTicketId: string | null
+  notificationsRefreshToken: number
   pendingHandoff: AgentHandoffPayload | null
   hydrate: () => Promise<void>
   refreshQuota: () => Promise<void>
@@ -50,6 +55,9 @@ interface CloudAiStore {
   openAssistant: () => void
   closeAssistant: () => void
   toggleAssistant: () => void
+  openFeedback: (options?: { tab?: 'submit' | 'history'; ticketId?: string | null }) => void
+  closeFeedback: () => void
+  bumpNotificationsRefresh: () => void
   handoffToAgent: (input: { prompt?: string; context?: AgentContextRef }) => void
   consumeHandoff: (id: string) => void
 }
@@ -62,6 +70,10 @@ export const useCloudAiStore = create<CloudAiStore>((set, get) => ({
   accountOpen: false,
   conflictsOpen: false,
   assistantOpen: false,
+  feedbackOpen: false,
+  feedbackTab: 'submit',
+  feedbackFocusTicketId: null,
+  notificationsRefreshToken: 0,
   pendingHandoff: null,
   async hydrate() {
     if (typeof window === 'undefined' || !window.hjmnote) return
@@ -100,9 +112,15 @@ export const useCloudAiStore = create<CloudAiStore>((set, get) => ({
     if (stats) set({ localUsageStats: stats })
   },
   setSyncState: syncState => {
-    const previousUser = get().syncState.user?.id
-    set({ syncState, ...(!syncState.user ? { cloudQuota: null } : {}) })
-    if (syncState.user && syncState.user.id !== previousUser) {
+    const previous = get().syncState
+    const userChanged = syncState.user?.id !== previous.user?.id
+    const syncFinished = Boolean(syncState.user) && syncState.lastSyncedAt !== previous.lastSyncedAt
+    set(current => ({
+      syncState,
+      ...(!syncState.user ? { cloudQuota: null } : {}),
+      ...(userChanged || syncFinished ? { notificationsRefreshToken: current.notificationsRefreshToken + 1 } : {})
+    }))
+    if (syncState.user && userChanged) {
       void get().refreshQuota()
     }
   },
@@ -130,6 +148,13 @@ export const useCloudAiStore = create<CloudAiStore>((set, get) => ({
     if (!aiSettings.enabled) return
     set({ assistantOpen: !assistantOpen })
   },
+  openFeedback: options => set({
+    feedbackOpen: true,
+    feedbackTab: options?.ticketId ? 'history' : (options?.tab ?? 'submit'),
+    feedbackFocusTicketId: options?.ticketId ?? null
+  }),
+  closeFeedback: () => set({ feedbackOpen: false }),
+  bumpNotificationsRefresh: () => set(current => ({ notificationsRefreshToken: current.notificationsRefreshToken + 1 })),
   handoffToAgent: input => {
     if (!get().aiSettings.enabled) return
     set({
@@ -152,9 +177,14 @@ export function useCloudAiBridge(vaultId: string | undefined) {
       if (active) useCloudAiStore.getState().setSyncState(next)
     })
     const offPull = window.hjmnote.window?.onVaultPulled?.(notice => {
-      if (active && notice.changedEntities > 0) {
+      if (!active) return
+      useCloudAiStore.getState().bumpNotificationsRefresh()
+      if (notice.changedEntities > 0) {
         void useWorkspace.getState().applyPulledSync(notice.changedDocIds).catch(() => undefined)
       }
+    })
+    const offFeedback = window.hjmnote.window?.onOpenFeedback?.(() => {
+      if (active) useCloudAiStore.getState().openFeedback({ tab: 'submit' })
     })
     const offAi = window.hjmnote.window?.onAiStreamEvent?.(event => {
       if (!active || event.type !== 'done') return
@@ -183,6 +213,7 @@ export function useCloudAiBridge(vaultId: string | undefined) {
       window.removeEventListener('focus', onFocus)
       offSync?.()
       offPull?.()
+      offFeedback?.()
       offAi?.()
       offAgent?.()
     }

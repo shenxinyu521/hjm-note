@@ -16,6 +16,7 @@ import { byokPresetDefaults } from '../shared/contracts/ai'
 import type { PaneTab } from '../shared/contracts/workbench'
 import { localDateKey } from '../shared/text'
 import { AgentWorkbenchDrawer, type AgentContextCandidate } from './features/ai/agent'
+import { FeedbackModal } from './features/community'
 import { DesktopProvider, useDesktop } from './features/desktop'
 import { ImportExportModal, VersionHistoryModal } from './features/portability'
 import { ConflictResolverModal, SyncAccountModal } from './features/sync'
@@ -127,8 +128,11 @@ function CloudAndAiSurfaces({ vaultId }: { vaultId: string }) {
   const accountOpen = useCloudAiStore(state => state.accountOpen)
   const conflictsOpen = useCloudAiStore(state => state.conflictsOpen)
   const assistantOpen = useCloudAiStore(state => state.assistantOpen)
+  const feedbackOpen = useCloudAiStore(state => state.feedbackOpen)
+  const feedbackTab = useCloudAiStore(state => state.feedbackTab)
+  const feedbackFocusTicketId = useCloudAiStore(state => state.feedbackFocusTicketId)
   const pendingHandoff = useCloudAiStore(state => state.pendingHandoff)
-  const { setSyncState, closeAccount, closeConflicts, openConflicts, openAssistant, closeAssistant, consumeHandoff } =
+  const { setSyncState, openAccount, closeAccount, closeConflicts, openConflicts, openAssistant, closeAssistant, closeFeedback, consumeHandoff } =
     useCloudAiStore.getState()
   const docs = useWorkspace(state => state.docs)
   const databases = useWorkspace(state => state.databases)
@@ -193,6 +197,18 @@ function CloudAndAiSurfaces({ vaultId }: { vaultId: string }) {
       <ConflictResolverModal open={conflictsOpen} api={window.hjmnote.sync} state={syncState}
         onClose={closeConflicts} onStateChange={setSyncState} />
     </>}
+    <FeedbackModal
+      open={feedbackOpen}
+      onOpenChange={open => { if (!open) closeFeedback() }}
+      api={window.hjmnote?.community}
+      signedIn={Boolean(syncState.user)}
+      initialTab={feedbackTab}
+      focusTicketId={feedbackFocusTicketId}
+      onOpenCloudLogin={() => {
+        closeFeedback()
+        openAccount()
+      }}
+    />
     {aiSettings.enabled && window.hjmnote?.agent && <AgentWorkbenchDrawer
       ref={agentWorkbenchRef}
       vaultId={vaultId}

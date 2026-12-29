@@ -16,6 +16,7 @@ import { createElectronUpdateDriver, hasPackagedUpdateConfig, UpdateService } fr
 export interface DesktopRuntimeOptions extends Omit<QuickCaptureWindowOptions, 'show' | 'theme'>, Partial<TrayActions> {
   disableGlobalShortcuts?: boolean
   disableAutoUpdateCheck?: boolean
+  getCloudFeedUrl?: () => string
   onShortcutChange?: (shortcut: string) => void
   onUpdateStateChange?: (state: UpdateState) => void
   onBeforeInstallUpdate?: () => void
@@ -35,6 +36,8 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     driver: feedConfigured ? createElectronUpdateDriver() : undefined,
     getAutoCheckEnabled: () => updatePreferences.autoCheckUpdates,
     getUpdateSource: () => updatePreferences.updateSource ?? 'cloud',
+    getCloudFeedUrl: options.getCloudFeedUrl ?? (process.env.HJM_CLOUD_UPDATE_FEED_URL
+      ? () => process.env.HJM_CLOUD_UPDATE_FEED_URL! : undefined),
     onStateChange: options.onUpdateStateChange,
     onBeforeInstall: options.onBeforeInstallUpdate
   })

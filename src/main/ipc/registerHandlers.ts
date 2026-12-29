@@ -14,6 +14,7 @@ import { createVaultAgentTools } from '../features/ai/agent/tools'
 import { AiRuntime } from '../features/ai/providers'
 import { VaultAssistantService } from '../features/ai/rag'
 import { createCanvasHandlers } from '../features/canvas'
+import { CommunityService, createCommunityHandlers } from '../features/community'
 import { createDesktopHandlers, type installDesktopRuntime } from '../features/desktop'
 import { cleanOrphanedAssets, getStorageBreakdown } from '../features/desktop/healthService'
 import {
@@ -33,6 +34,7 @@ type Handlers = { [C in Channel]: (...args: Args<C>) => Result<C> | Promise<Resu
 
 interface NativeServices {
   desktop?: ReturnType<typeof installDesktopRuntime>
+  appVersion?: string
   saveDialog?: (filename: string, format: ExportFormat) => Promise<string | null>
   openExternal?: (url: string) => Promise<void> | void
   autoStartSync?: boolean
@@ -45,12 +47,13 @@ interface NativeServices {
 
 export function createHandlers(manager: VaultManager, chooseDirectory: () => Promise<string | null>,
   {
-    desktop, saveDialog, openExternal, autoStartSync = false,
+    desktop, appVersion, saveDialog, openExternal, autoStartSync = false,
     onSyncStateChange, onVaultPulled, onAiStreamEvent, onAgentStreamEvent, registerDisposer
   }: NativeServices = {}): Handlers {
   const editor = createEditorHandlers(manager)
   const databases = createDatabaseHandlers(manager)
   const workbench = createWorkbenchHandlers(manager)
+  const resolvedAppVersion = appVersion ?? (desktop?.updates.getState().currentVersion || '1.5.0')
   const fallbackCipher = process.versions.electron ? undefined : createMemoryCipher()
   const emitAi = (event: AiStreamEvent) => { onAiStreamEvent?.(event) }
   const emitAgent = (event: AgentStreamEvent) => { onAgentStreamEvent?.(event) }
@@ -78,6 +81,7 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
     disposeServices()
     const sync = new SyncEngine(manager, {
       cipher: fallbackCipher,
+      appVersion: resolvedAppVersion,
       autoStart: autoStartSync,
       onStateChange: state => onSyncStateChange?.(state),
       onVaultPulled: summary => onVaultPulled?.(summary)
@@ -138,6 +142,10 @@ export function createHandlers(manager: VaultManager, chooseDirectory: () => Pro
     ...createPortabilityHandlers(manager, { renderPdf: renderHtmlToPdf }),
     ...(desktop?.handlers ?? createDesktopHandlers(manager)),
     ...createSyncHandlers(() => currentServices().sync),
+    ...createCommunityHandlers(new CommunityService({
+      getCloudAuth: () => currentServices().sync.getCloudAuth(),
+      appVersion: resolvedAppVersion
+    })),
     'ai:getSettings': () => currentServices().ai.getSettings(),
     'ai:updateSettings': patch => currentServices().ai.updateSettings(patch),
     'ai:setByokApiKey': apiKey => currentServices().ai.setByokApiKey(apiKey),

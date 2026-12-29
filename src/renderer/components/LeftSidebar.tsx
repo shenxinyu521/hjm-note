@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
   ArrowUpCircle, ArrowUpDown, ArrowUpRight, CalendarDays, CheckSquare, ChevronDown, ChevronRight, ChevronsUpDown,
-  CircleAlert, Copy, Ellipsis, Feather, FilePlus2, FoldVertical, FolderPlus, FolderUp, Hash, LayoutTemplate, Network, PanelLeft,
+  CircleAlert, Copy, Ellipsis, Feather, FilePlus2, FoldVertical, FolderPlus, FolderUp, Hash, LayoutTemplate, MessageSquarePlus, Network, PanelLeft,
   PanelsTopLeft, Pencil, Pin, Plus, Search, Settings, Settings2, SquarePen, Star, Table2, Trash2, UnfoldVertical
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
@@ -355,6 +355,7 @@ export function LeftSidebar() {
     <div className="sidebar-foot">
       <nav className="sidebar-tools" aria-label="桌面工具">
         <IconButton label="偏好设置" hotkey="preferences" onClick={() => openSettings()}><Settings size={16} /></IconButton>
+        <IconButton label="问题反馈" hotkey="feedback" onClick={() => run('feedback')}><MessageSquarePlus size={16} /></IconButton>
         {hasUpdate && <IconButton
           label={updateState.status === 'downloaded' ? '更新已就绪，点击重启安装' : `发现新版本 v${updateState.availableVersion ?? ''}`}
           title={updateState.status === 'downloaded' ? '更新已就绪 · 点击重启安装' : `发现新版本 v${updateState.availableVersion ?? ''}`}

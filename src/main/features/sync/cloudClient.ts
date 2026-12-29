@@ -88,6 +88,7 @@ async function httpError(response: Response) {
 
 export interface CloudClientOptions {
   serverUrl?: string
+  appVersion?: string
   fetchImpl?: typeof fetch
   getValidAccessToken?: (rejectedToken?: string) => Promise<string | null>
   signal?: AbortSignal
@@ -110,6 +111,7 @@ export class CloudClient {
     for (;;) {
       this.options.signal?.throwIfAborted()
       const headers = new Headers(init.headers)
+      if (this.options.appVersion) headers.set('X-HJM-App-Version', this.options.appVersion)
       const token = auth && await this.options.getValidAccessToken?.(rejected)
       if (auth && !token) throw new SessionUnavailable()
       if (token) headers.set('Authorization', 'Bearer ' + token)

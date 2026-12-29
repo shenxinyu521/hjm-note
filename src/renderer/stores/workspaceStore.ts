@@ -1079,6 +1079,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
         break
       }
       case 'cloudSync': useCloudAiStore.getState().openAccount(); break
+      case 'feedback': useCloudAiStore.getState().openFeedback({ tab: 'submit' }); break
       case 'copyMarkdown': {
         if (!activeId) break
         const detail = get().details[activeId]

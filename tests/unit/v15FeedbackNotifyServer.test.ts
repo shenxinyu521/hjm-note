@@ -221,7 +221,7 @@ describe('cloud.db v5', () => {
     const ticket = await submit()
     db.exec('DROP TABLE ai_usage_ledger; ALTER TABLE users DROP COLUMN ai_unlimited; PRAGMA user_version = 1')
     open()
-    expect(version()).toBe(4)
+    expect(version()).toBe(5)
     mount()
     expect(version()).toBe(5)
     expect(db.prepare('PRAGMA application_id').get()?.application_id).toBe(0)

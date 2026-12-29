@@ -8,7 +8,7 @@ import { ApiError, jsonBody, legacyJson } from '../middleware/http.js'
 import { rateLimit } from '../middleware/rateLimit.js'
 import type { Services } from '../services.js'
 import type { CloudEnv, CloudOptions } from '../types.js'
-import { device, listDevices, profile, requireLogin, revoke } from './accounts.js'
+import { device, listDevices, parseAppVersionHeader, profile, requireLogin, revoke } from './accounts.js'
 import { issueAccess, newRefresh, refreshHash } from './credentials.js'
 
 function session(s: Services, userId: string, deviceId: string, refreshToken: string, now: number): AuthSessionResponse {
@@ -20,12 +20,12 @@ function session(s: Services, userId: string, deviceId: string, refreshToken: st
   }
 }
 
-function newDevice(s: Services, id: string, input: LoginRequest, time: number): AuthSessionResponse {
+function newDevice(s: Services, id: string, input: LoginRequest, time: number, appVersion: string | null): AuthSessionResponse {
   const token = newRefresh()
   const row = s.db.prepare(`INSERT INTO devices
-    (user_id, name, platform, refresh_token_hash, last_seen_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-    .get(id, input.deviceName, input.platform, refreshHash(token), time, time, time)!
+    (user_id, name, platform, app_version, refresh_token_hash, last_seen_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+    .get(id, input.deviceName, input.platform, appVersion, refreshHash(token), time, time, time)!
   return session(s, id, String(row.id), token, time)
 }
 
@@ -66,7 +66,7 @@ export function authRoutes(api: Hono<CloudEnv>, s: Services, limits: CloudOption
         .get(input.email, passwordHash, name, role, settings.defaultStorageQuotaBytes,
           settings.aiDefaultDailyQuota, settings.aiDefaultDailyTokenQuota,
           toMicros(settings.aiDefaultCreditBalance), time, time, time)!
-      return newDevice(s, String(user.id), input, time)
+      return newDevice(s, String(user.id), input, time, parseAppVersionHeader(c))
     })
     return c.json(result)
   })
@@ -87,19 +87,21 @@ export function authRoutes(api: Hono<CloudEnv>, s: Services, limits: CloudOption
       const role = config.adminEmails.has(input.email) ? 'admin' : String(current.role)
       db.prepare(`UPDATE users SET role = ?, updated_at = ?, last_active_at = ?, revision = revision + 1
         WHERE id = ?`).run(role, time, time, String(row.id))
-      return newDevice(s, String(row.id), input, time)
+      return newDevice(s, String(row.id), input, time, parseAppVersionHeader(c))
     }))
   })
 
   api.post('/auth/refresh', rateLimit('refresh', now, limits), async c => {
     const { refreshToken } = await jsonBody(c, refreshRequestSchema)
+    const appVersion = parseAppVersionHeader(c)
     return c.json(transaction(db, () => {
       const time = now()
       const replacement = newRefresh()
       const row = db.prepare(`UPDATE devices SET refresh_token_hash = ?, last_seen_at = ?,
-        updated_at = ?, revision = revision + 1 WHERE refresh_token_hash = ? AND revoked_at IS NULL
+        app_version = COALESCE(?, app_version), updated_at = ?, revision = revision + 1
+        WHERE refresh_token_hash = ? AND revoked_at IS NULL
         AND EXISTS (SELECT 1 FROM users WHERE id = devices.user_id AND status = 'active' AND deleted_at IS NULL)
-        RETURNING id, user_id`).get(refreshHash(replacement), time, time, refreshHash(refreshToken))
+        RETURNING id, user_id`).get(refreshHash(replacement), time, appVersion, time, refreshHash(refreshToken))
       if (!row) throw new ApiError(401, '刷新令牌已失效，请重新登录')
       db.prepare(`UPDATE users SET last_active_at = ?, updated_at = ?, revision = revision + 1 WHERE id = ?`)
         .run(time, time, String(row.user_id))

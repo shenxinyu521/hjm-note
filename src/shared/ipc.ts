@@ -11,7 +11,7 @@ import type { OrganizationIpcContract } from './contracts/organization'
 import type { SyncConnectionState, SyncIpcContract } from './contracts/sync'
 import type { AiIpcContract, AiStreamEvent } from './contracts/ai'
 import type { AgentIpcContract, AgentStreamEvent } from './contracts/agent'
-import type { CommunityApi } from './contracts/community'
+import type { CommunityApi, CommunityIpcContract } from './contracts/community'
 import type {
   AppSettings, CreateDocumentInput, DocumentDetail, DocumentSummary, SearchHit, SearchOptions,
   TagWithCount, UpdateDocumentInput, VaultStatus
@@ -33,7 +33,8 @@ export interface VaultPulledNotice {
 
 export interface IpcContract extends EditorIpcContract, WorkbenchIpcContract, KnowledgeIpcContract,
   TasksIpcContract, DatabaseIpcContract, CanvasIpcContract, PortabilityIpcContract, DesktopIpcContract,
-  UnifiedSearchIpcContract, OrganizationIpcContract, SyncIpcContract, AiIpcContract, AgentIpcContract {
+  UnifiedSearchIpcContract, OrganizationIpcContract, SyncIpcContract, AiIpcContract, AgentIpcContract,
+  CommunityIpcContract {
   'portability:openSaveDialog': (filename: string, format: ExportFormat) => string | null
   'window:openQuickCapture': () => void
   'window:hideQuickCapture': () => void

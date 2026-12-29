@@ -19,6 +19,7 @@ export interface SyncEngineOptions {
   fetchImpl?: typeof fetch
   deviceName?: string
   platform?: DevicePlatform
+  appVersion?: string
   now?: () => number
   autoStart?: boolean
   debounceMs?: number
@@ -106,7 +107,7 @@ export class SyncEngine {
 
   private client(url = this.state.serverUrl) {
     return new CloudClient({
-      serverUrl: url, fetchImpl: this.options.fetchImpl, signal: this.session.signal,
+      serverUrl: url, appVersion: this.options.appVersion, fetchImpl: this.options.fetchImpl, signal: this.session.signal,
       timeoutMs: this.options.timeoutMs, getValidAccessToken: rejected => this.tokens.getValidAccessToken(rejected)
     })
   }

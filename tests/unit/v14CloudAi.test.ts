@@ -214,7 +214,7 @@ describe('cloud.db v2 migration and configuration', () => {
       ALTER TABLE ai_usage_daily DROP COLUMN estimated_cost_cny;
       PRAGMA user_version = 1;`)
     const migrated = start({ env: { AI_UPSTREAM_API_KEY: 'new-key', AI_DEFAULT_DAILY_TOKEN_QUOTA: '120000', AI_DEFAULT_CREDIT_BALANCE: '8' } })
-    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(5)
     expect(migrated.prepare('SELECT ai_key_encrypted FROM runtime_config').get()).toEqual(savedKey)
     expect(await quota(admin)).toMatchObject({
       usedToday: 3, dailyTokenLimit: 100000, bonusTokens: 0, unlimited: false, usedTokensToday: 0,
@@ -237,7 +237,7 @@ describe('cloud.db v2 migration and configuration', () => {
     const again = start()
     expect(again.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok')
     expect(again.prepare('PRAGMA foreign_key_check').all()).toEqual([])
-    expect(again.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+    expect(again.prepare('PRAGMA user_version').get()?.user_version).toBe(5)
     expect(again.prepare('PRAGMA index_list(ai_usage_ledger)').all().map(row => row.name))
       .toEqual(expect.arrayContaining(['ai_ledger_by_user_day', 'ai_ledger_by_run']))
     expect(again.prepare('SELECT * FROM ai_usage_ledger').all()).toEqual(ledger)
@@ -249,7 +249,7 @@ describe('cloud.db v2 migration and configuration', () => {
     expect(() => again.exec('UPDATE users SET ai_credit_balance_micros = -1')).toThrow()
     expect(() => again.exec('UPDATE ai_usage_daily SET input_tokens = -1')).toThrow()
     expect(() => again.exec('UPDATE ai_usage_daily SET cached_input_tokens = -1')).toThrow()
-    again.exec('PRAGMA user_version = 5')
+    again.exec('PRAGMA user_version = 6')
     expect(() => start()).toThrow(/不兼容/)
   })
 

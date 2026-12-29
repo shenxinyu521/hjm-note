@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { motion } from 'motion/react'
 import { ArrowUpCircle, CircleAlert, Download, LoaderCircle, RotateCcw, ShieldCheck, X } from 'lucide-react'
 import type { UpdateState } from '../../../shared/contracts/desktop'
+import { UpdatePolicyBanner } from '../community'
 import { errorText } from './client'
 import { DesktopDialog, useSnappy } from './controls'
 import './maintenance.css'
@@ -65,6 +66,9 @@ export function UpdatePromptModal({ open, updateState, onDismiss, onDownload, on
     </header>
 
     <div className="ds-modal-body">
+      {(updateState.mandatory || Boolean(updateState.customNotes?.trim())) && (
+        <UpdatePolicyBanner update={updateState} />
+      )}
       {downloading && <div className="ds-group ds-update-modal-progress">
         <div className="ds-progress ds-progress-determinate" role="progressbar"
           aria-label="正在下载更新" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
@@ -74,7 +78,7 @@ export function UpdatePromptModal({ open, updateState, onDismiss, onDownload, on
           <span>
             {updateState.totalBytes
               ? `${formatBytes(updateState.transferredBytes ?? 0)} / ${formatBytes(updateState.totalBytes)}`
-              : '正在连接 GitHub Releases 下载…'}
+              : '正在连接更新服务器下载…'}
           </span>
           <span>
             {percent.toFixed(1)}%

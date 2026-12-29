@@ -26,7 +26,7 @@ let window: BrowserWindow | null = null
 let quitting = false
 let installingUpdate = false
 
-type PanelEvent = typeof appEvents.openUpdates | typeof appEvents.openChangelog
+type PanelEvent = typeof appEvents.openUpdates | typeof appEvents.openChangelog | typeof appEvents.openFeedback
 // The renderer subscribes to desktop panels only after the lazy workspace mounts.
 let panelsReady = false
 let pendingPanel: PanelEvent | undefined
@@ -117,6 +117,7 @@ function sendCommand(command: MenuCommand) {
 
 function openUpdatesPanel() { sendMainEvent(appEvents.openUpdates) }
 function openChangelogModal() { sendMainEvent(appEvents.openChangelog) }
+function openFeedbackModal() { sendMainEvent(appEvents.openFeedback) }
 
 function installMenu(toggleCapture: () => void, captureShortcut: string) {
   function action(id: MenuCommand, label: string = commands[id][0]): MenuItemConstructorOptions {
@@ -156,10 +157,17 @@ function installMenu(toggleCapture: () => void, captureShortcut: string) {
       separator, action('navigateBack'), action('navigateForward'), separator, action('splitRight'), action('splitDown'), action('previousTab'), action('nextTab'),
       separator, { role: 'togglefullscreen' }
     ] },
-    { role: 'windowMenu' }
+    { role: 'windowMenu' },
+    { label: '帮助', role: 'help', submenu: [
+      { label: '问题反馈…', accelerator: accelerator('feedback'), click: openFeedbackModal },
+      separator,
+      { label: '检查更新…', click: openUpdatesPanel },
+      { label: '更新日志…', click: openChangelogModal }
+    ] }
   ]
   if (isMac) template.unshift({ label: app.name, submenu: [
     { role: 'about' }, { label: '检查更新…', click: openUpdatesPanel }, { label: '更新日志…', click: openChangelogModal },
+    { label: '问题反馈…', accelerator: accelerator('feedback'), click: openFeedbackModal },
     separator, action('preferences'), separator, { role: 'services' },
     separator, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, separator, { role: 'quit' }
   ] })
@@ -219,6 +227,7 @@ async function start() {
     return result.canceled ? null : result.filePaths[0] ?? null
   }, {
     desktop,
+    appVersion: app.getVersion(),
     saveDialog: async (filename, format) => {
       if (!window) return null
       const extension = format === 'markdown' ? 'md' : format

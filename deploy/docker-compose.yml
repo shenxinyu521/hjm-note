@@ -29,6 +29,9 @@ services:
       AI_UPSTREAM_MODEL: "${AI_UPSTREAM_MODEL:-deepseek-chat}"
       AI_UPSTREAM_API_KEY: "${AI_UPSTREAM_API_KEY:-}"
       AI_DEFAULT_DAILY_QUOTA: "${AI_DEFAULT_DAILY_QUOTA:-15}"
+      UPDATE_GITHUB_REPO: "${UPDATE_GITHUB_REPO:-shenxinyu521/hjm-note}"
+      UPDATE_GITHUB_TOKEN: "${UPDATE_GITHUB_TOKEN:-}"
+      UPDATE_PUBLIC_FEED_URL: "${UPDATE_PUBLIC_FEED_URL:-https://note.sunwell.best/api/v1/updates}"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=128m
