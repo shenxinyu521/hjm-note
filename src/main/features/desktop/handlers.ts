@@ -35,7 +35,8 @@ export function createDesktopHandlers(manager: VaultManager, options: DesktopHan
     currentVersion: '1.0.0',
     isPackaged: false,
     feedConfigured: false,
-    getAutoCheckEnabled: () => extensions.getPreferences().autoCheckUpdates
+    getAutoCheckEnabled: () => extensions.getPreferences().autoCheckUpdates,
+    getUpdateSource: () => extensions.getPreferences().updateSource ?? 'cloud'
   })
   return {
     'desktop:quickCapture': checked(args['desktop:quickCapture'], input => capture.submitQuickCapture(input)),
