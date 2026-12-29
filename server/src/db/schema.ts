@@ -185,6 +185,66 @@ const ledgerSchema = `
   CREATE INDEX IF NOT EXISTS ai_ledger_by_run ON ai_usage_ledger(user_id, run_id);
 `
 
+const communitySchema = `
+  CREATE TABLE IF NOT EXISTS feedback_tickets (
+    ${metadata},
+    user_id TEXT NOT NULL REFERENCES users(id),
+    category TEXT NOT NULL CHECK (category IN ('bug','feature','ux','other')),
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','resolved','closed')),
+    client_version TEXT,
+    os_info TEXT,
+    admin_reply TEXT,
+    replied_by TEXT,
+    replied_at INTEGER,
+    PRIMARY KEY (id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS feedback_by_user ON feedback_tickets(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS feedback_by_status ON feedback_tickets(status, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS feedback_attachments (
+    ${metadata},
+    ticket_id TEXT NOT NULL REFERENCES feedback_tickets(id),
+    user_id TEXT NOT NULL REFERENCES users(id),
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+    storage_name TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS feedback_attachments_by_ticket ON feedback_attachments(ticket_id);
+
+  CREATE TABLE IF NOT EXISTS notifications (
+    ${metadata},
+    scope TEXT NOT NULL CHECK (scope IN ('broadcast','user')),
+    target_user_id TEXT REFERENCES users(id),
+    kind TEXT NOT NULL CHECK (kind IN ('announcement','release','feedback_reply','billing','system')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    action_type TEXT NOT NULL DEFAULT 'none'
+      CHECK (action_type IN ('none','open_update','open_feedback','open_ai_settings','open_url')),
+    action_payload TEXT,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','recalled')),
+    expires_at INTEGER,
+    created_by TEXT,
+    PRIMARY KEY (id),
+    CHECK ((scope = 'user') = (target_user_id IS NOT NULL))
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS notifications_active ON notifications(scope, status, created_at DESC);
+  CREATE INDEX IF NOT EXISTS notifications_by_user ON notifications(target_user_id, status, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS notification_reads (
+    ${metadata},
+    user_id TEXT NOT NULL REFERENCES users(id),
+    notification_id TEXT NOT NULL REFERENCES notifications(id),
+    read_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, notification_id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS notification_reads_by_notification ON notification_reads(notification_id)
+    WHERE deleted_at IS NULL;
+`
+
 function addMissingColumns(db: DatabaseSync, initial: InitialConfig): void {
   // Only seed settings that didn't exist yet. Saved settings always win on restart.
   const defaults: Record<string, number | string> = {
@@ -234,6 +294,28 @@ export function transaction<T>(db: DatabaseSync, work: () => T): T {
   }
 }
 
+// A pre-v4 restore with v5 tables needs a v4-compatible repair first.
+// Tag that mixed layout only in an unused application_id. It survives restarts
+// until community services finish the migration, even if someone edits user_version.
+const restoredV4 = 0x484a4d34 // HJM4
+
+function migrateCommunity(db: DatabaseSync): void {
+  const deviceColumns = db.prepare('PRAGMA table_info(devices)').all()
+  if (!deviceColumns.some(column => String(column.name).toLowerCase() === 'app_version')) {
+    db.exec('ALTER TABLE devices ADD COLUMN app_version TEXT')
+  }
+  db.exec(communitySchema)
+  if (db.prepare('PRAGMA user_version').get()?.user_version !== 5) db.exec('PRAGMA user_version = 5')
+}
+
+export function enableCommunity(db: DatabaseSync): void {
+  if (db.prepare('PRAGMA user_version').get()?.user_version !== 4) return
+  transaction(db, () => {
+    migrateCommunity(db)
+    if (db.prepare('PRAGMA application_id').get()?.application_id === restoredV4) db.exec('PRAGMA application_id = 0')
+  })
+}
+
 export function openDatabase(config: ServerConfig, now: number): DatabaseSync {
   for (const subdir of ['blobs', 'backups']) {
     mkdirSync(join(config.dataDir, subdir), { recursive: true, mode: 0o700 })
@@ -245,13 +327,22 @@ export function openDatabase(config: ServerConfig, now: number): DatabaseSync {
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version
       if (version === 0) db.exec(schema)
-      else if (version === 1 || version === 2 || version === 3 || version === 4) {
+      else if (version === 1 || version === 2 || version === 3 || version === 4 || version === 5) {
         db.exec(ledgerSchema)
         addMissingColumns(db, config.initial)
       }
       else throw new Error('无法打开不兼容的 cloud.db 版本')
       db.exec(ledgerSchema)
-      if (version !== 4) db.exec('PRAGMA user_version = 4')
+      const appId = db.prepare('PRAGMA application_id').get()?.application_id
+      const restored = version > 0 && version < 4 && appId === 0 &&
+        db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'feedback_tickets'").get()
+      if (restored || appId === restoredV4) {
+        if (version === 5) throw new Error('无法打开不兼容的 cloud.db 版本')
+        if (restored) db.exec(`PRAGMA application_id = ${restoredV4}`)
+        if (version !== 4) db.exec('PRAGMA user_version = 4')
+      } else {
+        migrateCommunity(db)
+      }
       const promote = db.prepare(`UPDATE users SET role = 'admin', updated_at = ?, revision = revision + 1
         WHERE email = ? AND role <> 'admin' AND deleted_at IS NULL`)
       for (const email of config.adminEmails) promote.run(now, email)
