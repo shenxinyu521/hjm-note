@@ -1,5 +1,23 @@
 import type { AdminAuditEntry } from '../../../../src/shared/contracts/sync'
+import { feedbackStatusLabels, notificationKindLabels } from './community'
 import { formatBytes } from './format'
+
+const actions = new Map(Object.entries({
+  'user.update': '更新用户', 'user.reset_password': '重置密码', 'device.revoke': '踢出设备',
+  'user.ai_balance': '调整 AI 余额', 'user.ai_balance_topup': 'AI 余额充值', 'user.ai_balance_deduct': 'AI 余额扣减',
+  'user.ai_token_quota': '调整 Token 额度', 'user.ai_unlimited': '修改无上限设置',
+  'user.ai_bonus_tokens': '调整加油包', 'user.ai_bonus_grant': '发放加油包',
+  'user.ai_bonus_deduct': '扣减加油包', 'user.ai_quota_and_bonus': '调整 Token 额度与加油包',
+  'config.ai_pricing': '修改上游单价', 'config.ai_billing': '修改 Token 计费配置',
+  'config.update': '修改策略', 'invite.create': '生成邀请码', 'invite.revoke': '作废邀请码',
+  'ops.backup': '在线热备份', 'ops.gc': '清理附件',
+  'updates.policy': '更新发布策略', 'updates.cache_clear': '清理更新缓存', 'feedback.update': '处理用户反馈',
+  'notification.create': '发布站内通知', 'notification.recall': '撤回站内通知'
+}))
+
+export function formatAuditAction(action: string): string {
+  return actions.get(action) ?? action
+}
 
 const tokenFields = new Map(Object.entries({
   aiDailyTokenQuota: '每日 Token 额度', aiBonusTokens: '加油包余额', aiBonusTokensDelta: '加油包调整',
@@ -16,13 +34,19 @@ const fields = new Map(Object.entries({
   aiOutputPricePerMillionCny: '输出单价', aiUpstreamApiKey: '上游密钥',
   aiProviders: '上游渠道配置', aiModels: '上架模型目录',
   count: '数量', maxUses: '可用次数', expiresInDays: '有效天数', removedBlobs: '移除附件数', reclaimedBytes: '回收空间',
-  filename: '文件名', sizeBytes: '文件大小', deviceId: '设备', userId: '用户', email: '邮箱'
+  filename: '文件名', sizeBytes: '文件大小', deviceId: '设备', userId: '用户', email: '邮箱',
+  paused: '暂停推送', pinnedTag: '锁定版本', minRequiredVersion: '最低版本', customNotes: '更新公告',
+  removedFiles: '移除文件数', scope: '通知范围', kind: '通知类型', targetUserId: '目标用户', adminReply: '站长回复'
 }))
-const values = new Map(Object.entries({
-  active: '正常', banned: '已封禁', admin: '管理员', user: '用户',
-  open: '公开开放注册', invite_only: '仅限邀请码', closed: '暂停新注册',
-  CNY: '人民币 (¥)', USD: '美元 ($)'
-}))
+// The same wire value can have different meanings, e.g. an open ticket vs. open registration.
+const values = new Map<string, Record<string, string>>([
+  ['status', { active: '正常', banned: '已封禁', recalled: '已撤回', ...feedbackStatusLabels }],
+  ['role', { admin: '管理员', user: '用户' }],
+  ['registrationMode', { open: '公开开放注册', invite_only: '仅限邀请码', closed: '暂停新注册' }],
+  ['aiBillingCurrency', { CNY: '人民币 (¥)', USD: '美元 ($)' }],
+  ['scope', { broadcast: '全站公告', user: '定向消息' }],
+  ['kind', notificationKindLabels]
+])
 
 function describeField(key: string, value: unknown, currency?: string): string {
   if (key === 'aiUpstreamApiKeyConfigured' && typeof value === 'boolean') return value ? '密钥已配置' : '密钥未配置'
@@ -35,6 +59,7 @@ function describeField(key: string, value: unknown, currency?: string): string {
   }
   if (/pass(word)?|token|secret|api[_-]?key/i.test(key)) return '敏感字段已隐藏'
   const label = fields.get(key) ?? key
+  if (key === 'adminReply' || key === 'customNotes') return label
   const sym = currency === 'USD' ? '$' : '¥'
   if (typeof value === 'boolean') return label + (value ? '已开启' : '已关闭')
   if (typeof value === 'number' && (key === 'aiInputPricePerMillionCny' || key === 'aiOutputPricePerMillionCny' || key === 'aiCacheHitPricePerMillion')) {
@@ -48,8 +73,8 @@ function describeField(key: string, value: unknown, currency?: string): string {
   }
   if (typeof value === 'number') return `${label} ${key.endsWith('Bytes') ? formatBytes(value) : value}`
   if (typeof value === 'string') {
-    const localized = ['role', 'status', 'registrationMode', 'aiBillingCurrency'].includes(key) ? values.get(value) : undefined
-    return `${label} ${localized ?? value}`
+    const choices = values.get(key)
+    return `${label} ${choices && Object.hasOwn(choices, value) ? choices[value] : value}`
   }
   if (key === 'expiresInDays' && value === null) return '永久有效'
   return label

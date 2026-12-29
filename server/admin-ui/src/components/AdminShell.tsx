@@ -2,28 +2,39 @@ import { useEffect, useRef, useState } from 'react'
 import { Command } from 'cmdk'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import {
-  Activity, Bot, ChevronsRight, Cloud, DatabaseBackup, History, LayoutDashboard, LogOut, Moon, PanelLeftClose,
-  PanelLeftOpen, Search, Settings2, ShieldCheck, Sun, Ticket, Trash2, UsersRound, type LucideIcon
+  Activity, Bell, Bot, ChevronsRight, Cloud, Copy, DatabaseBackup, History, LayoutDashboard, LogOut, Mail,
+  MessageSquareText, Moon, Package, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Settings2, ShieldCheck,
+  Sun, Ticket, Trash2, UsersRound, type LucideIcon
 } from 'lucide-react'
 import type { AdminClient, AdminIdentity } from '../api/adminClient'
 import { AiSettingsPage } from '../pages/AiSettingsPage'
 import { ControlsPage } from '../pages/ControlsPage'
+import { FeedbackPage } from '../pages/FeedbackPage'
+import { NotificationsPage } from '../pages/NotificationsPage'
 import { OpsAuditPage } from '../pages/OpsAuditPage'
 import { OverviewPage } from '../pages/OverviewPage'
+import { UpdatesPage } from '../pages/UpdatesPage'
 import { UsersPage } from '../pages/UsersPage'
 import { BrandMark, ThemeButton, type Appearance } from './Brand'
 import { ConfirmDialog, Overlay } from './Overlay'
 import { Avatar, Button, IconButton, SPRING_PANEL, SPRING_SNAPPY } from './ui'
 
-const sections = [
-  { page: 'overview', label: '总览仪表盘', Icon: LayoutDashboard },
-  { page: 'users', label: '用户与配额', Icon: UsersRound },
-  { page: 'ai', label: 'AI 与模型', Icon: Bot },
-  { page: 'controls', label: '注册与邀请', Icon: Ticket },
-  { page: 'ops', label: '运维与审计', Icon: Activity }
+const groups = [
+  { heading: '运营概览', sections: [
+    { page: 'overview', label: '总览仪表盘', short: '总览', Icon: LayoutDashboard },
+    { page: 'users', label: '用户与配额', short: '用户', Icon: UsersRound },
+    { page: 'feedback', label: '问题反馈', short: '反馈', Icon: MessageSquareText },
+    { page: 'notifications', label: '消息通知', short: '通知', Icon: Bell }
+  ] },
+  { heading: '系统配置', sections: [
+    { page: 'ai', label: 'AI 与模型', short: 'AI', Icon: Bot },
+    { page: 'updates', label: '版本与更新', short: '更新', Icon: Package },
+    { page: 'controls', label: '注册与邀请', short: '注册', Icon: Ticket },
+    { page: 'ops', label: '运维与审计', short: '审计', Icon: Activity }
+  ] }
 ] as const
 
-type Page = typeof sections[number]['page']
+type Page = typeof groups[number]['sections'][number]['page']
 type Route = { page: Page; target?: string }
 type Destination = Route | 'logout'
 
@@ -41,6 +52,14 @@ function Palette({ close, navigate, dark, toggleTheme }: Appearance & {
     { label: '查看 Token 成本与高消耗用户排行', Icon: Activity, page: 'overview', target: 'token-ranking' },
     { label: '调整用户 Token 额度、无上限与加油包', Icon: UsersRound, page: 'users', target: 'user-search' },
     { label: '查找用户 · 调整配额、封禁、重置密码或踢出设备', Icon: Search, page: 'users', target: 'user-search' },
+    { label: '查找用户并发送站内信', Icon: Mail, page: 'users', target: 'user-search' },
+    { label: '搜索、处理与回复反馈工单', Icon: MessageSquareText, page: 'feedback', target: 'feedback-search' },
+    { label: '发布全站公告', Icon: Bell, page: 'notifications', target: 'announcement-title' },
+    { label: '查看已读统计或撤回通知', Icon: History, page: 'notifications', target: 'notification-history' },
+    { label: '立即同步 GitHub', Icon: RefreshCw, page: 'updates', target: 'updates-sync' },
+    { label: '复制加速 Feed 地址', Icon: Copy, page: 'updates', target: 'updates-feed' },
+    { label: '发布治理策略 · 暂停推送、锁定版本与更新公告', Icon: Settings2, page: 'updates', target: 'updates-policy' },
+    { label: '查看客户端版本分布与清理更新缓存', Icon: Trash2, page: 'updates', target: 'updates-cache' },
     { label: '修改注册策略与默认配额', Icon: Settings2, page: 'controls', target: 'registration' },
     { label: '批量生成邀请码', Icon: Ticket, page: 'controls', target: 'invites' },
     { label: '配置云端 AI 渠道与模型目录', Icon: Bot, page: 'ai', target: 'ai-proxy' },
@@ -57,11 +76,11 @@ function Palette({ close, navigate, dark, toggleTheme }: Appearance & {
       </div>
       <Command.List>
         <Command.Empty>没有匹配的命令</Command.Empty>
-        <Command.Group heading="页面">
+        {groups.map(({ heading, sections }) => <Command.Group key={heading} heading={heading}>
           {sections.map(({ page, label, Icon }) => <Command.Item key={page} onSelect={() => navigate({ page })}>
             <Icon size={16} />{label}
           </Command.Item>)}
-        </Command.Group>
+        </Command.Group>)}
         <Command.Group heading="管理操作">
           {shortcuts.map(({ page, target, label, Icon }) =>
             <Command.Item key={label} onSelect={() => navigate({ page, target })}>
@@ -84,11 +103,30 @@ export function AdminShell({ client, identity, logout, ...appearance }: ShellPro
   const [collapsed, setCollapsed] = useState(() => matchMedia('(max-width: 960px)').matches)
   const [palette, setPalette] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const [openCount, setOpenCount] = useState(0)
+  const viewingFeedback = route.page === 'feedback'
   const [destination, setDestination] = useState<Destination | null>(null)
   const [leaving, setLeaving] = useState(false)
   const main = useRef<HTMLElement>(null)
   const reduce = useReducedMotion()
   const { user } = identity
+
+  useEffect(() => {
+    // The ticket list owns the count while mounted. Ignore late badge requests from other pages.
+    if (viewingFeedback) return
+    let current = true
+    function refreshCount() {
+      void client.listFeedback({ page: 1, pageSize: 1 }).then(result => {
+        if (current) setOpenCount(result.openCount)
+      }).catch(() => { /* Older servers may not expose the feedback API yet. */ })
+    }
+    refreshCount()
+    window.addEventListener('focus', refreshCount)
+    return () => {
+      current = false
+      window.removeEventListener('focus', refreshCount)
+    }
+  }, [client, viewingFeedback])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -116,13 +154,13 @@ export function AdminShell({ client, identity, logout, ...appearance }: ShellPro
     // The selected command may point inside an asynchronously loaded card.
     const focus = () => {
       const element = document.getElementById(target)
-      if (!element || document.querySelector('[role="dialog"]')) return
+      if (!element || element.matches(':disabled') || document.querySelector('[role="dialog"]')) return
       observer.disconnect()
       element.scrollIntoView({ block: 'nearest' })
       element.focus({ preventScroll: true })
     }
     const observer = new MutationObserver(focus)
-    observer.observe(document.body, { childList: true, subtree: true })
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['disabled'] })
     focus()
     return () => observer.disconnect()
   }, [route])
@@ -154,17 +192,26 @@ export function AdminShell({ client, identity, logout, ...appearance }: ShellPro
         <Search size={16} /><span className="rail-label grow">搜索命令</span><kbd className="rail-label">⌘K</kbd>
       </Button>
       <nav aria-label="管理台导航">
-        {sections.map(({ page, label, Icon }) =>
-          <Button key={page} title={label} aria-label={label} aria-current={route.page === page ? 'page' : undefined}
-            className="plain rail-link" onClick={() => navigate({ page })}>
-            {route.page === page && <motion.span className="rail-indicator" layoutId="active-page" transition={SPRING_SNAPPY} />}
-            <Icon size={17} /><span className="rail-label">{label}</span>
-          </Button>)}
+        {groups.map(({ heading, sections }) => <div className="rail-group" role="group" aria-label={heading} key={heading}>
+          <span className="rail-label rail-heading" aria-hidden>{heading}</span>
+          {sections.map(({ page, label, short, Icon }) => {
+            const count = page === 'feedback' ? openCount : 0
+            return <Button key={page} title={count ? `${label} · ${count} 条未处理` : label} aria-label={label}
+              aria-current={route.page === page ? 'page' : undefined} aria-describedby={count ? 'open-count' : undefined}
+              className="plain rail-link" onClick={() => navigate({ page })}>
+              {route.page === page && <motion.span className="rail-indicator" layoutId="active-page" transition={SPRING_SNAPPY} />}
+              <Icon size={17} /><span className="rail-label">{label}</span><span className="rail-short">{short}</span>
+              {count > 0 && <span className="rail-count" id="open-count">
+                <span aria-hidden>{count > 99 ? '99+' : count}</span><span className="sr-only">{count} 条未处理</span>
+              </span>}
+            </Button>
+          })}
+        </div>)}
       </nav>
       <div className="rail-footer">
         <ShieldCheck size={16} />
         <span className="rail-label">管理控制台</span>
-        <span className="rail-label version">v1.4</span>
+        <span className="rail-label version">v1.5</span>
       </div>
     </motion.aside>
     <div className="workspace">
@@ -189,7 +236,10 @@ export function AdminShell({ client, identity, logout, ...appearance }: ShellPro
           {route.page === 'overview' && <OverviewPage client={client}
             navigate={(page, target) => navigate({ page, target })} />}
           {route.page === 'users' && <UsersPage client={client} identity={identity} />}
+          {route.page === 'feedback' && <FeedbackPage client={client} onOpenCountChange={setOpenCount} />}
+          {route.page === 'notifications' && <NotificationsPage client={client} onDirty={setDirty} />}
           {route.page === 'ai' && <AiSettingsPage client={client} onDirty={setDirty} />}
+          {route.page === 'updates' && <UpdatesPage client={client} onDirty={setDirty} />}
           {route.page === 'controls' && <ControlsPage client={client} onDirty={setDirty} />}
           {route.page === 'ops' && <OpsAuditPage client={client} />}
         </motion.div>

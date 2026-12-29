@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import {
-  Ban, ChevronLeft, ChevronRight, Ellipsis, KeyRound, MonitorSmartphone,
+  Ban, Ellipsis, KeyRound, Mail, MonitorSmartphone,
   Search, ShieldCheck, SlidersHorizontal, UserRoundSearch, X
 } from 'lucide-react'
 import type { AdminUserRow, UserStatus } from '../../../../src/shared/contracts/sync'
 import type { AdminClient, AdminIdentity } from '../api/adminClient'
 import {
-  Avatar, Badge, Button, IconButton, LoadNotice, Meter, PageTitle, RefreshButton, Segments, SPRING_SNAPPY
+  Avatar, Badge, Button, IconButton, LoadNotice, Meter, PageTitle, Pagination, RefreshButton, Segments, SPRING_SNAPPY
 } from '../components/ui'
 import { useResource } from '../components/useRequest'
 import { UserActions, type UserAction } from '../components/UserActions'
@@ -42,6 +42,7 @@ function UserMenu({ row, isSelf, choose: open }: {
         <motion.div className="menu" initial={{ opacity: 0, scale: reduce ? 1 : 0.97, y: reduce ? 0 : 4 }}
           animate={{ opacity: 1, scale: 1, y: 0 }} transition={SPRING_SNAPPY}>
           <Menu.Item onSelect={() => choose('quota')}><SlidersHorizontal size={15} />调整余额与配额</Menu.Item>
+          <Menu.Item onSelect={() => choose('message')}><Mail size={15} />发送站内信</Menu.Item>
           <Menu.Item onSelect={() => choose('devices')}><MonitorSmartphone size={15} />设备清单</Menu.Item>
           <Menu.Item onSelect={() => choose('password')}><KeyRound size={15} />重置密码</Menu.Item>
           <Menu.Separator className="menu-rule" />
@@ -178,16 +179,8 @@ export function UsersPage({ client, identity }: { client: AdminClient; identity:
           setQuery({ q: '', status: 'all', page: 1 })
         }}>清除筛选</Button>}
       </div>}
-      <div className="pagination">
-        <span aria-live="polite">{data ? `共 ${data.total.toLocaleString()} 位用户` : state.error ? '查询失败' : '正在查询…'}</span>
-        <div className="flex items-center gap-3">
-          <IconButton label="上一页" disabled={state.loading || query.page <= 1}
-            onClick={() => setQuery({ ...query, page: query.page - 1 })}><ChevronLeft size={15} /></IconButton>
-          <span>{query.page} / {data ? pages : '—'}</span>
-          <IconButton label="下一页" disabled={state.loading || query.page >= pages}
-            onClick={() => setQuery({ ...query, page: query.page + 1 })}><ChevronRight size={15} /></IconButton>
-        </div>
-      </div>
+      <Pagination page={query.page} pages={pages} total={data?.total} unit="位用户" loading={state.loading}
+        error={state.error} onChange={page => setQuery({ ...query, page })} />
     </section>
     <AnimatePresence>
       {selection && <UserActions {...selection} client={client} identity={identity}

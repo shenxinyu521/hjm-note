@@ -5,10 +5,11 @@ import type { AdminClient, AdminIdentity } from '../api/adminClient'
 import { currencySymbol, formatBytes, formatDate, formatMoney, formatRelativeTime } from '../utils/format'
 import { quotaChanges, quotaFields } from '../utils/quota'
 import { ConfirmDialog, Overlay } from './Overlay'
+import { NotificationComposer } from './NotificationComposer'
 import { Badge, Button, FormError, LoadNotice, NumberField, PasswordField, Switch, useNotice } from './ui'
 import { useAction, useResource } from './useRequest'
 
-export type UserAction = 'quota' | 'password' | 'devices' | 'status'
+export type UserAction = 'quota' | 'password' | 'devices' | 'status' | 'message'
 
 interface ActionProps {
   client: AdminClient
@@ -201,6 +202,7 @@ function DeviceDrawer({ client, identity, row, close, updated }: ActionProps) {
 export function UserActions({ action, ...props }: ActionProps & { action: UserAction }) {
   switch (action) {
     case 'quota': return <QuotaDialog {...props} />
+    case 'message': return <NotificationComposer scope="user" client={props.client} target={props.row} close={props.close} />
     case 'status': return <StatusDialog {...props} />
     case 'password': return <PasswordDialog {...props} />
     case 'devices': return <DeviceDrawer {...props} />
