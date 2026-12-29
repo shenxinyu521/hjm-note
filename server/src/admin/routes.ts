@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import {
   adminCreateInvitesSchema, adminResetPasswordSchema, adminUpdateRuntimeConfigSchema,
-  adminUpdateUserSchema, inviteCodeSchema, type AdminAuditEntry, type AdminInviteCode,
+  adminUpdateUserSchema, aiCloudProviderIds, inviteCodeSchema, type AdminAuditEntry, type AdminInviteCode,
   type AdminUpdateUserInput, type AdminUserRow
 } from '../../../src/shared/contracts/sync.js'
 import { collectBlobs } from '../assets/gc.js'
@@ -135,18 +135,21 @@ export function adminRoutes(api: Hono<CloudEnv>, s: Services): void {
   })
 
   const fetchModelsSchema = z.strictObject({
+    provider: z.enum(aiCloudProviderIds).optional(),
     aiUpstreamBaseUrl: z.string().trim().max(256).optional(),
     aiUpstreamApiKey: z.string().max(512).optional()
   })
   admin.post('/ai/models', async c => {
     const input = await jsonBody(c, fetchModelsSchema)
     const current = runtime.read()
-    const rawUrl = (input.aiUpstreamBaseUrl?.trim() || current.aiUpstreamBaseUrl).trim()
+    const matchedProvider = input.provider ? current.aiProviders.find(p => p.id === input.provider) : undefined
+    const rawUrl = (input.aiUpstreamBaseUrl?.trim() || matchedProvider?.baseUrl || current.aiUpstreamBaseUrl).trim()
     const parsed = rawUrl && URL.canParse(rawUrl) ? new URL(rawUrl) : null
     if (!parsed || !['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) {
       throw new ApiError(400, '请先填写有效的 HTTP 或 HTTPS 上游 API 地址')
     }
-    const key = input.aiUpstreamApiKey?.trim() || runtime.upstreamKey()
+    const key = input.aiUpstreamApiKey?.trim() ||
+      (input.provider ? runtime.providerKey(input.provider) : runtime.upstreamKey())
     if (!key) throw new ApiError(400, '请先填写或保存上游 API Key 再拉取模型列表')
     const endpoint = rawUrl.replace(/\/+$/, '') + '/models'
     let response: Response

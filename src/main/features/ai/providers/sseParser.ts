@@ -1,16 +1,18 @@
 import { z } from 'zod'
-import type { AiCloudQuota, AiTokenUsage, CloudAiToolCallDelta } from '../../../../shared/contracts/ai'
-import { aiBillingCurrencies } from '../../../../shared/contracts/sync'
+import type { AiCloudQuota, AiTokenUsage, CloudAiReasoningDelta, CloudAiToolCallDelta } from '../../../../shared/contracts/ai'
+import { aiBillingCurrencies, aiCloudModelOptionSchema } from '../../../../shared/contracts/sync'
 
 export type StreamProtocol = 'openai' | 'anthropic' | 'cloud'
 export interface StreamResult { quota?: AiCloudQuota; usage?: AiTokenUsage }
 export type TextStream = AsyncGenerator<string, StreamResult, void>
-export type AiStream = AsyncGenerator<string | CloudAiToolCallDelta, StreamResult, void>
+export type AiStream = AsyncGenerator<string | CloudAiToolCallDelta | CloudAiReasoningDelta, StreamResult, void>
 type Body = NonNullable<Response['body']>
 const maxFrameLength = 1_048_576
 const count = z.int().nonnegative()
 export const cloudQuotaSchema = z.object({
   enabled: z.boolean(), usedToday: count, dailyLimit: count, model: z.string(),
+  defaultModel: z.string().optional(),
+  models: z.array(aiCloudModelOptionSchema).optional(),
   dailyTokenLimit: count.optional(), usedTokensToday: count.optional(), inputTokensToday: count.optional(),
   outputTokensToday: count.optional(), cachedInputTokensToday: count.optional(), bonusTokens: count.optional(),
   unlimited: z.boolean().optional(), outputTokenWeight: z.number().nonnegative().optional(),
@@ -148,6 +150,10 @@ export async function* parseAiStream(body: Body, protocol: StreamProtocol, signa
     const item = parseObject(data)
     if (item.error || item.type === 'error') reportedError(item.error)
     if (protocol === 'cloud') {
+      if (typeof item.reasoningDelta === 'string' && item.reasoningDelta) {
+        yield { reasoningDelta: item.reasoningDelta }
+        signal?.throwIfAborted()
+      }
       if (typeof item.delta === 'string' && item.delta) yield item.delta
       signal?.throwIfAborted()
       if (item.toolCallDelta !== undefined) {
@@ -204,8 +210,13 @@ export async function* parseAiStream(body: Body, protocol: StreamProtocol, signa
       }
       const choice: unknown = Array.isArray(item.choices) ? item.choices[0] : undefined
       if (!record(choice)) continue
-      if (record(choice.delta) && typeof choice.delta.content === 'string' && choice.delta.content) {
-        yield choice.delta.content
+      if (record(choice.delta)) {
+        const reasoning = typeof choice.delta.reasoning_content === 'string' ? choice.delta.reasoning_content
+          : typeof choice.delta.reasoning === 'string' ? choice.delta.reasoning : ''
+        if (reasoning) yield { reasoningDelta: reasoning }
+        if (typeof choice.delta.content === 'string' && choice.delta.content) {
+          yield choice.delta.content
+        }
       }
       if (choice.finish_reason) finished = true
     }

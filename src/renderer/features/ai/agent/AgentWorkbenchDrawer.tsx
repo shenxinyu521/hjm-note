@@ -23,6 +23,7 @@ export function AgentWorkbenchDrawer(props: AgentWorkbenchDrawerProps) {
 }
 
 function VaultWorkbench({ api, ref, open, onOpenChange, onStreamEvent, aiEnabled, providerLabel, quota,
+  selectedModel, selectedReasoningEffort, onSelectModel, onSelectReasoningEffort,
   candidates, activeDoc, activeFolder, pendingHandoff, onConsumeHandoff, onOpenCitation,
   onOpenEntity, onVaultMutated, onOpenSettings, onSaveAsDocument }: AgentWorkbenchDrawerProps) {
   const [controller] = useState(() => new AgentSessions(api, onVaultMutated))
@@ -149,7 +150,20 @@ function VaultWorkbench({ api, ref, open, onOpenChange, onStreamEvent, aiEnabled
         next.delete('')
         return next.set(target.id, draft)
       })
-      await controller.send({ ...draft, prompt }, activeDoc?.id, activeFolder?.id)
+      const models = view.quota?.models ?? []
+      const activeModel = models.find(m => m.id === selectedModel) ?? models.find(m => m.isDefault) ?? models[0]
+      const levels = activeModel?.reasoningLevels
+      const effectiveEffort = activeModel?.supportsReasoning === false
+        ? undefined
+        : (selectedReasoningEffort && (!levels?.length || levels.includes(selectedReasoningEffort))
+          ? selectedReasoningEffort
+          : activeModel?.defaultReasoningEffort)
+      await controller.send({
+        ...draft,
+        prompt,
+        ...(activeModel ? { model: activeModel.id } : selectedModel ? { model: selectedModel } : {}),
+        ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {})
+      }, activeDoc?.id, activeFolder?.id)
       setDrafts(previous => new Map(previous).set(target.id, emptyDraft(draft.mode)))
     } catch (reason) { setError(errorText(reason)) }
     finally { setSubmitting(false) }
@@ -195,7 +209,10 @@ function VaultWorkbench({ api, ref, open, onOpenChange, onStreamEvent, aiEnabled
             await controller.remove(id)
             setDrafts(previous => { const next = new Map(previous); next.delete(id); return next })
           }}
-          providerLabel={providerLabel} quota={view.quota} onOpenSettings={onOpenSettings}
+          providerLabel={providerLabel} quota={view.quota}
+          selectedModel={selectedModel} selectedReasoningEffort={selectedReasoningEffort}
+          onSelectModel={onSelectModel} onSelectReasoningEffort={onSelectReasoningEffort}
+          onOpenSettings={onOpenSettings}
           onResize={() => setWide(!wide)} onClose={() => onOpenChange(false)} />
         {loading && !active ? <div className="ag-empty-note ag-grow" role="status">正在读取会话…</div>
           : <MessageList key={key} session={active} controller={controller} skills={skills} onSkill={chooseSkill}

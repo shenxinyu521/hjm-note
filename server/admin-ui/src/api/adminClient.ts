@@ -3,7 +3,7 @@ import {
   adminCreateInvitesSchema, adminResetPasswordSchema, adminUpdateRuntimeConfigSchema, adminUpdateUserSchema,
   loginRequestSchema, registerRequestSchema,
   type AdminCreateInvitesInput, type AdminUpdateRuntimeConfigInput, type AdminUpdateUserInput,
-  type AuthSessionResponse, type LoginRequest, type RegisterRequest, type UserStatus
+  type AiCloudProviderId, type AuthSessionResponse, type LoginRequest, type RegisterRequest, type UserStatus
 } from '../../../../src/shared/contracts/sync'
 import * as responses from './responses'
 
@@ -118,6 +118,13 @@ export class AdminClient {
         for (const field of ['password', 'newPassword', 'refreshToken', 'aiUpstreamApiKey']) {
           const value = body[field]
           if (typeof value === 'string' && value) message = message.replaceAll(value, '••••')
+        }
+        if (Array.isArray(body.aiProviders)) {
+          for (const item of body.aiProviders) {
+            if (isRecord(item) && typeof item.apiKey === 'string' && item.apiKey) {
+              message = message.replaceAll(item.apiKey, '••••')
+            }
+          }
         }
       }
       throw new AdminError(message, response.status)
@@ -290,7 +297,7 @@ export class AdminClient {
     return this.getConfig()
   }
 
-  async listAiModels(input: { aiUpstreamBaseUrl?: string; aiUpstreamApiKey?: string } = {}): Promise<string[]> {
+  async listAiModels(input: { provider?: AiCloudProviderId; aiUpstreamBaseUrl?: string; aiUpstreamApiKey?: string } = {}): Promise<string[]> {
     const data = await this.request('/admin/ai/models', { method: 'POST', body: input })
     if (!isRecord(data) || !Array.isArray(data.models) || !data.models.every(item => typeof item === 'string')) {
       throw new AdminError('服务返回的数据格式异常，请刷新后重试')

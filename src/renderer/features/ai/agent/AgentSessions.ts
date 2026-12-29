@@ -161,7 +161,12 @@ export class AgentSessions {
     if (!session) throw new Error(this.view.error || '创建会话失败。')
     if (this.runs.get(session.id)?.session.status === 'running' || session.status === 'running' || pendingMessage(session)) throw new Error('请先完成当前任务。')
     const runId = uuidv7()
-    const input: AgentSendInput = { ...draft, sessionId: session.id, runId, activeDocId, activeFolderId }
+    const input: AgentSendInput = {
+      ...draft,
+      ...(draft.model ? { model: draft.model } : {}),
+      ...(draft.reasoningEffort ? { reasoningEffort: draft.reasoningEffort } : {}),
+      sessionId: session.id, runId, activeDocId, activeFolderId
+    }
     if (!agentSendInputSchema.safeParse(input).success) throw new Error('请检查指令、上下文及图片是否有效。')
     const now = Date.now()
     const common = { sessionId: session.id, mode: draft.mode, createdAt: now, updatedAt: now }
@@ -169,7 +174,11 @@ export class AgentSessions {
       ...common, id: uuidv7(), role: 'user', status: 'done', content: draft.prompt,
       contexts: draft.contexts, images: draft.images
     }
-    const assistant: AgentMessage = { ...common, id: uuidv7(), role: 'assistant', status: 'streaming', content: '' }
+    const assistant: AgentMessage = {
+      ...common, id: uuidv7(), role: 'assistant', status: 'streaming', content: '',
+      ...(draft.model ? { model: draft.model } : {}),
+      ...(draft.reasoningEffort ? { reasoningEffort: draft.reasoningEffort } : {})
+    }
     const messages = [...session.messages, user, assistant]
     const next = { ...session, mode: draft.mode, messages }
     await this.start(replaceLast(next, assistant, 'running'), runId, async () => {

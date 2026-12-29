@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUpRight, BookOpenText, CalendarDays, FolderInput, Orbit } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, BookOpenText, Brain, CalendarDays, ChevronRight, FolderInput, Orbit } from 'lucide-react'
 import { agentImageAttachmentSchema, type AgentMessage, type AgentSessionDetail, type AgentSkill } from '../../../../shared/contracts/agent'
 import type { VaultCitation } from '../../../../shared/contracts/ai'
 import type { AgentSessions } from './AgentSessions'
@@ -42,19 +42,35 @@ const UserTurn = memo(function UserTurn({ message }: { message: AgentMessage }) 
   </article>
 })
 
+function ThinkingBlock({ reasoning, thinking }: { reasoning: string; thinking: boolean }) {
+  const [manual, setManual] = useState<boolean | null>(null)
+  const open = manual ?? thinking
+  const chars = reasoning.trim().length
+  return <div className="ag-thinking" data-streaming={thinking}>
+    <Button className="ag-thinking-trigger" aria-expanded={open} onClick={() => setManual(!open)}>
+      <Brain size={13} />
+      <span>{thinking ? '正在深度思考…' : `已思考 · ${chars} 字`}</span>
+      <ChevronRight size={13} className="ag-end" />
+    </Button>
+    {open && <div className="ag-thinking-body">{reasoning}</div>}
+  </div>
+}
+
 function AssistantTurn({ message, current, question, controller, candidates, onSave, onOpenCitation, onOpenEntity,
   disabled }: Pick<ListProps, 'controller' | 'candidates' | 'onSave' | 'onOpenCitation' | 'onOpenEntity' | 'disabled'> & {
     message: AgentMessage; current: boolean; question?: string
   }) {
   const running = message.status === 'streaming'
+  const thinking = running && Boolean(message.reasoning) && !message.content
   const result = message.executionResult
   const citations = message.citations ?? noCitations
   const title = (question || message.content).trim().replace(/^#+\s*/u, '').split('\n')[0]?.slice(0, 64) || 'Agent 回复'
   return <article className="ag-assistant" aria-label="Agent 回复">
     <div className="ag-turn-label ag-row">
       <Orbit size={14} />HJM·Agent{message.mode === 'plan' && <span className="ag-tag">Plan</span>}
-      {running && <span className="ag-live" role="status">正在处理</span>}
+      {running && <span className="ag-live" role="status">{thinking ? '深度思考中' : '正在处理'}</span>}
     </div>
+    {!!message.reasoning && <ThinkingBlock reasoning={message.reasoning} thinking={thinking} />}
     {!!message.steps?.length && <ToolStepsTrail steps={message.steps} running={running} />}
     {(message.content || citations.length > 0) && <AgentMarkdown text={message.content} citations={citations}
       documents={candidates.documents} onOpenCitation={onOpenCitation} streaming={running} />}

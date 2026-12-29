@@ -7,7 +7,7 @@ export const DEFAULT_AI_DAILY_QUOTA = 15
 export const DEFAULT_AI_DAILY_TOKEN_QUOTA = 100_000
 export const DEFAULT_AI_OUTPUT_TOKEN_WEIGHT = 1
 export const DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY = 2
-export const DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION = 0.2
+export const DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION = 0.04
 export const DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY = 8
 export const DEFAULT_AI_MAX_STEPS_PER_RUN = 12
 export const DEFAULT_AI_DEFAULT_CREDIT_BALANCE = 5
@@ -15,6 +15,143 @@ export const DEFAULT_AI_DEFAULT_CREDIT_BALANCE = 5
 export const aiBillingCurrencies = ['CNY', 'USD'] as const
 export type AiBillingCurrency = typeof aiBillingCurrencies[number]
 export const DEFAULT_AI_BILLING_CURRENCY: AiBillingCurrency = 'CNY'
+
+export const aiCloudProviderIds = ['deepseek', 'openai', 'custom'] as const
+export type AiCloudProviderId = typeof aiCloudProviderIds[number]
+
+export const aiReasoningEfforts = ['none', 'low', 'medium', 'high', 'max'] as const
+export type AiReasoningEffort = typeof aiReasoningEfforts[number]
+
+export interface AdminAiProviderConfig {
+  id: AiCloudProviderId
+  label: string
+  enabled: boolean
+  baseUrl: string
+  apiKeyConfigured: boolean
+}
+
+export const adminAiProviderUpdateSchema = z.strictObject({
+  id: z.enum(aiCloudProviderIds),
+  label: z.string().trim().min(1).max(64).optional(),
+  enabled: z.boolean().optional(),
+  baseUrl: z.string().trim().max(256).optional(),
+  apiKey: z.string().max(512).optional()
+})
+export type AdminAiProviderUpdate = z.infer<typeof adminAiProviderUpdateSchema>
+
+export const aiCloudModelOptionSchema = z.strictObject({
+  id: z.string().trim().min(1).max(128).refine(v => !v.includes('\0'), '模型 ID 不能包含空字符'),
+  label: z.string().trim().min(1).max(64).refine(v => !v.includes('\0'), '模型名称不能包含空字符'),
+  description: z.string().trim().max(160).optional(),
+  provider: z.enum(aiCloudProviderIds),
+  enabled: z.boolean(),
+  isDefault: z.boolean().optional(),
+  inputPricePerMillion: z.number().min(0).max(10_000),
+  cacheHitPricePerMillion: z.number().min(0).max(10_000),
+  outputPricePerMillion: z.number().min(0).max(10_000),
+  offPeakDiscount: z.boolean().optional(),
+  supportsReasoning: z.boolean().optional(),
+  reasoningLevels: z.array(z.enum(aiReasoningEfforts)).min(1).max(5).optional(),
+  defaultReasoningEffort: z.enum(aiReasoningEfforts).optional()
+})
+export type AiCloudModelOption = z.infer<typeof aiCloudModelOptionSchema>
+
+export const DEFAULT_AI_PROVIDERS: readonly AdminAiProviderConfig[] = [
+  { id: 'deepseek', label: 'DeepSeek', enabled: true, baseUrl: 'https://api.deepseek.com/v1', apiKeyConfigured: false },
+  { id: 'openai', label: 'OpenAI', enabled: false, baseUrl: 'https://api.openai.com/v1', apiKeyConfigured: false },
+  { id: 'custom', label: '自定义中转', enabled: false, baseUrl: '', apiKeyConfigured: false }
+] as const
+
+export const OFFICIAL_MODEL_PRICING: Record<string, Record<AiBillingCurrency, {
+  inputPricePerMillion: number
+  cacheHitPricePerMillion: number
+  outputPricePerMillion: number
+}>> = {
+  'deepseek-flash': {
+    CNY: { inputPricePerMillion: 2, cacheHitPricePerMillion: 0.04, outputPricePerMillion: 8 },
+    USD: { inputPricePerMillion: 0.3, cacheHitPricePerMillion: 0.006, outputPricePerMillion: 1.2 }
+  },
+  'deepseek-v4-pro': {
+    CNY: { inputPricePerMillion: 9, cacheHitPricePerMillion: 0.3, outputPricePerMillion: 27 },
+    USD: { inputPricePerMillion: 1.32, cacheHitPricePerMillion: 0.044, outputPricePerMillion: 3.96 }
+  },
+  'gpt-6-luna': {
+    CNY: { inputPricePerMillion: 0.72, cacheHitPricePerMillion: 0.072, outputPricePerMillion: 3.6 },
+    USD: { inputPricePerMillion: 0.1, cacheHitPricePerMillion: 0.01, outputPricePerMillion: 0.5 }
+  },
+  'gpt-6.1-terra': {
+    CNY: { inputPricePerMillion: 7.2, cacheHitPricePerMillion: 0.36, outputPricePerMillion: 36 },
+    USD: { inputPricePerMillion: 1, cacheHitPricePerMillion: 0.05, outputPricePerMillion: 5 }
+  },
+  'gpt-6.2-sol': {
+    CNY: { inputPricePerMillion: 14.4, cacheHitPricePerMillion: 0.72, outputPricePerMillion: 72 },
+    USD: { inputPricePerMillion: 2, cacheHitPricePerMillion: 0.1, outputPricePerMillion: 10 }
+  }
+}
+
+export const DEFAULT_AI_MODEL_CATALOG: readonly AiCloudModelOption[] = [
+  {
+    id: 'deepseek-flash',
+    label: 'DeepSeek Flash',
+    description: '极速轻量，日常写作、知识检索与整理主力',
+    provider: 'deepseek',
+    enabled: true,
+    isDefault: true,
+    ...OFFICIAL_MODEL_PRICING['deepseek-flash']!.CNY,
+    offPeakDiscount: true,
+    supportsReasoning: true,
+    reasoningLevels: ['none', 'low', 'high', 'max'],
+    defaultReasoningEffort: 'low'
+  },
+  {
+    id: 'deepseek-v4-pro',
+    label: 'DeepSeek V4 Pro',
+    description: '旗舰深度推理，适合复杂规划与跨文档综合分析',
+    provider: 'deepseek',
+    enabled: true,
+    ...OFFICIAL_MODEL_PRICING['deepseek-v4-pro']!.CNY,
+    offPeakDiscount: true,
+    supportsReasoning: true,
+    reasoningLevels: ['none', 'low', 'high', 'max'],
+    defaultReasoningEffort: 'high'
+  },
+  {
+    id: 'gpt-6-luna',
+    label: 'GPT-6 Luna',
+    description: 'OpenAI 轻量高速模型，适合快速润色与对话',
+    provider: 'openai',
+    enabled: false,
+    ...OFFICIAL_MODEL_PRICING['gpt-6-luna']!.CNY,
+    offPeakDiscount: false,
+    supportsReasoning: true,
+    reasoningLevels: ['none', 'low', 'medium', 'high'],
+    defaultReasoningEffort: 'low'
+  },
+  {
+    id: 'gpt-6.1-terra',
+    label: 'GPT-6.1 Terra',
+    description: 'OpenAI 均衡主力模型，兼顾速度与推理质量',
+    provider: 'openai',
+    enabled: false,
+    ...OFFICIAL_MODEL_PRICING['gpt-6.1-terra']!.CNY,
+    offPeakDiscount: false,
+    supportsReasoning: true,
+    reasoningLevels: ['none', 'low', 'medium', 'high'],
+    defaultReasoningEffort: 'medium'
+  },
+  {
+    id: 'gpt-6.2-sol',
+    label: 'GPT-6.2 Sol',
+    description: 'OpenAI 深度推理模型，适合高难度分析与规划',
+    provider: 'openai',
+    enabled: false,
+    ...OFFICIAL_MODEL_PRICING['gpt-6.2-sol']!.CNY,
+    offPeakDiscount: false,
+    supportsReasoning: true,
+    reasoningLevels: ['low', 'medium', 'high'],
+    defaultReasoningEffort: 'high'
+  }
+] as const
 
 export const syncEntityTypes = [
   'document',
@@ -256,6 +393,8 @@ export interface AdminRuntimeConfig {
   aiCacheHitPricePerMillion?: number
   aiOutputPricePerMillionCny?: number
   aiMaxStepsPerRun?: number
+  aiProviders?: AdminAiProviderConfig[]
+  aiModels?: AiCloudModelOption[]
 }
 
 export const adminUpdateRuntimeConfigSchema = z.strictObject({
@@ -274,7 +413,9 @@ export const adminUpdateRuntimeConfigSchema = z.strictObject({
   aiInputPricePerMillionCny: z.number().min(0).max(10_000).optional(),
   aiCacheHitPricePerMillion: z.number().min(0).max(10_000).optional(),
   aiOutputPricePerMillionCny: z.number().min(0).max(10_000).optional(),
-  aiMaxStepsPerRun: z.int().min(1).max(30).optional()
+  aiMaxStepsPerRun: z.int().min(1).max(30).optional(),
+  aiProviders: z.array(adminAiProviderUpdateSchema).max(6).optional(),
+  aiModels: z.array(aiCloudModelOptionSchema).max(30).optional()
 })
 
 export interface AdminTopAiConsumer {

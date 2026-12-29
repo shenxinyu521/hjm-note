@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  Check, ChevronDown, ChevronRight, Cpu, Gauge, Maximize2, Minimize2, Orbit, Pencil, Plus, Search, Trash2, X
+  Brain, Check, ChevronDown, ChevronRight, Cpu, Gauge, Maximize2, Minimize2, Orbit, Pencil, Plus, Search, Settings2, Trash2, X
 } from 'lucide-react'
 import type { AgentSessionSummary } from '../../../../shared/contracts/agent'
-import type { AiCloudQuota } from '../../../../shared/contracts/ai'
+import type { AiCloudModelOption, AiCloudQuota, AiReasoningEffort } from '../../../../shared/contracts/ai'
 import { errorText } from './AgentSessions'
 import { Button, compactCount, composing, IconButton, useAgentMotion } from './ui'
 
@@ -14,6 +14,10 @@ interface HeaderProps {
   wide: boolean
   providerLabel: string
   quota: AiCloudQuota | null
+  selectedModel?: string
+  selectedReasoningEffort?: AiReasoningEffort
+  onSelectModel?: (modelId: string) => void
+  onSelectReasoningEffort?: (effort: AiReasoningEffort) => void
   onOpenSettings?: () => void
   onResize: () => void
   onClose: () => void
@@ -24,12 +28,27 @@ interface HeaderProps {
   loading: boolean
 }
 
+const effortMeta: Record<AiReasoningEffort, { label: string; hint: string }> = {
+  none: { label: '关闭', hint: '直接回复，不展开深度思考' },
+  low: { label: '低', hint: '轻量思考，响应快、开销省' },
+  medium: { label: '中', hint: '速度与推理质量均衡' },
+  high: { label: '高', hint: '深度多步推理，适合复杂分析' },
+  max: { label: '极致', hint: '最大思考预算，适合长链路规划' }
+}
+
+const defaultEffortLevels: AiReasoningEffort[] = ['none', 'low', 'medium', 'high']
+
 function formatMoney(value: number, currency?: 'CNY' | 'USD') {
   const symbol = currency === 'USD' ? '$' : '¥'
   if (!Number.isFinite(value) || value <= 0) return symbol + '0.00'
   if (value < 0.0001) return '<' + symbol + '0.0001'
   const digits = value < 0.01 ? 4 : 2
   return symbol + value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+function priceHint(model: AiCloudModelOption, currency?: 'CNY' | 'USD') {
+  const sym = currency === 'USD' ? '$' : '¥'
+  return `${sym}${model.inputPricePerMillion}/M · 缓存 ${sym}${model.cacheHitPricePerMillion}/M · 输出 ${sym}${model.outputPricePerMillion}/M`
 }
 
 function Quota({ quota }: { quota: AiCloudQuota | null }) {
@@ -153,15 +172,33 @@ function History({ sessions, current, onSelect, onCreate, onRename, onDelete, lo
 }
 
 export function SessionHeader(props: HeaderProps) {
-  const { wide, current, onCreate, onClose, onResize, onOpenSettings, providerLabel, quota } = props
-  const [open, setOpen] = useState(false)
+  const {
+    wide, current, onCreate, onClose, onResize, onOpenSettings, providerLabel, quota,
+    selectedModel, selectedReasoningEffort, onSelectModel, onSelectReasoningEffort
+  } = props
+  const { entrance, visible, snappy } = useAgentMotion()
+  const [openMenu, setOpenMenu] = useState<'history' | 'model' | 'effort' | null>(null)
   const id = useId()
-  const menu = useRef<HTMLDivElement>(null)
+  const headerRef = useRef<HTMLElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+
+  const models = quota?.models ?? []
+  const activeModel = models.find(m => m.id === selectedModel)
+    ?? models.find(m => m.isDefault)
+    ?? models[0]
+  const canPickModel = models.length > 0 && Boolean(onSelectModel)
+  const supportsReasoning = activeModel ? activeModel.supportsReasoning !== false : Boolean(onSelectReasoningEffort)
+  const effortLevels = activeModel?.reasoningLevels?.length ? activeModel.reasoningLevels : defaultEffortLevels
+  const activeEffort: AiReasoningEffort = selectedReasoningEffort && effortLevels.includes(selectedReasoningEffort)
+    ? selectedReasoningEffort
+    : (activeModel?.defaultReasoningEffort && effortLevels.includes(activeModel.defaultReasoningEffort)
+      ? activeModel.defaultReasoningEffort
+      : effortLevels[0] ?? 'low')
+
   useEffect(() => {
-    if (!open) return
+    if (!openMenu) return
     const outside = (event: Event) => {
-      if (event.target instanceof Node && !menu.current?.contains(event.target)) setOpen(false)
+      if (event.target instanceof Node && !headerRef.current?.contains(event.target)) setOpenMenu(null)
     }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('focusin', outside)
@@ -169,18 +206,20 @@ export function SessionHeader(props: HeaderProps) {
       document.removeEventListener('pointerdown', outside)
       document.removeEventListener('focusin', outside)
     }
-  }, [open])
-  return <header className="ag-header">
+  }, [openMenu])
+
+  return <header className="ag-header" ref={headerRef}>
     <div className="ag-row">
       <h2 className="ag-row"><Orbit size={17} />HJM·Agent</h2>
-      <div className="ag-grow" ref={menu}>
+      <div className="ag-grow">
         <Button ref={trigger} className="ag-history-trigger" aria-label="切换会话" aria-haspopup="dialog"
-          aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+          aria-expanded={openMenu === 'history'} aria-controls={openMenu === 'history' ? id : undefined}
+          onClick={() => setOpenMenu(openMenu === 'history' ? null : 'history')}>
           {current?.hasPendingInterrupt && <span className="ag-dot" />}
           <span className="ag-clip">{current?.title || '新会话'}</span><ChevronDown size={13} />
         </Button>
         <AnimatePresence>
-          {open && <History {...props} id={id} close={() => { setOpen(false); trigger.current?.focus() }} />}
+          {openMenu === 'history' && <History {...props} id={id} close={() => { setOpenMenu(null); trigger.current?.focus() }} />}
         </AnimatePresence>
       </div>
       <IconButton label="新建会话" onClick={onCreate} disabled={props.loading}><Plus size={17} /></IconButton>
@@ -189,12 +228,82 @@ export function SessionHeader(props: HeaderProps) {
       </IconButton>
       <IconButton label="关闭工作台" title="关闭工作台 (Esc)" onClick={onClose}><X size={16} /></IconButton>
     </div>
+
     <div className="ag-row ag-provider">
-      <Button className="ag-model" title={providerLabel} aria-label={'AI 设置 · ' + providerLabel}
+      {canPickModel ? <div className="ag-picker-wrap">
+        <Button className="ag-model" data-testid="agent-model-trigger" aria-haspopup="listbox"
+          aria-expanded={openMenu === 'model'}
+          aria-label={'选择模型 · ' + (activeModel?.label ?? providerLabel)}
+          title={activeModel ? `${activeModel.label} (${activeModel.id}) · ${priceHint(activeModel, quota?.currency)}` : providerLabel}
+          onClick={() => setOpenMenu(openMenu === 'model' ? null : 'model')}>
+          <Cpu size={12} /><span className="ag-clip">{activeModel?.label ?? providerLabel}</span>
+          <ChevronDown size={11} />
+        </Button>
+        <AnimatePresence>
+          {openMenu === 'model' && <motion.div className="ag-pop ag-model-menu" role="listbox" aria-label="选择云端模型"
+            initial={entrance} animate={visible} exit={{ opacity: 0 }} transition={snappy}
+            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setOpenMenu(null) } }}>
+            {models.map(item => {
+              const selected = item.id === activeModel?.id
+              return <button key={item.id} type="button" role="option" aria-selected={selected}
+                className="ag-menu-item"
+                onClick={() => {
+                  onSelectModel?.(item.id)
+                  setOpenMenu(null)
+                }}>
+                <span className="ag-menu-item-head">
+                  <strong>{item.label}</strong>
+                  {item.offPeakDiscount && <span className="ag-tag ag-mini-tag">空闲5折</span>}
+                  {selected && <Check size={13} className="ag-end ag-selected-check" />}
+                </span>
+                {item.description && <span className="ag-meta ag-clip">{item.description}</span>}
+                <span className="ag-meta ag-price-line">{priceHint(item, quota?.currency)}</span>
+              </button>
+            })}
+            {onOpenSettings && <button type="button" className="ag-menu-footer"
+              onClick={() => { setOpenMenu(null); onOpenSettings() }}>
+              <Settings2 size={12} />AI 偏好设置…
+            </button>}
+          </motion.div>}
+        </AnimatePresence>
+      </div> : <Button className="ag-model" title={providerLabel} aria-label={'AI 设置 · ' + providerLabel}
         disabled={!onOpenSettings} onClick={onOpenSettings}>
         <Cpu size={12} /><span className="ag-clip">{providerLabel}</span>
         {onOpenSettings && <ChevronRight size={11} />}
-      </Button>
+      </Button>}
+
+      {supportsReasoning && onSelectReasoningEffort && <div className="ag-picker-wrap">
+        <Button className="ag-model ag-effort-btn" data-testid="agent-effort-trigger" aria-haspopup="listbox"
+          aria-expanded={openMenu === 'effort'}
+          aria-label={'推理等级 · ' + effortMeta[activeEffort].label}
+          title={`当前推理等级：${effortMeta[activeEffort].label}（${effortMeta[activeEffort].hint}）`}
+          onClick={() => setOpenMenu(openMenu === 'effort' ? null : 'effort')}>
+          <Brain size={12} /><span>推理 · {effortMeta[activeEffort].label}</span>
+          <ChevronDown size={11} />
+        </Button>
+        <AnimatePresence>
+          {openMenu === 'effort' && <motion.div className="ag-pop ag-effort-menu" role="listbox" aria-label="选择推理等级"
+            initial={entrance} animate={visible} exit={{ opacity: 0 }} transition={snappy}
+            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setOpenMenu(null) } }}>
+            {effortLevels.map(level => {
+              const selected = level === activeEffort
+              return <button key={level} type="button" role="option" aria-selected={selected}
+                className="ag-menu-item"
+                onClick={() => {
+                  onSelectReasoningEffort(level)
+                  setOpenMenu(null)
+                }}>
+                <span className="ag-menu-item-head">
+                  <strong>{effortMeta[level].label}</strong>
+                  {selected && <Check size={13} className="ag-end ag-selected-check" />}
+                </span>
+                <span className="ag-meta">{effortMeta[level].hint}</span>
+              </button>
+            })}
+          </motion.div>}
+        </AnimatePresence>
+      </div>}
+
       <Quota quota={quota} />
     </div>
   </header>

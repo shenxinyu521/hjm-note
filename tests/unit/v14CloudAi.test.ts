@@ -128,6 +128,8 @@ describe('cloud.db v2 migration and configuration', () => {
       ALTER TABLE runtime_config DROP COLUMN ai_max_steps_per_run;
       ALTER TABLE runtime_config DROP COLUMN ai_billing_currency;
       ALTER TABLE runtime_config DROP COLUMN ai_default_credit_balance_micros;
+      ALTER TABLE runtime_config DROP COLUMN ai_providers_json;
+      ALTER TABLE runtime_config DROP COLUMN ai_models_json;
       ALTER TABLE ai_usage_daily DROP COLUMN input_tokens;
       ALTER TABLE ai_usage_daily DROP COLUMN cached_input_tokens;
       ALTER TABLE ai_usage_daily DROP COLUMN output_tokens;
@@ -136,7 +138,7 @@ describe('cloud.db v2 migration and configuration', () => {
       ALTER TABLE ai_usage_daily DROP COLUMN estimated_cost_cny;
       PRAGMA user_version = 1;`)
     const migrated = start({ env: { AI_UPSTREAM_API_KEY: 'new-key', AI_DEFAULT_DAILY_TOKEN_QUOTA: '120000', AI_DEFAULT_CREDIT_BALANCE: '8' } })
-    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
+    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
     expect(migrated.prepare('SELECT ai_key_encrypted FROM runtime_config').get()).toEqual(savedKey)
     expect(await quota(admin)).toMatchObject({
       usedToday: 3, dailyTokenLimit: 100000, bonusTokens: 0, unlimited: false, usedTokensToday: 0,
@@ -159,7 +161,7 @@ describe('cloud.db v2 migration and configuration', () => {
     const again = start()
     expect(again.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok')
     expect(again.prepare('PRAGMA foreign_key_check').all()).toEqual([])
-    expect(again.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
+    expect(again.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
     expect(again.prepare('PRAGMA index_list(ai_usage_ledger)').all().map(row => row.name))
       .toEqual(expect.arrayContaining(['ai_ledger_by_user_day', 'ai_ledger_by_run']))
     expect(again.prepare('SELECT * FROM ai_usage_ledger').all()).toEqual(ledger)
@@ -171,7 +173,7 @@ describe('cloud.db v2 migration and configuration', () => {
     expect(() => again.exec('UPDATE users SET ai_credit_balance_micros = -1')).toThrow()
     expect(() => again.exec('UPDATE ai_usage_daily SET input_tokens = -1')).toThrow()
     expect(() => again.exec('UPDATE ai_usage_daily SET cached_input_tokens = -1')).toThrow()
-    again.exec('PRAGMA user_version = 4')
+    again.exec('PRAGMA user_version = 5')
     expect(() => start()).toThrow(/不兼容/)
   })
 
@@ -190,10 +192,11 @@ describe('cloud.db v2 migration and configuration', () => {
     expect(await read(request('/admin/config', admin))).toMatchObject({
       aiBillingCurrency: 'CNY', aiDefaultCreditBalance: 5,
       aiDefaultDailyTokenQuota: 100000, aiOutputTokenWeight: 1, aiInputPricePerMillionCny: 2,
-      aiCacheHitPricePerMillion: 0.2, aiOutputPricePerMillionCny: 8, aiMaxStepsPerRun: 12
+      aiCacheHitPricePerMillion: 0.04, aiOutputPricePerMillionCny: 8, aiMaxStepsPerRun: 12
     })
-    expect(await quota(admin)).toEqual({
-      enabled: true, model: 'cloud-model', currency: 'CNY', creditBalance: 5, creditSpentToday: 0, creditSpentTotal: 0,
+    expect(await quota(admin)).toMatchObject({
+      enabled: true, model: 'cloud-model', defaultModel: 'cloud-model',
+      currency: 'CNY', creditBalance: 5, creditSpentToday: 0, creditSpentTotal: 0,
       dailyLimit: 15, usedToday: 0, dailyTokenLimit: 100000,
       usedTokensToday: 0, inputTokensToday: 0, cachedInputTokensToday: 0, outputTokensToday: 0, bonusTokens: 0,
       unlimited: false, outputTokenWeight: 1, maxStepsPerRun: 12, estimatedCostCnyToday: 0
@@ -422,40 +425,135 @@ describe('Atomic quota and run accounting', () => {
     const db = start({ fetchImpl })
     const admin = await register()
     const user = await register('cache@example.com')
-    // Default CNY prices: input 2, cache-hit 0.2, output 8 -> (4K*2 + 6K*0.2 + 2K*8)/1e6 = 0.0252
+    // Default CNY prices: input 2, cache-hit 0.04, output 8 -> (4K*2 + 6K*0.04 + 2K*8)/1e6 = 0.02424
     const first = await generate(user)
     expect(first.usage).toEqual({
       inputTokens: 10_000, cachedInputTokens: 6_000, outputTokens: 2_000, totalTokens: 12_000,
-      billedTokens: 12_000, cost: 0.0252, currency: 'CNY', estimated: false
+      billedTokens: 12_000, cost: 0.02424, currency: 'CNY', estimated: false
     })
     expect(first.quota).toMatchObject({
-      currency: 'CNY', creditBalance: 4.9748, creditSpentToday: 0.0252, creditSpentTotal: 0.0252,
+      currency: 'CNY', creditBalance: 4.97576, creditSpentToday: 0.02424, creditSpentTotal: 0.02424,
       cachedInputTokensToday: 6_000
     })
-    // Switch to USD and set balance to $0.01; next call costs (2K*2 + 8K*0.2 + 2K*8)/1e6 = $0.0216 -> clamps balance to 0
+    // Switch to USD and set balance to $0.01; next call costs (2K*2 + 8K*0.04 + 2K*8)/1e6 = $0.02032 -> clamps balance to 0
     await configure(admin, { aiBillingCurrency: 'USD' })
     await edit(admin, user, { aiCreditBalance: 0.01 })
     const second = await generate(user)
-    expect(second.usage).toMatchObject({ cachedInputTokens: 8_000, cost: 0.0216, currency: 'USD' })
+    expect(second.usage).toMatchObject({ cachedInputTokens: 8_000, cost: 0.02032, currency: 'USD' })
     expect(second.quota).toMatchObject({
-      currency: 'USD', creditBalance: 0, creditSpentToday: 0.0468, creditSpentTotal: 0.0468,
+      currency: 'USD', creditBalance: 0, creditSpentToday: 0.04456, creditSpentTotal: 0.04456,
       cachedInputTokensToday: 14_000
     })
     expect(await read(chat(user), 429)).toMatchObject({ error: '云端 AI 余额不足，请联系管理员充值或切换自带 API Key' })
-    // Recharge +$5 and enable unlimited -> third call caches clamped to inputTokens (10K): (0*2 + 10K*0.2 + 2K*8)/1e6 = $0.018
+    // Recharge +$5 and enable unlimited -> third call caches clamped to inputTokens (10K): (0*2 + 10K*0.04 + 2K*8)/1e6 = $0.0164
     expect(await edit(admin, user, { aiCreditBalanceDelta: 5, aiUnlimited: true })).toMatchObject({
       aiBillingCurrency: 'USD', aiCreditBalance: 5, aiUnlimited: true
     })
     const third = await generate(user)
-    expect(third.usage).toMatchObject({ cachedInputTokens: 10_000, cost: 0.018, currency: 'USD' })
-    expect(third.quota).toMatchObject({ creditBalance: 5, creditSpentTotal: 0.0648, cachedInputTokensToday: 24_000 })
+    expect(third.usage).toMatchObject({ cachedInputTokens: 10_000, cost: 0.0164, currency: 'USD' })
+    expect(third.quota).toMatchObject({ creditBalance: 5, creditSpentTotal: 0.06096, cachedInputTokensToday: 24_000 })
     expect(db.prepare('SELECT cached_input_tokens, estimated_cost_cny FROM ai_usage_ledger ORDER BY rowid').all()).toEqual([
-      { cached_input_tokens: 6_000, estimated_cost_cny: 0.0252 },
-      { cached_input_tokens: 8_000, estimated_cost_cny: 0.0216 },
-      { cached_input_tokens: 10_000, estimated_cost_cny: 0.018 }
+      { cached_input_tokens: 6_000, estimated_cost_cny: 0.02424 },
+      { cached_input_tokens: 8_000, estimated_cost_cny: 0.02032 },
+      { cached_input_tokens: 10_000, estimated_cost_cny: 0.0164 }
     ])
     const logs = await read<AdminAuditEntry[]>(request('/admin/audit', admin))
     expect(logs.map(log => log.detail).join('\n')).toContain('+$5.00')
+  })
+
+  it('routes multi-provider curated models with per-model pricing, DeepSeek off-peak discount, and reasoning effort + trace', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      // 1. DeepSeek Flash (peak hour) with reasoningEffort: 'high' + reasoning_content stream
+      .mockResolvedValueOnce(new Response(
+        frame({ choices: [{ delta: { reasoning_content: '先分析知识库结构' } }] }) +
+        delta('Flash 结论') +
+        frame({ choices: [], usage: { prompt_tokens: 10_000, completion_tokens: 2_000, prompt_cache_hit_tokens: 5_000 } }) + done
+      ))
+      // 2. DeepSeek V4 Pro (off-peak 50% discount) with reasoningEffort: 'none'
+      .mockResolvedValueOnce(new Response(
+        delta('Pro 结论') +
+        frame({ choices: [], usage: { prompt_tokens: 10_000, completion_tokens: 2_000, prompt_cache_hit_tokens: 5_000 } }) + done
+      ))
+      // 3. OpenAI GPT-6.1 Terra (no off-peak discount) with reasoningEffort: 'medium'
+      .mockResolvedValueOnce(new Response(
+        delta('OpenAI 结论') +
+        frame({ choices: [], usage: { prompt_tokens: 10_000, completion_tokens: 2_000, prompt_tokens_details: { cached_tokens: 5_000 } } }) + done
+      ))
+    // Monday 2026-12-28 11:59 Beijing time (03:59 UTC) -> DeepSeek PEAK hour
+    time = Date.parse('2026-12-28T03:59:00Z')
+    start({ fetchImpl })
+    const admin = await register()
+    const user = await register('multi@example.com')
+    await configure(admin, {
+      aiProviders: [
+        { id: 'deepseek', enabled: true, baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-ds-live' },
+        { id: 'openai', enabled: true, baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-oai-live' },
+        { id: 'custom', enabled: false, baseUrl: '' }
+      ],
+      aiModels: [
+        {
+          id: 'deepseek-flash', label: 'DeepSeek Flash', provider: 'deepseek', enabled: true, isDefault: true,
+          inputPricePerMillion: 2, cacheHitPricePerMillion: 0.04, outputPricePerMillion: 8,
+          offPeakDiscount: true, supportsReasoning: true, reasoningLevels: ['none', 'low', 'high', 'max'], defaultReasoningEffort: 'low'
+        },
+        {
+          id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', provider: 'deepseek', enabled: true,
+          inputPricePerMillion: 9, cacheHitPricePerMillion: 0.3, outputPricePerMillion: 27,
+          offPeakDiscount: true, supportsReasoning: true, reasoningLevels: ['none', 'low', 'high', 'max'], defaultReasoningEffort: 'high'
+        },
+        {
+          id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', provider: 'openai', enabled: true,
+          inputPricePerMillion: 7.2, cacheHitPricePerMillion: 0.36, outputPricePerMillion: 36,
+          offPeakDiscount: false, supportsReasoning: true, reasoningLevels: ['none', 'low', 'medium', 'high'], defaultReasoningEffort: 'medium'
+        },
+        {
+          id: 'disabled-model', label: 'Disabled', provider: 'openai', enabled: false,
+          inputPricePerMillion: 1, cacheHitPricePerMillion: 0.1, outputPricePerMillion: 2
+        }
+      ]
+    })
+    const q = await quota(user)
+    expect(q.models?.map(m => m.id)).toEqual(['deepseek-flash', 'deepseek-v4-pro', 'gpt-6.1-terra'])
+    // Reject disabled/unlisted model before spending quota
+    expect((await chat(user, { model: 'disabled-model' })).status).toBe(400)
+    expect((await chat(user, { model: 'unlisted-expensive-model' })).status).toBe(400)
+
+    // 1. DeepSeek Flash (peak): (5K*2 + 5K*0.04 + 2K*8)/1e6 = 0.0262; streams reasoningDelta + omits temperature
+    const dsFrames = await frames(chat(user, {
+      model: 'deepseek-flash', reasoningEffort: 'high', temperature: 0.7,
+      messages: [
+        { role: 'user', content: '查文档' },
+        { role: 'assistant', content: null, reasoning_content: '上一步思考', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'search', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'c1', name: 'search', content: 'ok' }
+      ]
+    }))
+    expect(dsFrames[0]).toEqual({ reasoningDelta: '先分析知识库结构' })
+    expect(dsFrames.at(-1)).toMatchObject({ done: true, usage: { cost: 0.0262 } })
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://api.deepseek.com/v1/chat/completions')
+    expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get('authorization')).toBe('Bearer sk-ds-live')
+    const dsBody = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))
+    expect(dsBody.thinking).toEqual({ type: 'enabled' })
+    expect(dsBody.reasoning_effort).toBe('high')
+    expect(dsBody.temperature).toBeUndefined()
+    expect(dsBody.messages[1].reasoning_content).toBe('上一步思考')
+
+    // 2. Move clock 2 minutes to 12:01 Beijing time (04:01 UTC) -> DeepSeek OFF-PEAK (50% off!)
+    // Pro full: (5K*9 + 5K*0.3 + 2K*27)/1e6 = 0.1005 -> 50% off = 0.05025
+    time = Date.parse('2026-12-28T04:01:00Z')
+    const proRes = await generate(user, { model: 'deepseek-v4-pro', reasoningEffort: 'none', temperature: 0.5 })
+    expect(proRes.usage.cost).toBe(0.05025)
+    const proBody = JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body))
+    expect(proBody.thinking).toEqual({ type: 'disabled' })
+    expect(proBody.temperature).toBe(0.5)
+
+    // 3. OpenAI GPT-6.1 Terra (off-peak flag false -> full price: (5K*7.2 + 5K*0.36 + 2K*36)/1e6 = 0.1098)
+    const oaiRes = await generate(user, { model: 'gpt-6.1-terra', reasoningEffort: 'medium', temperature: 0.4 })
+    expect(oaiRes.usage.cost).toBe(0.1098)
+    expect(fetchImpl.mock.calls[2]?.[0]).toBe('https://api.openai.com/v1/chat/completions')
+    expect(new Headers(fetchImpl.mock.calls[2]?.[1]?.headers).get('authorization')).toBe('Bearer sk-oai-live')
+    const oaiBody = JSON.parse(String(fetchImpl.mock.calls[2]?.[1]?.body))
+    expect(oaiBody.reasoning_effort).toBe('medium')
+    expect(oaiBody.temperature).toBeUndefined()
   })
 
   it('spends the daily allowance before bonus in unpriced token mode, clamps overflow, and meters unlimited calls without touching bonus', async () => {

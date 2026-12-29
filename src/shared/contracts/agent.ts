@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import {
+  aiReasoningEfforts,
   aiRequestIdSchema,
   mcpServerConfigSchema,
   type AiCloudQuota,
   type AiLocalUsageStats,
+  type AiReasoningEffort,
   type AiTokenUsage,
   type McpServerConfig,
   type McpServerStatus,
@@ -262,6 +264,9 @@ export interface AgentMessage {
   sessionId: string
   role: 'user' | 'assistant'
   content: string
+  reasoning?: string
+  model?: string
+  reasoningEffort?: AiReasoningEffort
   mode?: AgentMode
   contexts?: AgentContextRef[]
   images?: AgentImageAttachment[]
@@ -372,6 +377,8 @@ export const agentSendInputSchema = z.strictObject({
   runId: aiRequestIdSchema,
   prompt: safeText(12_000).pipe(z.string().trim().min(1, '请输入给 Agent 的指令')),
   mode: z.enum(agentModes).default('agent'),
+  model: safeText(128).optional(),
+  reasoningEffort: z.enum(aiReasoningEfforts).optional(),
   contexts: z.array(agentContextRefSchema).max(16).optional(),
   images: z.array(agentImageAttachmentSchema).max(4).optional(),
   activeDocId: z.uuidv7().nullable().optional(),
@@ -405,6 +412,7 @@ export type SaveAgentSkillInput = z.input<typeof saveAgentSkillSchema>
 export type AgentStreamEvent =
   | { sessionId: string; runId: string; type: 'status'; status: AgentRunStatus }
   | { sessionId: string; runId: string; type: 'step'; step: AgentToolStep }
+  | { sessionId: string; runId: string; type: 'reasoning_delta'; delta: string }
   | { sessionId: string; runId: string; type: 'delta'; delta: string }
   | { sessionId: string; runId: string; type: 'citations'; citations: VaultCitation[] }
   | { sessionId: string; runId: string; type: 'plan_interrupt'; proposal: AgentPlanProposal }

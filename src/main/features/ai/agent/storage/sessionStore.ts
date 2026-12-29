@@ -22,7 +22,8 @@ const schema = `
   CREATE TABLE IF NOT EXISTS agent_messages (
     ${entityColumns}, session_id TEXT NOT NULL REFERENCES agent_sessions(id), run_id TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('user','assistant')), content TEXT NOT NULL, mode TEXT NOT NULL,
-    status TEXT NOT NULL, error TEXT, contexts_json TEXT, images_json TEXT, steps_json TEXT,
+    status TEXT NOT NULL, error TEXT, reasoning TEXT, model TEXT, reasoning_effort TEXT,
+    contexts_json TEXT, images_json TEXT, steps_json TEXT,
     citations_json TEXT, plan_json TEXT, proposal_json TEXT, execution_json TEXT, usage_json TEXT,
     UNIQUE (session_id, run_id, role)
   ) STRICT;
@@ -62,7 +63,12 @@ function parse<T>(value: SQLOutputValue | undefined): T | undefined {
 function message(row: Row): AgentMessage {
   return {
     id: String(row.id), sessionId: String(row.session_id), role: row.role as AgentMessage['role'],
-    content: String(row.content), mode: row.mode as AgentMode, status: row.status as AgentMessage['status'],
+    content: String(row.content),
+    ...(typeof row.reasoning === 'string' && row.reasoning ? { reasoning: row.reasoning } : {}),
+    ...(typeof row.model === 'string' && row.model ? { model: row.model } : {}),
+    ...(typeof row.reasoning_effort === 'string' && row.reasoning_effort
+      ? { reasoningEffort: row.reasoning_effort as AgentMessage['reasoningEffort'] } : {}),
+    mode: row.mode as AgentMode, status: row.status as AgentMessage['status'],
     contexts: parse(row.contexts_json), images: parse(row.images_json), steps: parse(row.steps_json),
     citations: parse(row.citations_json), planProposal: parse(row.plan_json), writeProposal: parse(row.proposal_json),
     executionResult: parse(row.execution_json), usage: parse(row.usage_json), error: row.error as string | null,
@@ -83,7 +89,16 @@ export class AgentSessionStore {
   constructor(vaultRoot: string) {
     this.db = openAgentDatabase(vaultRoot)
     try {
-      transaction(this.db, () => this.db.exec(schema))
+      transaction(this.db, () => {
+        this.db.exec(schema)
+        const existing = new Set(
+          this.db.prepare('PRAGMA table_info(agent_messages)').all().map(row => String(row.name))
+        )
+        for (const col of ['reasoning TEXT', 'model TEXT', 'reasoning_effort TEXT']) {
+          const name = col.split(' ', 1)[0]!
+          if (!existing.has(name)) this.db.exec(`ALTER TABLE agent_messages ADD COLUMN ${col}`)
+        }
+      })
       this.checkpointer = new SqliteCheckpointSaver(this.db)
     } catch (error) {
       this.close()
@@ -173,11 +188,12 @@ export class AgentSessionStore {
       // for the current turn so old tool results do not grow quadratically.
       this.checkpointer.clearThread(session.id)
       const insert = this.db.prepare(`INSERT INTO agent_messages
-        (id, created_at, updated_at, session_id, run_id, role, content, mode, status, contexts_json, images_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        (id, created_at, updated_at, session_id, run_id, role, content, mode, status, model, reasoning_effort, contexts_json, images_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       for (const item of [user, assistant]) {
         insert.run(item.id, item.createdAt, item.updatedAt, session.id, runId, item.role, item.content,
-          item.mode ?? session.mode, item.status, json(item.contexts), json(item.images))
+          item.mode ?? session.mode, item.status, item.model ?? null, item.reasoningEffort ?? null,
+          json(item.contexts), json(item.images))
       }
       const title = session.title === '新会话' && !session.messageCount
         ? user.content.replace(/\s+/g, ' ').slice(0, 60).toWellFormed() : session.title
@@ -203,10 +219,12 @@ export class AgentSessionStore {
       const previous = this.db.prepare("SELECT json_extract(usage_json, '$.totalTokens') tokens FROM agent_messages WHERE id = ?")
         .get(item.id)
       const change = (item.usage?.totalTokens ?? 0) - Number(previous?.tokens ?? 0)
-      const result = this.db.prepare(`UPDATE agent_messages SET content = ?, status = ?, error = ?, steps_json = ?,
+      const result = this.db.prepare(`UPDATE agent_messages SET content = ?, reasoning = ?, model = ?, reasoning_effort = ?,
+        status = ?, error = ?, steps_json = ?,
         citations_json = ?, plan_json = ?, proposal_json = ?, execution_json = ?, usage_json = ?,
         updated_at = ?, revision = revision + 1 WHERE id = ? AND session_id = ? AND role = 'assistant' AND deleted_at IS NULL`)
-        .run(item.content, item.status, item.error ?? null, json(item.steps), json(item.citations), json(item.planProposal),
+        .run(item.content, item.reasoning ?? null, item.model ?? null, item.reasoningEffort ?? null,
+          item.status, item.error ?? null, json(item.steps), json(item.citations), json(item.planProposal),
           json(item.writeProposal), json(item.executionResult), json(item.usage), item.updatedAt, item.id, item.sessionId)
       if (!result.changes) throw new Error('回复不存在或已删除')
       this.db.prepare(`UPDATE agent_sessions SET status = ?, has_pending_interrupt = ?, updated_at = ?,

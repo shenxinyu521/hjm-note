@@ -241,7 +241,7 @@ describe('AI settings', () => {
     expect(await card.textContent()).toContain('输入 10K（缓存命中 6K） · 输出 2K')
     await page.evaluate(next => emit({ type: 'done', requestId: 'test', fullText: 'x', quota: next }), {
       enabled: true, model: 'gpt-5-mini', dailyLimit: 15, usedToday: 3,
-      currency: 'USD', creditBalance: 0, creditSpentToday: 5, creditSpentTotal: 5,
+      currency: 'USD' as const, creditBalance: 0, creditSpentToday: 5, creditSpentTotal: 5,
       inputTokensToday: 12_000, cachedInputTokensToday: 8_000, outputTokensToday: 3_000, unlimited: false
     })
     await page.getByText('云端 AI 余额已用完', { exact: false }).waitFor()

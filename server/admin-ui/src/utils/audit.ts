@@ -14,6 +14,7 @@ const fields = new Map(Object.entries({
   aiCreditBalance: 'AI 余额', aiCreditBalanceDelta: 'AI 余额调整',
   aiInputPricePerMillionCny: '输入单价', aiCacheHitPricePerMillion: '缓存命中单价',
   aiOutputPricePerMillionCny: '输出单价', aiUpstreamApiKey: '上游密钥',
+  aiProviders: '上游渠道配置', aiModels: '上架模型目录',
   count: '数量', maxUses: '可用次数', expiresInDays: '有效天数', removedBlobs: '移除附件数', reclaimedBytes: '回收空间',
   filename: '文件名', sizeBytes: '文件大小', deviceId: '设备', userId: '用户', email: '邮箱'
 }))

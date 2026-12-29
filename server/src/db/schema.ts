@@ -33,11 +33,13 @@ const meteringColumns = {
     'ai_default_daily_token_quota INTEGER NOT NULL DEFAULT 100000',
     'ai_output_token_weight REAL NOT NULL DEFAULT 1.0',
     'ai_input_price_per_million_cny REAL NOT NULL DEFAULT 2.0',
-    'ai_cache_hit_price_per_million REAL NOT NULL DEFAULT 0.2',
+    'ai_cache_hit_price_per_million REAL NOT NULL DEFAULT 0.04',
     'ai_output_price_per_million_cny REAL NOT NULL DEFAULT 8.0',
     'ai_max_steps_per_run INTEGER NOT NULL DEFAULT 12',
     "ai_billing_currency TEXT NOT NULL DEFAULT 'CNY' CHECK (ai_billing_currency IN ('CNY','USD'))",
-    'ai_default_credit_balance_micros INTEGER NOT NULL DEFAULT 5000000 CHECK (ai_default_credit_balance_micros >= 0)'
+    'ai_default_credit_balance_micros INTEGER NOT NULL DEFAULT 5000000 CHECK (ai_default_credit_balance_micros >= 0)',
+    "ai_providers_json TEXT NOT NULL DEFAULT '[]'",
+    "ai_models_json TEXT NOT NULL DEFAULT '[]'"
   ],
   ai_usage_daily: [
     'input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0)',
@@ -243,13 +245,13 @@ export function openDatabase(config: ServerConfig, now: number): DatabaseSync {
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version
       if (version === 0) db.exec(schema)
-      else if (version === 1 || version === 2 || version === 3) {
+      else if (version === 1 || version === 2 || version === 3 || version === 4) {
         db.exec(ledgerSchema)
         addMissingColumns(db, config.initial)
       }
       else throw new Error('无法打开不兼容的 cloud.db 版本')
       db.exec(ledgerSchema)
-      if (version !== 3) db.exec('PRAGMA user_version = 3')
+      if (version !== 4) db.exec('PRAGMA user_version = 4')
       const promote = db.prepare(`UPDATE users SET role = 'admin', updated_at = ?, revision = revision + 1
         WHERE email = ? AND role <> 'admin' AND deleted_at IS NULL`)
       for (const email of config.adminEmails) promote.run(now, email)

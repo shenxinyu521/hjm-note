@@ -2,7 +2,7 @@ import type { Ref } from 'react'
 import type {
   AgentApi, AgentContextRef, AgentImageAttachment, AgentMode, AgentResumeInput, AgentStreamEvent
 } from '../../../../shared/contracts/agent'
-import type { AiCloudQuota } from '../../../../shared/contracts/ai'
+import type { AiCloudModelOption, AiCloudQuota, AiReasoningEffort } from '../../../../shared/contracts/ai'
 
 export interface AgentContextCandidate {
   documents: Array<{ id: string; title: string; icon?: string | null; kind?: string }>
@@ -29,6 +29,10 @@ export interface AgentWorkbenchDrawerProps {
   aiEnabled: boolean
   providerLabel: string
   quota: AiCloudQuota | null
+  selectedModel?: string
+  selectedReasoningEffort?: AiReasoningEffort
+  onSelectModel?: (modelId: string) => void
+  onSelectReasoningEffort?: (effort: AiReasoningEffort) => void
   activeDoc: { id: string; title: string; icon?: string | null } | null
   activeFolder: { id: string; title: string } | null
   candidates: AgentContextCandidate
@@ -48,7 +52,10 @@ export interface AgentDraft {
   contexts: AgentContextRef[]
   images: AgentImageAttachment[]
   skillId?: string
+  model?: string
+  reasoningEffort?: AiReasoningEffort
 }
+export type { AiCloudModelOption, AiReasoningEffort }
 
 export type ApprovalDecision = Omit<AgentResumeInput, 'sessionId' | 'runId'>
 export type Review = (decision: ApprovalDecision) => void | Promise<void>

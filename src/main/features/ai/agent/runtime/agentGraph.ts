@@ -8,7 +8,7 @@ import {
   agentResumeInputSchema, type AgentExecutionResult, type AgentImageAttachment, type AgentMode,
   type AgentPlanProposal, type AgentProposalAction, type AgentStreamEvent, type AgentToolStep, type AgentWriteProposal
 } from '../../../../../shared/contracts/agent'
-import type { AiCloudQuota, AiTokenUsage, AiTrustMode, VaultCitation } from '../../../../../shared/contracts/ai'
+import type { AiCloudQuota, AiReasoningEffort, AiTokenUsage, AiTrustMode, VaultCitation } from '../../../../../shared/contracts/ai'
 import { uuidv7 } from '../../../../../shared/ids'
 import { AiStreamError, cloudQuotaSchema, tokenUsageSchema } from '../../providers/sseParser'
 import { abortable } from '../../providers/streamProviders'
@@ -22,6 +22,8 @@ export const AgentState = Annotation.Root({
   userMessageId: Annotation<string>(),
   messages: Annotation<BaseMessage[]>(),
   mode: Annotation<AgentMode>(),
+  model: Annotation<string | undefined>(),
+  reasoningEffort: Annotation<AiReasoningEffort | undefined>(),
   planApproved: Annotation<boolean>(),
   stepCount: Annotation<number>(),
   maxSteps: Annotation<number>(),
@@ -42,7 +44,7 @@ export type AgentInterrupt = { kind: 'plan'; proposal: AgentPlanProposal } |
 
 type Payload<E> = E extends AgentStreamEvent ? Omit<E, 'sessionId' | 'runId'> : never
 export type AgentProgress = Payload<Extract<AgentStreamEvent,
-  { type: 'delta' | 'usage' | 'step' | 'citations' | 'execution_result' }>>
+  { type: 'reasoning_delta' | 'delta' | 'usage' | 'step' | 'citations' | 'execution_result' }>>
 
 export interface AgentGraphOptions {
   checkpointer: BaseCheckpointSaver
@@ -169,6 +171,11 @@ async function streamReply(model: BaseChatModel, messages: BaseMessage[], tools:
       if (next.done) break
       signal.throwIfAborted()
       const chunk = next.value
+      const reasoning = typeof chunk.additional_kwargs?.reasoning_content === 'string'
+        ? chunk.additional_kwargs.reasoning_content
+        : typeof chunk.additional_kwargs?.reasoning === 'string'
+          ? chunk.additional_kwargs.reasoning : ''
+      if (reasoning) emit({ type: 'reasoning_delta', delta: reasoning })
       if (chunk.text) emit({ type: 'delta', delta: chunk.text })
       response = response ? response.concat(chunk) : chunk
     }
@@ -202,7 +209,9 @@ export function createAgentGraph(options: AgentGraphOptions) {
     const tools = final ? [] : await availableTools(state)
     signal.throwIfAborted()
     const model = await abortable(Promise.resolve(modelFactory({
-      runId: state.runId, stepIndex: state.stepCount
+      runId: state.runId, stepIndex: state.stepCount,
+      ...(state.model ? { model: state.model } : {}),
+      ...(state.reasoningEffort ? { reasoningEffort: state.reasoningEffort } : {})
     })), signal)
     const messages = trimContext(state.messages, state.userMessageId)
     const input = modelMessages(messages, state.userMessageId, options.images ?? [], instruction)
@@ -219,8 +228,15 @@ export function createAgentGraph(options: AgentGraphOptions) {
       text = '已达到本轮步数上限，已停止继续调用工具。'
       emit({ type: 'delta', delta: text })
     }
+    const reasoningContent = typeof response.additional_kwargs?.reasoning_content === 'string'
+      ? response.additional_kwargs.reasoning_content
+      : typeof response.additional_kwargs?.reasoning === 'string'
+        ? response.additional_kwargs.reasoning : undefined
     return {
-      messages: [...messages, new AIMessage({ content: text, tool_calls: calls })],
+      messages: [...messages, new AIMessage({
+        content: text, tool_calls: calls,
+        ...(reasoningContent ? { additional_kwargs: { reasoning_content: reasoningContent } } : {})
+      })],
       stepCount, maxSteps, usage: usage ? addUsage(state.usage, usage) : state.usage, quota: quota ?? state.quota
     }
   }

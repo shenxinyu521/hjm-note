@@ -1,8 +1,11 @@
 import {
   adminUpdateRuntimeConfigSchema, DEFAULT_AI_BILLING_CURRENCY, DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION,
   DEFAULT_AI_DAILY_TOKEN_QUOTA, DEFAULT_AI_DEFAULT_CREDIT_BALANCE, DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY,
-  DEFAULT_AI_MAX_STEPS_PER_RUN, DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY, DEFAULT_AI_OUTPUT_TOKEN_WEIGHT,
-  type AdminRuntimeConfig, type AdminUpdateRuntimeConfigInput, type AiBillingCurrency
+  DEFAULT_AI_MAX_STEPS_PER_RUN, DEFAULT_AI_MODEL_CATALOG, DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY,
+  DEFAULT_AI_OUTPUT_TOKEN_WEIGHT, DEFAULT_AI_PROVIDERS, OFFICIAL_MODEL_PRICING,
+  type AdminAiProviderConfig, type AdminAiProviderUpdate, type AdminRuntimeConfig,
+  type AdminUpdateRuntimeConfigInput, type AiBillingCurrency, type AiCloudModelOption,
+  type AiCloudProviderId, type AiReasoningEffort
 } from '../../../../src/shared/contracts/sync'
 import { AdminError } from '../api/adminClient'
 import { MB } from './format'
@@ -26,20 +29,140 @@ export const aiUpstreamPresets = [
 
 export type AiUpstreamPresetId = typeof aiUpstreamPresets[number]['id']
 
+export const reasoningLevelLabels: Record<AiReasoningEffort, string> = {
+  none: '关闭',
+  low: '低',
+  medium: '中',
+  high: '高',
+  max: '极致'
+}
+
 function normalizeUrl(url: string): string {
   return url.trim().replace(/\/+$/, '').toLowerCase()
 }
 
 export function detectAiUpstreamPreset(url: string): AiUpstreamPresetId {
   const normalized = normalizeUrl(url)
-  for (const preset of aiUpstreamPresets) {
-    if (preset.baseUrl && normalizeUrl(preset.baseUrl) === normalized) return preset.id
-  }
+  if (normalized.includes('deepseek.com')) return 'deepseek'
+  if (normalized.includes('openai.com')) return 'openai'
   return 'custom'
 }
 
 export function presetById(id: AiUpstreamPresetId) {
   return aiUpstreamPresets.find(item => item.id === id) ?? aiUpstreamPresets[2]
+}
+
+export interface ProviderDraft {
+  id: AiCloudProviderId
+  label: string
+  enabled: boolean
+  baseUrl: string
+  apiKeyConfigured: boolean
+  apiKey: string
+}
+
+export interface ModelDraft {
+  id: string
+  label: string
+  description: string
+  provider: AiCloudProviderId
+  enabled: boolean
+  isDefault: boolean
+  inputPrice: string
+  cacheHitPrice: string
+  outputPrice: string
+  offPeakDiscount: boolean
+  supportsReasoning: boolean
+  reasoningLevels: AiReasoningEffort[]
+  defaultReasoningEffort: AiReasoningEffort
+}
+
+function initialProviders(config: AdminRuntimeConfig): ProviderDraft[] {
+  if (config.aiProviders?.length) {
+    return DEFAULT_AI_PROVIDERS.map(def => {
+      const existing: AdminAiProviderConfig | undefined = config.aiProviders?.find(p => p.id === def.id)
+      return {
+        id: def.id,
+        label: existing?.label ?? def.label,
+        enabled: existing?.enabled ?? def.enabled,
+        baseUrl: existing?.baseUrl ?? def.baseUrl,
+        apiKeyConfigured: existing?.apiKeyConfigured ?? false,
+        apiKey: ''
+      }
+    })
+  }
+  const detected = detectAiUpstreamPreset(config.aiUpstreamBaseUrl)
+  return DEFAULT_AI_PROVIDERS.map(def => ({
+    id: def.id,
+    label: def.label,
+    enabled: def.id === detected,
+    baseUrl: def.id === detected ? config.aiUpstreamBaseUrl : def.baseUrl,
+    apiKeyConfigured: def.id === detected ? config.aiUpstreamApiKeyConfigured : false,
+    apiKey: ''
+  }))
+}
+
+function toModelDraft(model: AiCloudModelOption): ModelDraft {
+  const levels: AiReasoningEffort[] = model.reasoningLevels?.length
+    ? [...model.reasoningLevels]
+    : (model.provider === 'deepseek' ? ['none', 'low', 'high', 'max'] : ['none', 'low', 'medium', 'high'])
+  return {
+    id: model.id,
+    label: model.label,
+    description: model.description ?? '',
+    provider: model.provider,
+    enabled: model.enabled,
+    isDefault: Boolean(model.isDefault),
+    inputPrice: String(model.inputPricePerMillion),
+    cacheHitPrice: String(model.cacheHitPricePerMillion),
+    outputPrice: String(model.outputPricePerMillion),
+    offPeakDiscount: Boolean(model.offPeakDiscount),
+    supportsReasoning: model.supportsReasoning ?? true,
+    reasoningLevels: levels,
+    defaultReasoningEffort: model.defaultReasoningEffort ?? (levels.includes('low') ? 'low' : levels[0] ?? 'low')
+  }
+}
+
+function initialModels(config: AdminRuntimeConfig): ModelDraft[] {
+  if (config.aiModels?.length) {
+    return config.aiModels.map(toModelDraft)
+  }
+  return DEFAULT_AI_MODEL_CATALOG.map(toModelDraft)
+}
+
+export function applyOfficialPricing(models: ModelDraft[], currency: AiBillingCurrency): ModelDraft[] {
+  return models.map(model => {
+    const official = OFFICIAL_MODEL_PRICING[model.id]?.[currency]
+    if (!official) return model
+    return {
+      ...model,
+      inputPrice: String(official.inputPricePerMillion),
+      cacheHitPrice: String(official.cacheHitPricePerMillion),
+      outputPrice: String(official.outputPricePerMillion)
+    }
+  })
+}
+
+export function createBlankModel(provider: AiCloudProviderId, modelId = ''): ModelDraft {
+  const trimmed = modelId.trim()
+  const levels: AiReasoningEffort[] = provider === 'deepseek'
+    ? ['none', 'low', 'high', 'max']
+    : ['none', 'low', 'medium', 'high']
+  return {
+    id: trimmed,
+    label: trimmed || '新模型',
+    description: '',
+    provider,
+    enabled: true,
+    isDefault: false,
+    inputPrice: '2',
+    cacheHitPrice: '0.04',
+    outputPrice: '8',
+    offPeakDiscount: provider === 'deepseek',
+    supportsReasoning: true,
+    reasoningLevels: levels,
+    defaultReasoningEffort: 'low'
+  }
 }
 
 export function policyFields(config: AdminRuntimeConfig) {
@@ -61,11 +184,13 @@ export function proxyFields(config: AdminRuntimeConfig) {
     aiInputPricePerMillionCny: String(config.aiInputPricePerMillionCny ?? DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY),
     aiCacheHitPricePerMillion: String(config.aiCacheHitPricePerMillion ?? DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION),
     aiOutputPricePerMillionCny: String(config.aiOutputPricePerMillionCny ?? DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY),
-    aiMaxStepsPerRun: String(config.aiMaxStepsPerRun ?? DEFAULT_AI_MAX_STEPS_PER_RUN)
+    aiMaxStepsPerRun: String(config.aiMaxStepsPerRun ?? DEFAULT_AI_MAX_STEPS_PER_RUN),
+    providers: initialProviders(config),
+    models: initialModels(config)
   }
 }
 
-type ProxyDraft = ReturnType<typeof proxyFields>
+export type ProxyDraft = ReturnType<typeof proxyFields>
 
 function billingError(draft: ProxyDraft) {
   for (const field of billingKeys) {
@@ -77,19 +202,30 @@ function billingError(draft: ProxyDraft) {
   return ''
 }
 
-export function billingExample(draft: ProxyDraft) {
+function validPrice(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return false
+  const n = Number(trimmed)
+  return Number.isFinite(n) && n >= 0 && n <= 10_000
+}
+
+export function billingExample(draft: ProxyDraft, model?: ModelDraft) {
   if (billingError(draft)) return null
+  const target = model ?? draft.models.find(m => m.enabled && m.isDefault) ?? draft.models.find(m => m.enabled)
+  const inPrice = target ? Number(target.inputPrice) : Number(draft.aiInputPricePerMillionCny)
+  const cachePrice = target ? Number(target.cacheHitPrice) : Number(draft.aiCacheHitPricePerMillion)
+  const outPrice = target ? Number(target.outputPrice) : Number(draft.aiOutputPricePerMillionCny)
+  if (![inPrice, cachePrice, outPrice].every(n => Number.isFinite(n) && n >= 0 && n <= 10_000)) return null
   const input = 10_000
   const cached = 6_000
   const uncached = input - cached
   const output = 2_000
   const billed = Math.round(input + output * Number(draft.aiOutputTokenWeight))
-  const cost = (
-    uncached * Number(draft.aiInputPricePerMillionCny) +
-    cached * Number(draft.aiCacheHitPricePerMillion) +
-    output * Number(draft.aiOutputPricePerMillionCny)
-  ) / 1_000_000
-  return { input, cached, output, billed, cost, currency: draft.aiBillingCurrency }
+  const cost = (uncached * inPrice + cached * cachePrice + output * outPrice) / 1_000_000
+  return {
+    modelLabel: target?.label ?? (draft.model || '当前模型'),
+    input, cached, output, billed, cost, currency: draft.aiBillingCurrency
+  }
 }
 
 export function policyPatch(config: AdminRuntimeConfig, draft: ReturnType<typeof policyFields>) {
@@ -104,6 +240,41 @@ export function policyPatch(config: AdminRuntimeConfig, draft: ReturnType<typeof
   return patch
 }
 
+function validateUrl(url: string, label: string) {
+  if (!url) return
+  const parsed = URL.canParse(url) ? new URL(url) : null
+  if (!parsed || !['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new AdminError(`${label}的上游地址无效，请填写 HTTP 或 HTTPS 地址且不要包含账号密码`)
+  }
+}
+
+function serializeModel(m: ModelDraft): AiCloudModelOption {
+  const id = m.id.trim()
+  const label = m.label.trim()
+  if (!id) throw new AdminError('请填写每个模型的上游模型 ID')
+  if (!label) throw new AdminError(`请填写模型「${id}」的显示名称`)
+  if (!validPrice(m.inputPrice)) throw new AdminError(`模型「${label}」的输入单价应在 0 至 10,000 之间`)
+  if (!validPrice(m.cacheHitPrice)) throw new AdminError(`模型「${label}」的缓存命中单价应在 0 至 10,000 之间`)
+  if (!validPrice(m.outputPrice)) throw new AdminError(`模型「${label}」的输出单价应在 0 至 10,000 之间`)
+  const levels: AiReasoningEffort[] = m.reasoningLevels.length ? m.reasoningLevels : ['none']
+  const defaultEffort = levels.includes(m.defaultReasoningEffort) ? m.defaultReasoningEffort : levels[0]!
+  return {
+    id,
+    label,
+    ...(m.description.trim() ? { description: m.description.trim() } : {}),
+    provider: m.provider,
+    enabled: m.enabled,
+    ...(m.isDefault ? { isDefault: true } : {}),
+    inputPricePerMillion: Number(m.inputPrice),
+    cacheHitPricePerMillion: Number(m.cacheHitPrice),
+    outputPricePerMillion: Number(m.outputPrice),
+    offPeakDiscount: m.offPeakDiscount,
+    supportsReasoning: m.supportsReasoning,
+    reasoningLevels: levels,
+    defaultReasoningEffort: defaultEffort
+  }
+}
+
 export function proxyPatch(config: AdminRuntimeConfig, draft: ProxyDraft) {
   const patch: AdminUpdateRuntimeConfigInput = {}
   const error = billingError(draft)
@@ -115,26 +286,66 @@ export function proxyPatch(config: AdminRuntimeConfig, draft: ProxyDraft) {
     if (value !== Number(initial[field])) patch[field] = value
   }
   const daily = Number(draft.daily)
-  const url = draft.url.trim()
-  const model = draft.model.trim()
-  const key = draft.key.trim()
   if (!draft.daily.trim() || !Number.isInteger(daily) || daily < 0 || daily > 10000) {
     throw new AdminError('每日免费次数应为 0 至 10,000 之间的整数')
   }
-  if (url) {
-    const parsed = URL.canParse(url) ? new URL(url) : null
-    if (!parsed || !['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) {
-      throw new AdminError('请输入有效的 HTTP 或 HTTPS 上游地址，请勿在地址中包含账号或密码')
+  if (daily !== config.aiDefaultDailyQuota) patch.aiDefaultDailyQuota = daily
+  if (draft.enabled !== config.aiProxyEnabled) patch.aiProxyEnabled = draft.enabled
+
+  // Check multi-provider updates
+  const providerUpdates: AdminAiProviderUpdate[] = []
+  for (const p of draft.providers) {
+    const url = p.baseUrl.trim()
+    const key = p.apiKey.trim()
+    validateUrl(url, p.label)
+    const orig = initial.providers.find(item => item.id === p.id)
+    const changed = !orig || orig.enabled !== p.enabled || orig.baseUrl !== url || Boolean(key)
+    if (changed) {
+      providerUpdates.push({
+        id: p.id,
+        label: p.label,
+        enabled: p.enabled,
+        baseUrl: url,
+        ...(key ? { apiKey: key } : {})
+      })
     }
   }
-  if (draft.enabled && (!url || !model || !(key || config.aiUpstreamApiKeyConfigured))) {
-    throw new AdminError('开启代理前，请填写上游地址、模型名称并配置 API Key')
+  if (providerUpdates.length) patch.aiProviders = providerUpdates
+
+  // Check curated model catalog updates
+  const serializedModels = draft.models.map(serializeModel)
+  const seen = new Set<string>()
+  for (const item of serializedModels) {
+    if (seen.has(item.id)) throw new AdminError(`模型 ID「${item.id}」重复，请修改后再保存`)
+    seen.add(item.id)
   }
-  if (draft.enabled !== config.aiProxyEnabled) patch.aiProxyEnabled = draft.enabled
-  if (daily !== config.aiDefaultDailyQuota) patch.aiDefaultDailyQuota = daily
-  if (url !== config.aiUpstreamBaseUrl) patch.aiUpstreamBaseUrl = url
-  if (model !== config.aiUpstreamModel) patch.aiUpstreamModel = model
-  // An empty password field means "keep current key", never "clear key".
-  if (key) patch.aiUpstreamApiKey = key
+  const origModels = initial.models.map(serializeModel)
+  if (JSON.stringify(serializedModels) !== JSON.stringify(origModels)) {
+    patch.aiModels = serializedModels
+  }
+
+  // Legacy single-field path (if edited directly without touching providers/models)
+  const url = draft.url.trim()
+  const model = draft.model.trim()
+  const key = draft.key.trim()
+  validateUrl(url, '上游')
+  if (!patch.aiProviders && !patch.aiModels) {
+    if (url !== config.aiUpstreamBaseUrl) patch.aiUpstreamBaseUrl = url
+    if (model !== config.aiUpstreamModel) patch.aiUpstreamModel = model
+    if (key) patch.aiUpstreamApiKey = key
+  }
+
+  if (draft.enabled) {
+    const activeProviderIds = new Set(
+      draft.providers
+        .filter(p => p.enabled && p.baseUrl.trim() && (p.apiKey.trim() || p.apiKeyConfigured))
+        .map(p => p.id)
+    )
+    const hasReadyCatalogModel = serializedModels.some(m => m.enabled && activeProviderIds.has(m.provider))
+    const hasLegacyReady = Boolean(url && model && (key || config.aiUpstreamApiKeyConfigured))
+    if (!hasReadyCatalogModel && !hasLegacyReady) {
+      throw new AdminError('开启代理前，请至少启用一个已配置 API 地址与 API Key 的上游渠道，并上架至少一个该渠道的模型')
+    }
+  }
   return patch
 }

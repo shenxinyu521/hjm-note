@@ -74,6 +74,7 @@ export function applyEvent(session: AgentSessionDetail, event: AgentStreamEvent)
       message.steps = steps
       break
     }
+    case 'reasoning_delta': message.reasoning = (message.reasoning ?? '') + event.delta; break
     case 'delta': message.content += event.delta; break
     case 'citations': message.citations = event.citations; break
     case 'usage': message.usage = event.usage; break
@@ -90,6 +91,7 @@ export function applyEvent(session: AgentSessionDetail, event: AgentStreamEvent)
       // The persisted reply is authoritative, but a provider may only include
       // tool results, usage or sources in the preceding incremental events.
       message = { ...message, ...event.message,
+        reasoning: event.message.reasoning ?? last.reasoning,
         executionResult: event.message.executionResult ?? last.executionResult,
         writeProposal: event.message.writeProposal ?? last.writeProposal,
         usage: event.message.usage ?? last.usage }

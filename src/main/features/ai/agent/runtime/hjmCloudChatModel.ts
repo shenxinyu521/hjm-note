@@ -5,13 +5,15 @@ import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs'
 import { convertToOpenAITool } from '@langchain/core/utils/function_calling'
 import {
   aiContentPartSchema, aiToolChoiceSchema, aiToolDefinitionSchema,
-  type AiToolDefinition, type CloudAiMessage, type CloudAiStreamRequest
+  type AiReasoningEffort, type AiToolDefinition, type CloudAiMessage, type CloudAiStreamRequest
 } from '../../../../../shared/contracts/ai'
 import { uuidv7 } from '../../../../../shared/ids'
 import { AiStreamError } from '../../providers/sseParser'
 import { streamCloudProxy, type CloudAuth, type TransportOptions } from '../../providers/streamProviders'
 
 export interface HjmCloudChatModelOptions extends CloudAuth, TransportOptions {
+  model?: string
+  reasoningEffort?: AiReasoningEffort
   runId?: string
   stepIndex?: number
   temperature?: number
@@ -34,8 +36,11 @@ function toCloudMessage(message: BaseMessage): CloudAiMessage {
       id: call.id ?? uuidv7(), type: 'function' as const,
       function: { name: call.name, arguments: JSON.stringify(call.args) }
     }))
+    const reasoning = typeof message.additional_kwargs?.reasoning_content === 'string'
+      ? message.additional_kwargs.reasoning_content : undefined
     return {
       role: 'assistant', content: message.text || (calls?.length ? null : ''),
+      ...(reasoning ? { reasoning_content: reasoning } : {}),
       ...(calls?.length ? { tool_calls: calls } : {})
     }
   }
@@ -114,6 +119,16 @@ export class HjmCloudChatModel extends BaseChatModel<CloudCallOptions> {
           return
         }
         const value = next.value
+        if (typeof value !== 'string' && 'reasoningDelta' in value) {
+          yield new ChatGenerationChunk({
+            text: '',
+            message: new AIMessageChunk({
+              content: '',
+              additional_kwargs: { reasoning_content: value.reasoningDelta }
+            })
+          })
+          continue
+        }
         const text = typeof value === 'string' ? value : ''
         const chunk = new ChatGenerationChunk({
           text, message: new AIMessageChunk({

@@ -141,7 +141,10 @@ export class AiRuntime implements AiTextStreamer {
         : [{ role: 'system', content: preference }, ...messages]
     }
     const result = yield* streamProvider({
-      ...provider, messages: prompt, temperature: options.temperature ?? settings.temperature, maxTokens: options.maxTokens
+      ...provider,
+      ...(provider.provider === 'cloud' && settings.cloudModel ? { model: settings.cloudModel } : {}),
+      ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+      messages: prompt, temperature: options.temperature ?? settings.temperature, maxTokens: options.maxTokens
     })
     if (result.usage) {
       // Do not discard a completed edit if the local usage ledger is unavailable.

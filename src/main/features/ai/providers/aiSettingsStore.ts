@@ -7,8 +7,8 @@ import { directory, publish, readLocal, stat } from '../../desktop/extensionFile
 import { AiKeyVault, apiKeyHint, type SecretCipher } from './aiKeyVault'
 
 export type AiPreferences = Required<Omit<AiSettings,
-  'byokApiKeyHint' | 'byokApiKeyConfigured' | 'ollamaBaseUrl' | 'ollamaModel' | 'provider'>> &
-  { provider: ActiveAiProviderMode }
+  'byokApiKeyHint' | 'byokApiKeyConfigured' | 'ollamaBaseUrl' | 'ollamaModel' | 'provider' | 'cloudModel' | 'reasoningEffort'>> &
+  { provider: ActiveAiProviderMode; cloudModel?: string; reasoningEffort?: AiSettings['reasoningEffort'] }
 
 // 20 multilingual presets and MCP environments can exceed the v1.3 limit of 32 KiB.
 const maxSettingsBytes = 4 * 1024 * 1024
@@ -38,12 +38,16 @@ function preferences(input: unknown, current: AiPreferences = {
   for (const entries of [mcpServers, customInlinePresets]) {
     if (new Set(entries.map(item => item.id)).size !== entries.length) throw new Error('预设或 MCP 服务的 ID 不能重复')
   }
+  const cloudModel = patch.cloudModel !== undefined ? patch.cloudModel.trim() : current.cloudModel
+  const reasoningEffort = patch.reasoningEffort ?? current.reasoningEffort
   return {
     enabled: patch.enabled ?? current.enabled,
     provider: patch.provider ?? current.provider,
     byokPreset: patch.byokPreset ?? current.byokPreset,
     byokBaseUrl: normalizeEndpoint(patch.byokBaseUrl ?? preset?.baseUrl ?? current.byokBaseUrl),
     byokModel: (patch.byokModel ?? preset?.model ?? current.byokModel).trim(),
+    ...(cloudModel ? { cloudModel } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
     temperature: patch.temperature ?? current.temperature,
     customSystemPrompt: patch.customSystemPrompt ?? current.customSystemPrompt,
     trustMode: patch.trustMode ?? current.trustMode,

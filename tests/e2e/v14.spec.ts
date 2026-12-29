@@ -79,6 +79,7 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
         index: 0, id: 'call_e2e_overview', type: 'function',
         function: { name: 'get_vault_overview', arguments: '{}' }
       }
+      writeFrame(res, { choices: [{ delta: { reasoning_content: '先扫描知识库目录结构，确认现有主文档和标签分布。' }, finish_reason: null }] })
       writeFrame(res, { choices: [{ delta: { role: 'assistant', tool_calls: [tc] }, finish_reason: null }] })
       writeFrame(res, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] })
       writeFrame(res, { choices: [], usage: {
@@ -191,7 +192,7 @@ async function startCloudProcess(dataDir: string, upstreamUrl: string): Promise<
       AI_BILLING_CURRENCY: 'CNY',
       AI_DEFAULT_CREDIT_BALANCE: '5',
       AI_INPUT_PRICE_PER_MILLION_CNY: '2',
-      AI_CACHE_HIT_PRICE_PER_MILLION: '0.2',
+      AI_CACHE_HIT_PRICE_PER_MILLION: '0.04',
       AI_OUTPUT_PRICE_PER_MILLION_CNY: '8',
       AI_MAX_STEPS_PER_RUN: '12'
     },
@@ -236,6 +237,39 @@ test('v1.4 LangGraph Agent workbench, Plan & Diff approval, rollback, Token sett
       })
     })
     expect(adminReg.status).toBe(200)
+    const adminSession = await adminReg.json() as { accessToken: string }
+    // Publish two curated models under custom local upstream so desktop Agent exposes a real multi-model + reasoning picker
+    const cfgRes = await fetch(`${cloud.url}/api/v1/admin/config`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminSession.accessToken}`
+      },
+      body: JSON.stringify({
+        aiProviders: [
+          { id: 'deepseek', enabled: false, baseUrl: 'https://api.deepseek.com/v1' },
+          { id: 'openai', enabled: false, baseUrl: 'https://api.openai.com/v1' },
+          { id: 'custom', enabled: true, baseUrl: upstream.url, apiKey: 'sk-e2e-upstream-mock-key-1234' }
+        ],
+        aiModels: [
+          {
+            id: 'deepseek-flash', label: 'DeepSeek Flash', description: '极速轻量，日常写作与检索主力',
+            provider: 'custom', enabled: true, isDefault: true,
+            inputPricePerMillion: 2, cacheHitPricePerMillion: 0.04, outputPricePerMillion: 8,
+            offPeakDiscount: false, supportsReasoning: true,
+            reasoningLevels: ['none', 'low', 'high', 'max'], defaultReasoningEffort: 'low'
+          },
+          {
+            id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', description: '旗舰深度推理与复杂知识库规划',
+            provider: 'custom', enabled: true,
+            inputPricePerMillion: 9, cacheHitPricePerMillion: 0.3, outputPricePerMillion: 27,
+            offPeakDiscount: false, supportsReasoning: true,
+            reasoningLevels: ['none', 'low', 'high', 'max'], defaultReasoningEffort: 'high'
+          }
+        ]
+      })
+    })
+    expect(cfgRes.status).toBe(200)
 
     const { page } = desktop
     await studio(desktop, 1480, 960)
@@ -298,10 +332,18 @@ test('v1.4 LangGraph Agent workbench, Plan & Diff approval, rollback, Token sett
     await page.keyboard.press('Escape')
     await expect(inlinePopover).toHaveCount(0)
 
-    // 4. Open HJM·Agent Workbench (⌘⇧A), switch to Plan mode, send prompt -> Plan Approval -> Write Diff Approval -> Execute -> Rollback
+    // 4. Open HJM·Agent Workbench (⌘⇧A), switch model + reasoning level, switch to Plan mode, send prompt -> Plan Approval -> Write Diff Approval -> Execute -> Rollback
     await page.getByRole('button', { name: 'HJM·Agent 知识代理' }).click()
     const drawer = page.getByTestId('agent-workbench-drawer')
     await expect(drawer).toBeVisible()
+    // Test live model dropdown & reasoning effort picker
+    await drawer.getByTestId('agent-model-trigger').click()
+    await expect(drawer.getByRole('option', { name: /DeepSeek V4 Pro/ })).toBeVisible()
+    await page.waitForTimeout(250)
+    await page.screenshot({ path: join(qaDir, '04a-agent-model-picker-warm.png'), scale: 'device' })
+    await drawer.getByRole('option', { name: /DeepSeek V4 Pro/ }).click()
+    await drawer.getByTestId('agent-effort-trigger').click()
+    await drawer.getByRole('option', { name: /高/ }).click()
     await drawer.getByRole('group', { name: '执行模式' }).getByRole('button', { name: 'Plan' }).click()
     const composer = drawer.getByRole('textbox', { name: '给 Agent 的指令' })
     await composer.fill('先帮我查看知识库概览，制定 v1.4 演进文档更新计划。')
@@ -319,10 +361,11 @@ test('v1.4 LangGraph Agent workbench, Plan & Diff approval, rollback, Token sett
     await page.waitForTimeout(350)
     await page.screenshot({ path: join(qaDir, '05-agent-write-diff-approval-warm.png'), scale: 'device' })
 
-    // Approve Writes -> executes & shows rollback bar + money balance + token footer
+    // Approve Writes -> executes & shows thinking trace, rollback bar + money balance + token footer
     await drawer.getByRole('button', { name: /批准已选/ }).click()
     await expect(drawer.getByRole('button', { name: '一键撤回' })).toBeVisible({ timeout: 15_000 })
     await expect(drawer).toContainText('已按你的批准完成全部更新', { timeout: 15_000 })
+    await expect(drawer.getByRole('button', { name: /已思考/ })).toBeVisible()
     await expect(drawer).toContainText(/余 ¥4\.9\d/)
 
     // Expand workbench wide + toggle dark theme via ⌘⇧L for visual check of wide dark Agent Workbench
@@ -354,11 +397,11 @@ test('v1.4 LangGraph Agent workbench, Plan & Diff approval, rollback, Token sett
     await adminPage.waitForTimeout(350)
     await adminPage.screenshot({ path: join(qaDir, '08-admin-token-users-dark.png') })
 
-    // Switch back to Warm Paper light and inspect ControlsPage (3 presets, live model pull, 3-part pricing)
+    // Switch back to Warm Paper light and inspect ControlsPage (multi-provider tabs, curated catalog, probe models)
     await adminPage.getByRole('button', { name: /切换.*主题|深色|黑曜石|暖纸/ }).click()
     await adminPage.getByRole('button', { name: '运行策略与 AI' }).click()
-    await expect(adminPage.getByText('金额额度与三段单价')).toBeVisible()
-    await adminPage.getByRole('button', { name: '拉取上游模型' }).click()
+    await expect(adminPage.getByText('上架模型与独立计价')).toBeVisible()
+    await adminPage.getByRole('button', { name: '探测上游模型 ID' }).click()
     await expect(adminPage.getByRole('button', { name: 'deepseek-pro' })).toBeVisible({ timeout: 8_000 })
     await adminPage.locator('#ai-proxy').scrollIntoViewIfNeeded()
     await adminPage.waitForTimeout(350)

@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import type { AiBillingCurrency } from './sync.js'
+import {
+  aiReasoningEfforts,
+  type AiBillingCurrency,
+  type AiCloudModelOption,
+  type AiReasoningEffort
+} from './sync.js'
+
+export { aiReasoningEfforts, type AiCloudModelOption, type AiReasoningEffort }
 
 export const activeAiProviderModes = ['cloud', 'byok'] as const
 export type ActiveAiProviderMode = typeof activeAiProviderModes[number]
@@ -126,6 +133,8 @@ export const updateAiSettingsSchema = z.strictObject({
   byokPreset: z.enum(byokPresets).optional(),
   byokBaseUrl: endpointUrlSchema.optional(),
   byokModel: safeText(128).optional(),
+  cloudModel: safeText(128).optional(),
+  reasoningEffort: z.enum(aiReasoningEfforts).optional(),
   ollamaBaseUrl: ollamaUrlSchema.optional(),
   ollamaModel: safeText(128).optional(),
   temperature: z.number().min(0).max(1.5).optional(),
@@ -144,6 +153,8 @@ export interface AiSettings {
   byokModel: string
   byokApiKeyConfigured: boolean
   byokApiKeyHint: string | null
+  cloudModel?: string
+  reasoningEffort?: AiReasoningEffort
   /** @deprecated Retired in v1.4. */
   ollamaBaseUrl: string
   /** @deprecated Retired in v1.4. */
@@ -201,6 +212,8 @@ export interface AiCloudQuota {
   usedToday: number
   dailyLimit: number
   model: string
+  defaultModel?: string
+  models?: AiCloudModelOption[]
   currency?: AiBillingCurrency
   creditBalance?: number
   creditSpentToday?: number
@@ -267,6 +280,7 @@ export type AiChatMessage = z.infer<typeof aiChatMessageSchema>
 export const cloudAiMessageSchema = z.strictObject({
   role: z.enum(['system', 'user', 'assistant', 'tool']),
   content: z.union([safeText(64_000), z.array(aiContentPartSchema).min(1).max(12), z.null()]),
+  reasoning_content: safeText(64_000).nullable().optional(),
   tool_calls: z.array(aiToolCallSchema).max(32).optional(),
   tool_call_id: z.string().min(1).max(128).optional(),
   name: z.string().min(1).max(128).optional()
@@ -284,6 +298,8 @@ export type AiToolChoice = z.infer<typeof aiToolChoiceSchema>
 
 export const cloudAiStreamRequestSchema = z.strictObject({
   messages: z.array(cloudAiMessageSchema).min(1).max(80),
+  model: safeText(128).optional(),
+  reasoningEffort: z.enum(aiReasoningEfforts).optional(),
   tools: z.array(aiToolDefinitionSchema).max(64).optional(),
   tool_choice: aiToolChoiceSchema.optional(),
   temperature: z.number().min(0).max(1.5).optional(),
@@ -298,6 +314,10 @@ export interface CloudAiToolCallDelta {
   id?: string
   name?: string
   argumentsDelta?: string
+}
+
+export interface CloudAiReasoningDelta {
+  reasoningDelta: string
 }
 
 export const aiRequestIdSchema = z.string().min(4).max(128).regex(/^[A-Za-z0-9_-]+$/, '无效的请求 ID')

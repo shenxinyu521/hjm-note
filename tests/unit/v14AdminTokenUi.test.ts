@@ -30,10 +30,11 @@ type ProxyDraft = {
   aiInputPricePerMillionCny: string; aiCacheHitPricePerMillion: string
   aiOutputPricePerMillionCny: string; aiMaxStepsPerRun: string
 }
-const { aiUpstreamPresets, detectAiUpstreamPreset, proxyFields, proxyPatch, billingExample } = await vi.importActual<{
+const { aiUpstreamPresets, applyOfficialPricing, detectAiUpstreamPreset, proxyFields, proxyPatch, billingExample } = await vi.importActual<{
   aiUpstreamPresets: ReadonlyArray<{ id: string; label: string; baseUrl: string; currency: AiBillingCurrency | null }>
+  applyOfficialPricing(models: unknown[], currency: AiBillingCurrency): Array<{ id: string; inputPrice: string; cacheHitPrice: string; outputPrice: string }>
   detectAiUpstreamPreset(url: string): string
-  proxyFields(config: AdminRuntimeConfig): ProxyDraft
+  proxyFields(config: AdminRuntimeConfig): ProxyDraft & { models: Array<{ id: string; inputPrice: string; cacheHitPrice: string; outputPrice: string }> }
   proxyPatch(config: AdminRuntimeConfig, draft: ProxyDraft): AdminUpdateRuntimeConfigInput
   billingExample(draft: ProxyDraft): {
     input: number; cached: number; output: number; billed: number; cost: number; currency: AiBillingCurrency
@@ -134,17 +135,17 @@ describe('Runtime billing settings and upstream presets', () => {
     const draft = proxyFields(oldConfig)
     expect(draft).toMatchObject({
       aiBillingCurrency: 'CNY', aiDefaultCreditBalance: '5',
-      aiInputPricePerMillionCny: '2', aiCacheHitPricePerMillion: '0.2', aiOutputPricePerMillionCny: '8',
+      aiInputPricePerMillionCny: '2', aiCacheHitPricePerMillion: '0.04', aiOutputPricePerMillionCny: '8',
       aiMaxStepsPerRun: '12', key: ''
     })
     expect(proxyPatch(oldConfig, draft)).toEqual({})
     expect(proxyPatch(oldConfig, { ...draft, key: ' rotated ' })).toEqual({ aiUpstreamApiKey: 'rotated' })
-    // 10K input (4K uncached * 2 + 6K cached * 0.2) + 2K output * 8 = (8000 + 1200 + 16000) / 1e6 = 0.0252
-    expect(billingExample(draft)).toMatchObject({ input: 10_000, cached: 6_000, output: 2_000, cost: 0.0252, currency: 'CNY' })
-    expect(billingExample({
-      ...draft, aiBillingCurrency: 'USD', aiInputPricePerMillionCny: '1.25',
-      aiCacheHitPricePerMillion: '0.125', aiOutputPricePerMillionCny: '10'
-    })).toMatchObject({ cost: 0.02575, currency: 'USD' })
+    // DeepSeek Flash official CNY default: 4K*2 + 6K*0.04 + 2K*8 = 0.02424
+    expect(billingExample(draft)).toMatchObject({ input: 10_000, cached: 6_000, output: 2_000, cost: 0.02424, currency: 'CNY' })
+    const usdModels = applyOfficialPricing(draft.models, 'USD')
+    expect(usdModels.find(m => m.id === 'deepseek-flash')).toMatchObject({
+      inputPrice: '0.3', cacheHitPrice: '0.006', outputPrice: '1.2'
+    })
     expect(proxyPatch(oldConfig, {
       ...draft, aiBillingCurrency: 'USD', aiDefaultCreditBalance: '10',
       aiInputPricePerMillionCny: '0', aiCacheHitPricePerMillion: '0', aiOutputPricePerMillionCny: '10000', aiMaxStepsPerRun: '1'
@@ -211,7 +212,7 @@ describe('Admin API contracts', () => {
     expect(await client.getOverview()).toEqual(stats)
     expect(await client.getUsers()).toEqual({ items: [legacy], total: 1 })
     expect(proxyFields(await client.getConfig())).toMatchObject({
-      aiCacheHitPricePerMillion: '0.2', aiInputPricePerMillionCny: '0', aiMaxStepsPerRun: '12'
+      aiCacheHitPricePerMillion: '0.04', aiInputPricePerMillionCny: '0', aiMaxStepsPerRun: '12'
     })
     await expect(client.getOverview()).rejects.toThrow('数据格式异常')
   })
@@ -327,10 +328,11 @@ describe('Admin money-balance and cache-hit console rendering', () => {
       '当前余额 $3.75', '调整后', '存储配额', '自定义']) expect(form).toContain(label)
     resource.mockReturnValueOnce({ data: { ...config, aiUpstreamApiKey: 'not-a-default' } }).mockReturnValueOnce({ data: [] })
     const settings = renderToStaticMarkup(createElement(ControlsPage, { client, onDirty: vi.fn() }))
-    for (const label of ['上游服务商', 'DeepSeek', 'OpenAI', '自定义', '拉取上游模型',
-      '人民币 (¥)', '美元 ($)', '新用户默认赠送余额（¥）', '¥1', '¥5', '¥10', '¥20',
-      '输入单价 · 未命中（¥/1M）', '缓存命中单价（¥/1M）', '输出单价（¥/1M）',
-      '单次 Agent 任务最大步数', 'value="12"', '¥0.0252', 'type="password"']) {
+    for (const label of ['云端 AI 与模型目录', 'DeepSeek', 'OpenAI', '自定义中转', '探测上游模型 ID',
+      '上架模型与独立计价', 'DeepSeek Flash', 'DeepSeek V4 Pro', '套用官方参考价', '新增模型',
+      '推理等级', '空闲 5 折', '人民币 (¥)', '美元 ($)', '新用户默认赠送余额（¥）', '¥1', '¥5', '¥10', '¥20',
+      '未命中输入 (¥/1M)', '缓存命中 (¥/1M)', '输出 (¥/1M)',
+      '单次 Agent 任务最大步数', 'value="12"', '¥0.0242', 'type="password"']) {
       expect(settings).toContain(label)
     }
     expect(settings).not.toMatch(/not-a-default|输出 Token 折算倍率|每日免费次数|NaN|undefined/)

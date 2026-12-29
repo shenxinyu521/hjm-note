@@ -1,5 +1,6 @@
 import {
-  cloudAiStreamRequestSchema, type AiChatMessage, type AiCloudQuota, type ByokPreset, type CloudAiStreamRequest
+  cloudAiStreamRequestSchema, type AiChatMessage, type AiCloudQuota, type AiReasoningEffort,
+  type ByokPreset, type CloudAiStreamRequest
 } from '../../../../shared/contracts/ai'
 import { normalizeEndpoint } from './aiSettingsStore'
 import { AiStreamError, cloudQuotaSchema, parseAiStream, isVisionError, visionUnsupported, type AiStream, type StreamProtocol, type TextStream } from './sseParser'
@@ -10,7 +11,13 @@ export interface TransportOptions {
   timeoutMs?: number
 }
 export interface CloudAuth { serverUrl: string; accessToken: string }
-interface ChatOptions { messages: AiChatMessage[]; temperature?: number; maxTokens?: number }
+interface ChatOptions {
+  messages: AiChatMessage[]
+  temperature?: number
+  maxTokens?: number
+  model?: string
+  reasoningEffort?: AiReasoningEffort
+}
 interface Model { baseUrl: string; model: string }
 interface Byok extends Model { apiKey: string }
 export type ProviderOptions = TransportOptions & (
@@ -129,18 +136,43 @@ async function* stream(options: TransportOptions, protocol: StreamProtocol,
 }
 
 export async function* streamCloudProxy(options: TransportOptions & CloudAiStreamRequest & CloudAuth): AiStream {
-  const { messages, temperature, maxTokens, serverUrl, accessToken, tools, tool_choice, runId, stepIndex } = options
-  const input = cloudAiStreamRequestSchema.safeParse({ messages, temperature, maxTokens, tools, tool_choice, runId, stepIndex })
+  const {
+    messages, model, reasoningEffort, temperature, maxTokens, serverUrl, accessToken,
+    tools, tool_choice, runId, stepIndex
+  } = options
+  const input = cloudAiStreamRequestSchema.safeParse({
+    messages,
+    ...(model ? { model } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+    temperature, maxTokens, tools, tool_choice, runId, stepIndex
+  })
   if (!input.success) throw new AiStreamError('云端请求超出限制，请缩短内容或检查生成参数')
   return yield* stream(options, 'cloud', endpoint(serverUrl) + '/api/v1/ai/chat/stream',
     cloudHeaders(accessToken), input.data)
 }
 
 export async function* streamOpenAiCompatible(options: TransportOptions & ChatOptions & Byok): AiStream {
-  const { messages, temperature, maxTokens, baseUrl, model, apiKey } = options
+  const { messages, temperature, maxTokens, baseUrl, model, apiKey, reasoningEffort } = options
+  const body: Record<string, unknown> = {
+    messages, model, temperature, max_tokens: maxTokens, stream: true, stream_options: { include_usage: true }
+  }
+  if (reasoningEffort) {
+    const isDeepSeek = baseUrl.toLowerCase().includes('deepseek.com')
+    if (isDeepSeek) {
+      if (reasoningEffort === 'none') {
+        body.thinking = { type: 'disabled' }
+      } else {
+        body.thinking = { type: 'enabled' }
+        body.reasoning_effort = reasoningEffort === 'medium' ? 'high' : reasoningEffort
+        delete body.temperature
+      }
+    } else if (reasoningEffort !== 'none') {
+      body.reasoning_effort = reasoningEffort === 'max' ? 'high' : reasoningEffort
+      delete body.temperature
+    }
+  }
   return yield* stream(options, 'openai', endpoint(baseUrl) + '/chat/completions',
-    { Authorization: 'Bearer ' + requireKey(apiKey) },
-    { messages, model, temperature, max_tokens: maxTokens, stream: true, stream_options: { include_usage: true } })
+    { Authorization: 'Bearer ' + requireKey(apiKey) }, body)
 }
 
 export async function* streamAnthropic(options: TransportOptions & ChatOptions & Byok): AiStream {
@@ -160,8 +192,14 @@ export async function* streamProvider(options: ProviderOptions & ChatOptions): T
     while (true) {
       const next = await source.next()
       if (next.done) return next.value
-      if (typeof next.value !== 'string') throw new AiStreamError('文本生成请求不支持工具调用')
-      yield next.value
+      if (typeof next.value === 'string') {
+        yield next.value
+      } else if ('reasoningDelta' in next.value) {
+        // Plain text streams (inline rewrites, quick summaries) omit chain-of-thought from output.
+        continue
+      } else {
+        throw new AiStreamError('文本生成请求不支持工具调用')
+      }
     }
   } finally { await source.return({}) }
 }

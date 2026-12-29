@@ -159,9 +159,32 @@ function CloudAndAiSurfaces({ vaultId }: { vaultId: string }) {
     }
   }, [docs, databases, tags])
 
+  const activeCloudModel = cloudQuota?.models?.find(m => m.id === aiSettings.cloudModel)
+    ?? cloudQuota?.models?.find(m => m.isDefault)
+    ?? cloudQuota?.models?.[0]
   const providerLabel = aiSettings.provider === 'byok'
     ? `BYOK · ${aiSettings.byokModel || byokPresetDefaults[aiSettings.byokPreset].label}`
-    : `HJM·Cloud · ${cloudQuota?.model || '云端代理'}`
+    : `HJM·Cloud · ${activeCloudModel?.label || cloudQuota?.model || '云端代理'}`
+
+  const handleSelectModel = (modelId: string) => {
+    const picked = cloudQuota?.models?.find(m => m.id === modelId)
+    const levels = picked?.reasoningLevels
+    const nextEffort = levels?.length && aiSettings.reasoningEffort && !levels.includes(aiSettings.reasoningEffort)
+      ? (picked?.defaultReasoningEffort ?? levels[0])
+      : (aiSettings.reasoningEffort ?? picked?.defaultReasoningEffort)
+    const patch = { cloudModel: modelId, ...(nextEffort ? { reasoningEffort: nextEffort } : {}) }
+    useCloudAiStore.getState().setAiSettings({ ...aiSettings, ...patch })
+    void window.hjmnote.ai?.updateSettings(patch).then(saved => {
+      useCloudAiStore.getState().setAiSettings(saved)
+    }).catch(() => undefined)
+  }
+
+  const handleSelectReasoningEffort = (reasoningEffort: NonNullable<typeof aiSettings.reasoningEffort>) => {
+    useCloudAiStore.getState().setAiSettings({ ...aiSettings, reasoningEffort })
+    void window.hjmnote.ai?.updateSettings({ reasoningEffort }).then(saved => {
+      useCloudAiStore.getState().setAiSettings(saved)
+    }).catch(() => undefined)
+  }
 
   return <>
     {window.hjmnote?.sync && <>
@@ -180,6 +203,10 @@ function CloudAndAiSurfaces({ vaultId }: { vaultId: string }) {
       aiEnabled={aiSettings.enabled}
       providerLabel={providerLabel}
       quota={aiSettings.provider === 'cloud' ? cloudQuota : null}
+      selectedModel={aiSettings.provider === 'cloud' ? (aiSettings.cloudModel ?? activeCloudModel?.id) : aiSettings.byokModel}
+      selectedReasoningEffort={aiSettings.reasoningEffort ?? activeCloudModel?.defaultReasoningEffort}
+      onSelectModel={aiSettings.provider === 'cloud' ? handleSelectModel : undefined}
+      onSelectReasoningEffort={handleSelectReasoningEffort}
       activeDoc={activeDoc}
       activeFolder={activeFolder}
       candidates={candidates}

@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { formatAuditEntry } from '../utils/audit'
 import {
-  adminUpdateRuntimeConfigSchema, aiBillingCurrencies, devicePlatforms, registrationModes, userRoles, userStatuses,
-  type AdminAuditEntry, type AdminBackupResult, type AdminGcResult, type AdminInviteCode,
-  type AdminOverviewStats, type AdminRuntimeConfig, type AdminTopAiConsumer, type AdminUserRow, type AuthSessionResponse,
-  type CloudDevice, type CloudUserProfile
+  adminUpdateRuntimeConfigSchema, aiBillingCurrencies, aiCloudModelOptionSchema, aiCloudProviderIds,
+  devicePlatforms, registrationModes, userRoles, userStatuses,
+  type AdminAiProviderConfig, type AdminAuditEntry, type AdminBackupResult, type AdminGcResult,
+  type AdminInviteCode, type AdminOverviewStats, type AdminRuntimeConfig, type AdminTopAiConsumer,
+  type AdminUserRow, type AuthSessionResponse, type CloudDevice, type CloudUserProfile
 } from '../../../../src/shared/contracts/sync'
 
 // Validate the JSON boundary and strip fields that the console must never display or retain.
@@ -59,6 +60,14 @@ export const row = user.extend({
 }) satisfies z.ZodType<AdminUserRow>
 export const users = z.object({ items: z.array(row), total: count })
 
+const providerConfig = z.object({
+  id: z.enum(aiCloudProviderIds),
+  label: text,
+  enabled: z.boolean(),
+  baseUrl: text,
+  apiKeyConfigured: z.boolean()
+}) satisfies z.ZodType<AdminAiProviderConfig>
+
 const runtime = adminUpdateRuntimeConfigSchema.shape
 export const config = z.object({
   aiBillingCurrency: reading(runtime.aiBillingCurrency),
@@ -69,6 +78,8 @@ export const config = z.object({
   aiCacheHitPricePerMillion: reading(runtime.aiCacheHitPricePerMillion),
   aiOutputPricePerMillionCny: reading(runtime.aiOutputPricePerMillionCny),
   aiMaxStepsPerRun: reading(runtime.aiMaxStepsPerRun),
+  aiProviders: reading(z.array(providerConfig)),
+  aiModels: reading(z.array(aiCloudModelOptionSchema)),
   registrationMode: z.enum(registrationModes), defaultStorageQuotaBytes: count, maxAssetSizeBytes: count,
   aiProxyEnabled: z.boolean(), aiUpstreamBaseUrl: text, aiUpstreamModel: text,
   aiUpstreamApiKeyConfigured: z.boolean(), aiDefaultDailyQuota: count

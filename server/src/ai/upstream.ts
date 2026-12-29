@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import type { CloudAiToolCallDelta } from '../../../src/shared/contracts/ai.js'
+import type { CloudAiStreamRequest, CloudAiToolCallDelta } from '../../../src/shared/contracts/ai.js'
+import type { AiCloudModelOption, AiCloudProviderId } from '../../../src/shared/contracts/sync.js'
 import type { ReportedUsage } from './tokens.js'
 
 // A single bounded request cannot use billions of tokens. Reject corrupt
@@ -21,7 +22,12 @@ const toolCall = z.object({
 
 const completion = z.object({
   choices: z.array(z.object({
-    delta: z.object({ content: z.string().nullish(), tool_calls: z.array(toolCall).nullish() }).nullish(),
+    delta: z.object({
+      content: z.string().nullish(),
+      reasoning_content: z.string().nullish(),
+      reasoning: z.string().nullish(),
+      tool_calls: z.array(toolCall).nullish()
+    }).nullish(),
     finish_reason: z.string().nullish()
   })).optional(),
   usage: usage.nullish().catch(undefined),
@@ -29,10 +35,51 @@ const completion = z.object({
 })
 
 type UpstreamEvent =
+  | { reasoningDelta: string }
   | { delta: string }
   | { toolCallDelta: CloudAiToolCallDelta }
   | { finishReason: string }
   | { usage: ReportedUsage }
+
+export function buildUpstreamRequestBody(
+  input: CloudAiStreamRequest,
+  model: AiCloudModelOption,
+  providerId: AiCloudProviderId,
+  baseUrl: string,
+  legacy: boolean
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: model.id,
+    messages: input.messages,
+    stream: true,
+    tools: input.tools,
+    tool_choice: input.tool_choice,
+    stream_options: legacy ? undefined : { include_usage: true },
+    temperature: input.temperature,
+    max_tokens: input.maxTokens ?? 4096
+  }
+  const effort = input.reasoningEffort
+  if (effort && model.supportsReasoning !== false) {
+    const isDeepSeek = providerId === 'deepseek' || baseUrl.toLowerCase().includes('deepseek.com')
+    if (isDeepSeek) {
+      if (effort === 'none') {
+        body.thinking = { type: 'disabled' }
+      } else {
+        body.thinking = { type: 'enabled' }
+        body.reasoning_effort = effort === 'medium' ? 'high' : effort
+        // DeepSeek ignores/rejects temperature in thinking mode.
+        delete body.temperature
+      }
+    } else if (effort === 'none') {
+      if (model.reasoningLevels?.includes('none')) body.reasoning_effort = 'none'
+    } else {
+      body.reasoning_effort = effort === 'max' ? 'high' : effort
+      // OpenAI reasoning models reject temperature when reasoning is active.
+      delete body.temperature
+    }
+  }
+  return body
+}
 
 function dataField(event: string): string {
   if (event.length > 1024 * 1024) throw new Error('AI 事件过大')
@@ -94,6 +141,8 @@ export async function* deltas(body: NonNullable<Response['body']>, signal: Abort
       yield { usage: { ...reported } }
     }
     const choice = frame.choices?.[0]
+    const reasoning = choice?.delta?.reasoning_content ?? choice?.delta?.reasoning
+    if (reasoning) yield { reasoningDelta: reasoning }
     if (choice?.delta?.content) yield { delta: choice.delta.content }
     for (const call of choice?.delta?.tool_calls ?? []) {
       yield { toolCallDelta: {

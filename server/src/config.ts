@@ -12,7 +12,7 @@ import {
 } from '../../src/shared/contracts/sync.js'
 
 export type RuntimeSettings = Required<AdminRuntimeConfig>
-export type InitialConfig = Omit<RuntimeSettings, 'aiUpstreamApiKeyConfigured'> & { aiUpstreamApiKey: string }
+export type InitialConfig = Omit<RuntimeSettings, 'aiUpstreamApiKeyConfigured' | 'aiProviders' | 'aiModels'> & { aiUpstreamApiKey: string }
 
 const meteringSchema = adminUpdateRuntimeConfigSchema.pick({
   aiBillingCurrency: true, aiDefaultCreditBalance: true,

@@ -63,6 +63,8 @@ const props = {
   onVaultMutated(value) { report('mutation', value) },
   onOpenEntity(value) { report('entity', value) },
   onOpenSettings() { report('settings') },
+  onSelectModel(modelId) { report('model', modelId); render({ selectedModel: modelId }) },
+  onSelectReasoningEffort(effort) { report('effort', effort); render({ selectedReasoningEffort: effort }) },
   onSaveAsDocument(title, markdown) { return report('save', { title, markdown }) }
 }
 globalThis.fixture = {
@@ -380,6 +382,43 @@ describe('Workbench input and stream', () => {
     await page.getByText(/输入 10000（缓存命中 6000） · 输出 2000 · ¥0\.03/).waitFor()
     await page.evaluate(() => fixture.unmount())
     expect(await page.evaluate(() => fixture.count())).toBe(0)
+  }, 15_000)
+
+  it('switches curated cloud models and reasoning effort levels and renders collapsible thinking traces', async () => {
+    const models = [
+      {
+        id: 'deepseek-flash', label: 'DeepSeek Flash', description: '日常快答', provider: 'deepseek' as const,
+        enabled: true, isDefault: true, inputPricePerMillion: 2, cacheHitPricePerMillion: 0.04, outputPricePerMillion: 8,
+        offPeakDiscount: true, supportsReasoning: true, reasoningLevels: ['none', 'low', 'high', 'max'], defaultReasoningEffort: 'low' as const
+      },
+      {
+        id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', description: '深度推理', provider: 'deepseek' as const,
+        enabled: true, inputPricePerMillion: 9, cacheHitPricePerMillion: 0.3, outputPricePerMillion: 27,
+        offPeakDiscount: true, supportsReasoning: true, reasoningLevels: ['none', 'low', 'high', 'max'], defaultReasoningEffort: 'high' as const
+      }
+    ]
+    const api = await mount([session()], {}, {
+      quota: { ...quota, currency: 'CNY', creditBalance: 5, models },
+      selectedModel: 'deepseek-flash',
+      selectedReasoningEffort: 'low'
+    })
+    await page.getByTestId('agent-model-trigger').click()
+    await page.getByRole('option', { name: /DeepSeek V4 Pro/ }).click()
+    await page.getByTestId('agent-effort-trigger').click()
+    await page.getByRole('option', { name: /极致/ }).click()
+    await input().fill('深度规划架构')
+    await button('发送').click()
+    await button('停止').waitFor()
+    const sent = api.sendMessage.mock.calls[0]![0]
+    expect(sent).toMatchObject({ model: 'deepseek-v4-pro', reasoningEffort: 'max' })
+    await emit(
+      { sessionId: sent.sessionId, runId: sent.runId, type: 'reasoning_delta', delta: '第一步：核对需求约束。' },
+      { sessionId: sent.sessionId, runId: sent.runId, type: 'delta', delta: '已完成深度架构分析。' },
+      { sessionId: sent.sessionId, runId: sent.runId, type: 'done', message: assistant({ content: '已完成深度架构分析。' }) }
+    )
+    await page.getByText('已完成深度架构分析。').waitFor()
+    await page.getByRole('button', { name: /已思考/ }).click()
+    await page.getByText('第一步：核对需求约束。').waitFor()
   }, 15_000)
 })
 

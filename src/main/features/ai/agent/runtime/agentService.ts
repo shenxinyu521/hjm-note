@@ -138,7 +138,9 @@ export class AgentService implements ServiceContract {
       ...base, id: uuidv7(), role: 'user', content: input.prompt, contexts: input.contexts, images: input.images, status: 'done'
     }
     const assistant: AgentMessage = {
-      ...base, id: uuidv7(), role: 'assistant', content: '', steps: [], citations: [], status: 'streaming'
+      ...base, id: uuidv7(), role: 'assistant', content: '', steps: [], citations: [], status: 'streaming',
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {})
     }
     this.store.beginTurn(runId, user, assistant)
     this.start({ sessionId, runId, user, assistant, input, skill: skill?.promptTemplate, controller: new AbortController() })
@@ -198,6 +200,7 @@ export class AgentService implements ServiceContract {
     const { assistant, sessionId, runId } = turn
     assistant.updatedAt = Date.now()
     switch (event.type) {
+      case 'reasoning_delta': assistant.reasoning = (assistant.reasoning ?? '') + event.delta; break
       case 'delta': assistant.content += event.delta; break
       case 'step': {
         const steps = assistant.steps ??= []
@@ -265,8 +268,14 @@ export class AgentService implements ServiceContract {
         this.store.saveAssistant(assistant)
       } else {
         const history = this.store.history(sessionId)
+        const selectedModel = turn.input.model ?? (settings.provider === 'cloud' ? settings.cloudModel : undefined)
+        const selectedEffort = turn.input.reasoningEffort ?? settings.reasoningEffort
+        if (selectedModel && !assistant.model) assistant.model = selectedModel
+        if (selectedEffort && !assistant.reasoningEffort) assistant.reasoningEffort = selectedEffort
         initial = {
-          runId, userMessageId: user.id, mode: user.mode ?? 'agent', planApproved: false, stepCount: 0,
+          runId, userMessageId: user.id, mode: user.mode ?? 'agent',
+          model: selectedModel, reasoningEffort: selectedEffort,
+          planApproved: false, stepCount: 0,
           maxSteps: settings.maxStepsPerRun ?? defaultAgentAiPreferences.maxStepsPerRun,
           trustMode: settings.trustMode ?? defaultAgentAiPreferences.trustMode,
           messages: turnMessages(history, user, turn.input, settings.customSystemPrompt, turn.skill),
