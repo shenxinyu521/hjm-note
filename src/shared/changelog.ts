@@ -8,6 +8,20 @@ export interface ChangelogEntry {
 
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: '1.4.0',
+    date: '2026-12-29',
+    title: '全功能知识库 Agent × 多模型精算版',
+    summary: '以 LangGraph v1 打造可规划、可审批、可一键回滚的知识库级智能代理，升级 OpenAI/DeepSeek 原生 Responses API、多模型与推理等级切换、三段缓存金额精算，并打磨多项核心桌面交互。',
+    highlights: [
+      'LangGraph v1 全功能知识库 Agent（⌘⇧A）：支持多轮持久会话、@ 挂载任意文档/文件夹/多维表/标签、/ 快捷技能与 11 项全库读写工具，支持文档编辑、新建笔记、多维表建表插行与知识整理。',
+      'Plan 先规划后执行 + 红绿 Diff 审批 + 一键原子撤回：写操作默认生成变更提案卡片，审阅后勾选批准并自动记录快照；支持随时一键回滚全部变更，并可按需切换标准/自动信任模式。',
+      '多模型与推理等级自由切换：原生支持 OpenAI（GPT-6 系列含 GPT-6.3 Astra）与 DeepSeek（Flash / V4 Pro）Responses API（自定义中转支持 Responses / Chat 双模式），Agent 顶栏可实时切换模型与推理等级并自动折叠展示思维链。',
+      '三段 KV 缓存命中金额精算与 MCP 扩展：HJM·Cloud 按未命中输入 / 缓存命中 / 输出实时扣减账户余额（支持人民币 ¥ 与美元 $、DeepSeek 空闲时段 5 折），内置本地 MCP 服务器管理，并移除本机 Ollama 精简供给架构。',
+      '全新 5 栏 HJM·Cloud 管理后台：独立拆分「AI 与模型」与「注册与邀请」页面，支持顶部桌面端生效预览、按渠道归属的单行手风琴模型管理、官方准确参考价同步与 API Key 显隐切换。',
+      '高频桌面交互打磨：侧边栏目录行悬停精简为单一「…」操作图标；新建文件夹不再打断当前文档、原地侧栏行内命名；文档内 /database 支持直接输入名称一键新建并原地嵌入可编辑多维表。'
+    ]
+  },
+  {
     version: '1.3.0',
     date: '2026-12-28',
     title: '云端协同 × AI 知识副驾驶版',
