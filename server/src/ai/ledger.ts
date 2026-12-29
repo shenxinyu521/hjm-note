@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { AiCloudQuota, CloudAiStreamRequest } from '../../../src/shared/contracts/ai.js'
 import type { RuntimeSettings } from '../config.js'
 import { dayKey } from '../db/runtime.js'
-import { transaction } from '../db/schema.js'
+import { fromMicros, toMicros, transaction } from '../db/schema.js'
 import { ApiError } from '../middleware/http.js'
 import type { measureUsage } from './tokens.js'
 
@@ -24,24 +24,32 @@ export class UsageLedger {
 
   quota(userId: string, day: string, settings: RuntimeSettings): Required<AiCloudQuota> {
     const row = this.db.prepare(`SELECT u.ai_daily_quota, u.ai_daily_token_quota, u.ai_bonus_tokens, u.ai_unlimited,
-      d.request_count, d.billed_tokens, d.input_tokens, d.output_tokens, d.estimated_cost_cny
+      u.ai_credit_balance_micros, u.ai_credit_spent_micros,
+      d.request_count, d.billed_tokens, d.input_tokens, d.cached_input_tokens, d.output_tokens, d.estimated_cost_cny
       FROM users u LEFT JOIN ai_usage_daily d ON d.user_id = u.id AND d.day_key = ?
       WHERE u.id = ? AND u.deleted_at IS NULL`).get(day, userId)
     if (!row) throw new ApiError(404, '用户不存在')
+    const spentToday = Number(row.estimated_cost_cny)
     return {
       enabled: settings.aiProxyEnabled && settings.aiUpstreamApiKeyConfigured &&
         !!settings.aiUpstreamBaseUrl && !!settings.aiUpstreamModel,
       model: settings.aiUpstreamModel,
+      currency: settings.aiBillingCurrency,
+      creditBalance: fromMicros(Number(row.ai_credit_balance_micros)),
+      creditSpentToday: spentToday,
+      creditSpentTotal: fromMicros(Number(row.ai_credit_spent_micros)),
       dailyLimit: Number(row.ai_daily_quota), usedToday: Number(row.request_count),
       dailyTokenLimit: Number(row.ai_daily_token_quota), usedTokensToday: Number(row.billed_tokens),
-      inputTokensToday: Number(row.input_tokens), outputTokensToday: Number(row.output_tokens),
-      estimatedCostCnyToday: Number(row.estimated_cost_cny),
+      inputTokensToday: Number(row.input_tokens),
+      cachedInputTokensToday: Number(row.cached_input_tokens),
+      outputTokensToday: Number(row.output_tokens),
+      estimatedCostCnyToday: spentToday,
       bonusTokens: Number(row.ai_bonus_tokens), unlimited: Boolean(row.ai_unlimited),
       outputTokenWeight: settings.aiOutputTokenWeight, maxStepsPerRun: settings.aiMaxStepsPerRun
     }
   }
 
-  reserve(userId: string, input: CloudAiStreamRequest, settings: RuntimeSettings, now: number): Reservation {
+  reserve(userId: string, input: CloudAiStreamRequest, settings: RuntimeSettings, now: number, legacy = false): Reservation {
     const day = dayKey(now)
     const runId = input.runId ?? null
     const active = this.pending.get(userId) ?? new Set<Reservation>()
@@ -59,17 +67,29 @@ export class UsageLedger {
       }
       let holdsBonus = false
       if (!quota.unlimited) {
-        const remainingDaily = Math.max(0, quota.dailyTokenLimit - quota.usedTokensToday)
-        // Hold the minimum billable token. Only bonus holds carry across midnight.
-        const today = pending.filter(item => item.day === day).length
-        const previousBonus = pending.filter(item => item.day !== day && item.holdsBonus).length
-        const available = remainingDaily + Math.max(0, quota.bonusTokens - previousBonus)
-        if (available <= today) {
-          throw new ApiError(429, '今日云端 Token 额度已用完，可明天继续、联系管理员增加额度包或切换自带 API Key')
-        }
-        holdsBonus = today >= remainingDaily
-        if (!quota.dailyLimit || (!steps && quota.usedToday >= quota.dailyLimit)) {
+        if (!quota.dailyLimit) {
           throw new ApiError(429, '今日云端免费体验次数已用完，可明天继续或切换自带 API Key')
+        }
+        const priced = settings.aiInputPricePerMillionCny > 0 ||
+          settings.aiCacheHitPricePerMillion > 0 ||
+          settings.aiOutputPricePerMillionCny > 0
+        if (legacy) {
+          if (!steps && quota.usedToday >= quota.dailyLimit) {
+            throw new ApiError(429, '今日云端免费体验次数已用完，可明天继续或切换自带 API Key')
+          }
+        } else if (priced) {
+          if (toMicros(quota.creditBalance) <= pending.length) {
+            throw new ApiError(429, '云端 AI 余额不足，请联系管理员充值或切换自带 API Key')
+          }
+        } else {
+          const remainingDaily = Math.max(0, quota.dailyTokenLimit - quota.usedTokensToday)
+          const today = pending.filter(item => item.day === day).length
+          const previousBonus = pending.filter(item => item.day !== day && item.holdsBonus).length
+          const available = remainingDaily + Math.max(0, quota.bonusTokens - previousBonus)
+          if (available <= today) {
+            throw new ApiError(429, '今日云端 Token 额度已用完，可明天继续、联系管理员增加额度包或切换自带 API Key')
+          }
+          holdsBonus = today >= remainingDaily
         }
       }
       if (!steps) {
@@ -107,29 +127,38 @@ export class UsageLedger {
 
   settleUsage(hold: Reservation, settings: RuntimeSettings, charge: ReturnType<typeof measureUsage>, now: number): void {
     const { userId, day, runId, stepIndex } = hold
-    const { usage: { inputTokens, outputTokens, billedTokens, estimated }, estimatedCostCny } = charge
+    const { usage: { inputTokens, cachedInputTokens, outputTokens, billedTokens, estimated }, estimatedCostCny } = charge
+    const costMicros = toMicros(estimatedCostCny)
     transaction(this.db, () => {
       // Read balances again under the write lock. Other streams and admin grants
       // may have settled since admission. Prices and the model stay fixed per call.
       const current = this.quota(userId, day, settings)
       const dailyRoom = current.unlimited ? billedTokens : Math.max(0, current.dailyTokenLimit - current.usedTokensToday)
       const bonusSpent = Math.min(current.bonusTokens, Math.max(0, billedTokens - dailyRoom))
-      if (bonusSpent) {
-        this.db.prepare(`UPDATE users SET ai_bonus_tokens = ai_bonus_tokens - ?,
-          updated_at = ?, revision = revision + 1 WHERE id = ?`).run(bonusSpent, now, userId)
+      const balanceDeduct = current.unlimited ? 0 : costMicros
+      if (bonusSpent || costMicros) {
+        this.db.prepare(`UPDATE users SET
+          ai_bonus_tokens = ai_bonus_tokens - ?,
+          ai_credit_balance_micros = MAX(0, ai_credit_balance_micros - ?),
+          ai_credit_spent_micros = ai_credit_spent_micros + ?,
+          updated_at = ?, revision = revision + 1 WHERE id = ?`)
+          .run(bonusSpent, balanceDeduct, costMicros, now, userId)
       }
-      const amounts = [inputTokens, outputTokens, billedTokens, bonusSpent, estimatedCostCny]
+      const amounts = [inputTokens, cachedInputTokens, outputTokens, billedTokens, bonusSpent, estimatedCostCny]
       // A run continuing across UTC+8 midnight needs a new day with zero new requests.
-      this.db.prepare(`INSERT INTO ai_usage_daily (user_id, day_key, request_count, input_tokens, output_tokens,
-        billed_tokens, bonus_tokens_spent, estimated_cost_cny, created_at, updated_at)
-        VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, day_key) DO UPDATE SET
-        input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens,
-        billed_tokens = billed_tokens + excluded.billed_tokens, bonus_tokens_spent = bonus_tokens_spent + excluded.bonus_tokens_spent,
+      this.db.prepare(`INSERT INTO ai_usage_daily (user_id, day_key, request_count, input_tokens, cached_input_tokens,
+        output_tokens, billed_tokens, bonus_tokens_spent, estimated_cost_cny, created_at, updated_at)
+        VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, day_key) DO UPDATE SET
+        input_tokens = input_tokens + excluded.input_tokens,
+        cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
+        output_tokens = output_tokens + excluded.output_tokens,
+        billed_tokens = billed_tokens + excluded.billed_tokens,
+        bonus_tokens_spent = bonus_tokens_spent + excluded.bonus_tokens_spent,
         estimated_cost_cny = round(estimated_cost_cny + excluded.estimated_cost_cny, 6),
         updated_at = excluded.updated_at, revision = revision + 1`).run(userId, day, ...amounts, now, now)
       this.db.prepare(`INSERT INTO ai_usage_ledger (user_id, day_key, run_id, step_index, model, input_tokens,
-        output_tokens, billed_tokens, bonus_tokens_spent, estimated_cost_cny, estimated, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        cached_input_tokens, output_tokens, billed_tokens, bonus_tokens_spent, estimated_cost_cny, estimated, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(userId, day, runId, stepIndex, settings.aiUpstreamModel, ...amounts, Number(estimated), now, now)
     })
     this.release(hold)

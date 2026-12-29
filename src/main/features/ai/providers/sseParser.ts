@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { AiCloudQuota, AiTokenUsage, CloudAiToolCallDelta } from '../../../../shared/contracts/ai'
+import { aiBillingCurrencies } from '../../../../shared/contracts/sync'
 
 export type StreamProtocol = 'openai' | 'anthropic' | 'cloud'
 export interface StreamResult { quota?: AiCloudQuota; usage?: AiTokenUsage }
@@ -11,20 +12,28 @@ const count = z.int().nonnegative()
 export const cloudQuotaSchema = z.object({
   enabled: z.boolean(), usedToday: count, dailyLimit: count, model: z.string(),
   dailyTokenLimit: count.optional(), usedTokensToday: count.optional(), inputTokensToday: count.optional(),
-  outputTokensToday: count.optional(), bonusTokens: count.optional(), unlimited: z.boolean().optional(),
-  outputTokenWeight: z.number().nonnegative().optional(), maxStepsPerRun: count.optional(),
-  estimatedCostCnyToday: z.number().nonnegative().optional()
+  outputTokensToday: count.optional(), cachedInputTokensToday: count.optional(), bonusTokens: count.optional(),
+  unlimited: z.boolean().optional(), outputTokenWeight: z.number().nonnegative().optional(),
+  maxStepsPerRun: count.optional(), estimatedCostCnyToday: z.number().nonnegative().optional(),
+  currency: z.enum(aiBillingCurrencies).optional(), creditBalance: z.number().nonnegative().optional(),
+  creditSpentToday: z.number().nonnegative().optional(), creditSpentTotal: z.number().nonnegative().optional()
 })
 export const tokenUsageSchema = z.object({
   inputTokens: count, outputTokens: count, totalTokens: count,
-  billedTokens: count.optional(), estimated: z.boolean().optional()
+  cachedInputTokens: count.optional(), billedTokens: count.optional(),
+  cost: z.number().nonnegative().optional(), currency: z.enum(aiBillingCurrencies).optional(),
+  estimated: z.boolean().optional()
 })
 const cloudDone = z.object({ usage: tokenUsageSchema.optional(), quota: cloudQuotaSchema.optional() })
 const toolDelta = z.object({
   index: count.max(31), id: z.string().max(128).optional(),
   name: z.string().max(128).optional(), argumentsDelta: z.string().max(64_000).optional()
 })
-const openAiUsage = z.object({ prompt_tokens: count, completion_tokens: count, total_tokens: count.optional() })
+const openAiUsage = z.object({
+  prompt_tokens: count, completion_tokens: count, total_tokens: count.optional(),
+  prompt_cache_hit_tokens: count.optional(), cache_read_input_tokens: count.optional(),
+  prompt_tokens_details: z.object({ cached_tokens: count.optional() }).optional()
+})
 
 /** Only messages written locally may cross the process boundary. */
 export class AiStreamError extends Error {}
@@ -131,6 +140,7 @@ export async function* parseAiStream(body: Body, protocol: StreamProtocol, signa
   let finished = false
   const result: StreamResult = {}
   let inputTokens: number | undefined
+  let cachedInputTokens: number | undefined
   for await (const { event, data } of parseSse(body, signal)) {
     if (event === 'error') reportedError(data)
     if (event === 'ping' || !data.trim()) continue
@@ -155,12 +165,23 @@ export async function* parseAiStream(body: Body, protocol: StreamProtocol, signa
       const type = item.type ?? event
       if (type === 'message_stop') return result
       if (type === 'message_start' && record(item.message) && record(item.message.usage)) {
-        inputTokens = count.safeParse(item.message.usage.input_tokens).data
+        const baseInput = count.safeParse(item.message.usage.input_tokens).data
+        const cacheRead = count.safeParse(item.message.usage.cache_read_input_tokens).data ?? 0
+        const cacheCreation = count.safeParse(item.message.usage.cache_creation_input_tokens).data ?? 0
+        if (baseInput !== undefined) {
+          inputTokens = baseInput + cacheRead + cacheCreation
+          cachedInputTokens = cacheRead > 0 ? cacheRead : undefined
+        }
       }
       // Anthropic reports cumulative output, not the increment for this delta.
       if (type === 'message_delta' && record(item.usage) && inputTokens !== undefined) {
         const outputTokens = count.safeParse(item.usage.output_tokens).data
-        if (outputTokens !== undefined) result.usage = { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens }
+        if (outputTokens !== undefined) {
+          result.usage = {
+            inputTokens, outputTokens, totalTokens: inputTokens + outputTokens,
+            ...(cachedInputTokens ? { cachedInputTokens } : {})
+          }
+        }
       }
       if (type === 'content_block_delta' && record(item.delta) &&
           typeof item.delta.text === 'string' && item.delta.text) yield item.delta.text
@@ -169,8 +190,16 @@ export async function* parseAiStream(body: Body, protocol: StreamProtocol, signa
       if (item.usage != null) {
         const usage = openAiUsage.safeParse(item.usage)
         if (usage.success) {
-          const { prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens } = usage.data
-          result.usage = { inputTokens, outputTokens, totalTokens: total_tokens ?? inputTokens + outputTokens }
+          const {
+            prompt_tokens: promptTokens, completion_tokens: outputTokens, total_tokens,
+            prompt_tokens_details, prompt_cache_hit_tokens, cache_read_input_tokens
+          } = usage.data
+          const cached = prompt_tokens_details?.cached_tokens ?? prompt_cache_hit_tokens ?? cache_read_input_tokens
+          const boundedCached = cached !== undefined && cached > 0 ? Math.min(promptTokens, cached) : undefined
+          result.usage = {
+            inputTokens: promptTokens, outputTokens, totalTokens: total_tokens ?? promptTokens + outputTokens,
+            ...(boundedCached !== undefined ? { cachedInputTokens: boundedCached } : {})
+          }
         }
       }
       const choice: unknown = Array.isArray(item.choices) ? item.choices[0] : undefined

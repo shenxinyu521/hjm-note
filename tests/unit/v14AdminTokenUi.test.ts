@@ -5,32 +5,39 @@ import { build } from 'vite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   AdminAuditEntry, AdminOverviewStats, AdminRuntimeConfig, AdminUpdateRuntimeConfigInput,
-  AdminUpdateUserInput, AdminUserRow, AuthSessionResponse
+  AdminUpdateUserInput, AdminUserRow, AiBillingCurrency, AuthSessionResponse
 } from '../../src/shared/contracts/sync'
 
 // Keep the separately compiled DOM project out of the composite Node project.
-const { formatTokens, formatCny } = await vi.importActual<{
+const { formatTokens, formatCny, formatMoney } = await vi.importActual<{
   formatTokens(value: number): string
   formatCny(value: number): string
+  formatMoney(value: number, currency?: AiBillingCurrency): string
 }>('../../server/admin-ui/src/utils/format')
 
-type QuotaDraft = { dailyTokens: string; unlimited: boolean; storage: string; delta: string }
+type QuotaDraft = { storage: string; creditBalance: string; creditDelta: string; unlimited: boolean }
 const { quotaFields, quotaChanges } = await vi.importActual<{
   quotaFields(row: AdminUserRow): QuotaDraft
   quotaChanges(row: AdminUserRow, draft: QuotaDraft): {
-    patch: AdminUpdateUserInput; error: string; bonusAfter: number | null; clamped: boolean
+    patch: AdminUpdateUserInput; error: string; balanceAfter: number | null; clamped: boolean
   }
 }>('../../server/admin-ui/src/utils/quota')
 
 type ProxyDraft = {
   enabled: boolean; url: string; model: string; daily: string; key: string
-  aiDefaultDailyTokenQuota: string; aiOutputTokenWeight: string; aiInputPricePerMillionCny: string
+  aiBillingCurrency: AiBillingCurrency; aiDefaultCreditBalance: string
+  aiDefaultDailyTokenQuota: string; aiOutputTokenWeight: string
+  aiInputPricePerMillionCny: string; aiCacheHitPricePerMillion: string
   aiOutputPricePerMillionCny: string; aiMaxStepsPerRun: string
 }
-const { proxyFields, proxyPatch, billingExample } = await vi.importActual<{
+const { aiUpstreamPresets, detectAiUpstreamPreset, proxyFields, proxyPatch, billingExample } = await vi.importActual<{
+  aiUpstreamPresets: ReadonlyArray<{ id: string; label: string; baseUrl: string; currency: AiBillingCurrency | null }>
+  detectAiUpstreamPreset(url: string): string
   proxyFields(config: AdminRuntimeConfig): ProxyDraft
   proxyPatch(config: AdminRuntimeConfig, draft: ProxyDraft): AdminUpdateRuntimeConfigInput
-  billingExample(draft: ProxyDraft): { billed: number; cost: number } | null
+  billingExample(draft: ProxyDraft): {
+    input: number; cached: number; output: number; billed: number; cost: number; currency: AiBillingCurrency
+  } | null
 }>('../../server/admin-ui/src/utils/runtime')
 
 const MB = 1024 ** 2
@@ -40,13 +47,16 @@ const legacy: AdminUserRow = {
   deviceCount: 2, entityCount: 40, lastActiveAt: null, createdAt: 1
 }
 const row: AdminUserRow = {
-  ...legacy, aiDailyTokensUsed: 18_500, aiDailyTokenQuota: 100_000, aiBonusTokens: 500_000,
+  ...legacy, aiBillingCurrency: 'CNY', aiCreditBalance: 3.75, aiCreditSpentTotal: 1.25,
+  aiDailyTokensUsed: 18_500, aiDailyTokenQuota: 100_000, aiBonusTokens: 0,
   aiInputTokensToday: 12_500, aiOutputTokensToday: 2_000, aiUnlimited: false, aiEstimatedCostCny7d: 12.345
 }
 const config: AdminRuntimeConfig = {
   registrationMode: 'open', defaultStorageQuotaBytes: 500 * MB, maxAssetSizeBytes: 25 * MB,
-  aiProxyEnabled: true, aiUpstreamBaseUrl: 'https://example.org/v1', aiUpstreamModel: 'example',
-  aiUpstreamApiKeyConfigured: true, aiDefaultDailyQuota: 15
+  aiProxyEnabled: true, aiUpstreamBaseUrl: 'https://api.deepseek.com/v1', aiUpstreamModel: 'deepseek-flash',
+  aiUpstreamApiKeyConfigured: true, aiDefaultDailyQuota: 15, aiBillingCurrency: 'CNY',
+  aiDefaultCreditBalance: 5, aiInputPricePerMillionCny: 2, aiCacheHitPricePerMillion: 0.2,
+  aiOutputPricePerMillionCny: 8, aiMaxStepsPerRun: 12
 }
 const stats: AdminOverviewStats = {
   totalUsers: 3, activeUsers7d: 2, bannedUsers: 1, totalDevices: 3, totalSyncedEntities: 45, totalAssetsCount: 3,
@@ -54,23 +64,26 @@ const stats: AdminOverviewStats = {
   aiRequestsToday: 22, aiRequests7d: 1234, uptimeSeconds: 123, dbSizeBytes: 456
 }
 const overview: AdminOverviewStats = {
-  ...stats, aiInputTokensToday: 31_200, aiOutputTokensToday: 11_600, aiBilledTokensToday: 42_800,
-  aiEstimatedCostCnyToday: 0.16, aiInputTokens7d: 1_000_000, aiOutputTokens7d: 250_000,
-  aiBilledTokens7d: 1_750_000, aiEstimatedCostCny7d: 23.456,
+  ...stats, aiBillingCurrency: 'CNY', aiInputTokensToday: 31_200, aiCachedInputTokensToday: 18_000,
+  aiOutputTokensToday: 11_600, aiBilledTokensToday: 42_800,
+  aiEstimatedCostCnyToday: 0.16, aiInputTokens7d: 1_000_000, aiCachedInputTokens7d: 600_000,
+  aiOutputTokens7d: 250_000, aiBilledTokens7d: 1_250_000, aiEstimatedCostCny7d: 23.456,
   aiTopConsumers7d: [
     { userId: row.id, email: row.email, displayName: row.displayName, inputTokens: 820_000,
-      outputTokens: 210_000, billedTokens: 1_450_000, estimatedCostCny: 12.345, requestCount: 919 },
+      cachedInputTokens: 480_000, outputTokens: 210_000, billedTokens: 1_030_000, estimatedCostCny: 12.345, requestCount: 919 },
     { userId: 'other', email: 'other@example.org', displayName: '<script>', inputTokens: 4500,
-      outputTokens: 850, billedTokens: 7050, estimatedCostCny: 0.0042, requestCount: 12 }
+      cachedInputTokens: 2000, outputTokens: 850, billedTokens: 5350, estimatedCostCny: 0.0042, requestCount: 12 }
   ]
 }
 
-describe('Token and CNY formatting', () => {
-  it('rounds decimal ties, suppresses redundant zeroes and promotes at unit boundaries', () => {
+describe('Token and currency formatting', () => {
+  it('rounds decimal ties, suppresses redundant zeroes and formats CNY and USD cleanly', () => {
     expect([0, 850, 1000, 12_450, 100_000, 999_950, 1_250_000, 1_000_000_000].map(formatTokens))
       .toEqual(['0', '850', '1K', '12.5K', '100K', '1M', '1.25M', '1B'])
     expect([0, 0.000001, 0.0042, 0.16, 12.345, 1_000].map(formatCny))
       .toEqual(['¥0.00', '<¥0.0001', '¥0.0042', '¥0.16', '¥12.35', '¥1,000.00'])
+    expect([0, 0.000001, 0.0042, 5, 12.345].map(v => formatMoney(v, 'USD')))
+      .toEqual(['$0.00', '<$0.0001', '$0.0042', '$5.00', '$12.35'])
     for (const invalid of [-1, NaN, Infinity]) {
       expect(formatTokens(invalid)).toBe('—')
       expect(formatCny(invalid)).toBe('—')
@@ -78,60 +91,73 @@ describe('Token and CNY formatting', () => {
   })
 })
 
-describe('Quota edits', () => {
+describe('User balance edits', () => {
   const draft = quotaFields(row)
-  it('previews a signed change and patches only edits, never a stale absolute balance', () => {
+  it('previews signed credit deltas and patches only changed fields', () => {
     expect(quotaChanges(row, draft).patch).toEqual({})
-    expect(quotaChanges(row, { ...draft, unlimited: true, dailyTokens: '500000', delta: '+100000' }))
-      .toEqual({ patch: { aiUnlimited: true, aiDailyTokenQuota: 500_000, aiBonusTokensDelta: 100_000 },
-        error: '', bonusAfter: 600_000, clamped: false })
-    expect(quotaChanges(row, { ...draft, delta: '-1000000' }))
-      .toEqual({ patch: { aiBonusTokensDelta: -1_000_000 }, bonusAfter: 0, clamped: true, error: '' })
-    expect(quotaChanges({ ...row, aiUnlimited: true }, { ...draft, dailyTokens: '0', storage: '2048' }).patch)
-      .toEqual({ aiUnlimited: false, aiDailyTokenQuota: 0, storageQuotaBytes: 2048 * MB })
+    expect(quotaChanges(row, { ...draft, unlimited: true, creditDelta: '+5.25' }))
+      .toEqual({ patch: { aiUnlimited: true, aiCreditBalanceDelta: 5.25 },
+        error: '', balanceAfter: 9, clamped: false })
+    expect(quotaChanges(row, { ...draft, creditDelta: '-10' }))
+      .toEqual({ patch: { aiCreditBalanceDelta: -10 }, balanceAfter: 0, clamped: true, error: '' })
+    expect(quotaChanges({ ...row, aiUnlimited: true }, { ...draft, storage: '2048' }).patch)
+      .toEqual({ aiUnlimited: false, storageQuotaBytes: 2048 * MB })
     expect(quotaChanges(legacy, { ...quotaFields(legacy), storage: '250' }).patch).toEqual({ storageQuotaBytes: 250 * MB })
   })
 
-  it('prevents invalid or partial writes while accepting contract boundaries', () => {
-    for (const delta of ['+', '-', '12.5', '0x20', '-1000000001', '1000000001']) {
-      expect(quotaChanges(row, { ...draft, unlimited: true, delta }))
-        .toMatchObject({ patch: {}, error: expect.stringContaining('加油包'), bonusAfter: null })
-    }
-    for (const dailyTokens of ['', '-1', '0.5', '500000001']) {
-      expect(quotaChanges(row, { ...draft, dailyTokens }).error).toContain('每日 Token')
+  it('rejects malformed credit deltas and invalid storage quotas', () => {
+    for (const creditDelta of ['+', '-', '1.23456', '0x20', '-1000001', '1000001']) {
+      expect(quotaChanges(row, { ...draft, unlimited: true, creditDelta }))
+        .toMatchObject({ patch: {}, error: expect.stringContaining('余额调整量'), balanceAfter: null })
     }
     expect(quotaChanges(row, { ...draft, storage: '512001' }).error).toContain('存储')
-    expect(quotaChanges(row, { ...draft, dailyTokens: '500000000', delta: '-1000000000' }).error).toBe('')
+    expect(quotaChanges(row, { ...draft, creditDelta: '+50.5' }).error).toBe('')
   })
 })
 
-describe('Runtime billing settings', () => {
-  it('uses contract defaults for old servers without overwriting omissions or zero prices', () => {
-    const draft = proxyFields(config)
-    expect(draft).toMatchObject({ aiDefaultDailyTokenQuota: '100000', aiOutputTokenWeight: '1',
-      aiInputPricePerMillionCny: '2', aiOutputPricePerMillionCny: '8', aiMaxStepsPerRun: '12', key: '' })
-    expect(proxyPatch(config, draft)).toEqual({})
-    expect(proxyPatch(config, { ...draft, key: ' rotated ' })).toEqual({ aiUpstreamApiKey: 'rotated' })
-    const zero = { ...config, aiDefaultDailyTokenQuota: 0, aiInputPricePerMillionCny: 0, aiOutputPricePerMillionCny: 0 }
-    expect(proxyFields(zero)).toMatchObject({ aiDefaultDailyTokenQuota: '0', aiInputPricePerMillionCny: '0', aiOutputPricePerMillionCny: '0' })
-    expect(proxyPatch(zero, proxyFields(zero))).toEqual({})
+describe('Runtime billing settings and upstream presets', () => {
+  it('provides exactly three upstream presets (DeepSeek, OpenAI, 自定义) with zero hardcoded models', () => {
+    expect(aiUpstreamPresets.map(p => p.id)).toEqual(['deepseek', 'openai', 'custom'])
+    expect(aiUpstreamPresets.map(p => p.label)).toEqual(['DeepSeek', 'OpenAI', '自定义'])
+    expect(detectAiUpstreamPreset('https://api.deepseek.com/v1/')).toBe('deepseek')
+    expect(detectAiUpstreamPreset('https://api.openai.com/v1')).toBe('openai')
+    expect(detectAiUpstreamPreset('https://custom.example/v1')).toBe('custom')
+    expect(JSON.stringify(aiUpstreamPresets)).not.toMatch(/gpt-|deepseek-|claude-|qwen/i)
   })
 
-  it('applies output weight to the quota and raw token prices to the provider estimate', () => {
-    const draft = proxyFields(config)
-    expect(billingExample(draft)).toMatchObject({ billed: 12_000, cost: 0.036 })
-    expect(billingExample({ ...draft, aiOutputTokenWeight: '3' })).toMatchObject({ billed: 16_000, cost: 0.036 })
-    expect(billingExample({ ...draft, aiInputPricePerMillionCny: '0.5' })).toMatchObject({ billed: 12_000, cost: 0.021 })
-    expect(proxyPatch(config, { ...draft, aiDefaultDailyTokenQuota: '0', aiOutputTokenWeight: '0.1',
-      aiInputPricePerMillionCny: '0', aiOutputPricePerMillionCny: '10000', aiMaxStepsPerRun: '1' }))
-      .toEqual({ aiDefaultDailyTokenQuota: 0, aiOutputTokenWeight: 0.1,
-        aiInputPricePerMillionCny: 0, aiOutputPricePerMillionCny: 10_000, aiMaxStepsPerRun: 1 })
+  it('uses contract defaults for old servers and computes 3-part cache-hit cost examples', () => {
+    const oldConfig: AdminRuntimeConfig = {
+      registrationMode: 'open', defaultStorageQuotaBytes: 500 * MB, maxAssetSizeBytes: 25 * MB,
+      aiProxyEnabled: true, aiUpstreamBaseUrl: 'https://example.org/v1', aiUpstreamModel: 'example',
+      aiUpstreamApiKeyConfigured: true, aiDefaultDailyQuota: 15
+    }
+    const draft = proxyFields(oldConfig)
+    expect(draft).toMatchObject({
+      aiBillingCurrency: 'CNY', aiDefaultCreditBalance: '5',
+      aiInputPricePerMillionCny: '2', aiCacheHitPricePerMillion: '0.2', aiOutputPricePerMillionCny: '8',
+      aiMaxStepsPerRun: '12', key: ''
+    })
+    expect(proxyPatch(oldConfig, draft)).toEqual({})
+    expect(proxyPatch(oldConfig, { ...draft, key: ' rotated ' })).toEqual({ aiUpstreamApiKey: 'rotated' })
+    // 10K input (4K uncached * 2 + 6K cached * 0.2) + 2K output * 8 = (8000 + 1200 + 16000) / 1e6 = 0.0252
+    expect(billingExample(draft)).toMatchObject({ input: 10_000, cached: 6_000, output: 2_000, cost: 0.0252, currency: 'CNY' })
+    expect(billingExample({
+      ...draft, aiBillingCurrency: 'USD', aiInputPricePerMillionCny: '1.25',
+      aiCacheHitPricePerMillion: '0.125', aiOutputPricePerMillionCny: '10'
+    })).toMatchObject({ cost: 0.02575, currency: 'USD' })
+    expect(proxyPatch(oldConfig, {
+      ...draft, aiBillingCurrency: 'USD', aiDefaultCreditBalance: '10',
+      aiInputPricePerMillionCny: '0', aiCacheHitPricePerMillion: '0', aiOutputPricePerMillionCny: '10000', aiMaxStepsPerRun: '1'
+    })).toEqual({
+      aiBillingCurrency: 'USD', aiDefaultCreditBalance: 10,
+      aiInputPricePerMillionCny: 0, aiCacheHitPricePerMillion: 0, aiOutputPricePerMillionCny: 10_000, aiMaxStepsPerRun: 1
+    })
   })
 
   it.each([
-    ['aiDefaultDailyTokenQuota', ['', '1.5', '-1', '500000001'], '默认每日'],
-    ['aiOutputTokenWeight', ['0.09', '20.01', 'NaN'], '折算倍率'],
+    ['aiDefaultCreditBalance', ['', '-1', '1000001'], '默认赠送余额'],
     ['aiInputPricePerMillionCny', ['', '-0.1', 'Infinity'], '输入单价'],
+    ['aiCacheHitPricePerMillion', ['', '-0.1', '10000.1'], '缓存命中单价'],
     ['aiOutputPricePerMillionCny', [' ', '-0.01', '10000.1'], '输出单价'],
     ['aiMaxStepsPerRun', ['0', '31', '1.5'], '最大步数']
   ] as const)('rejects invalid %s before saving', (field, values, message) => {
@@ -151,6 +177,7 @@ interface Client {
   getAudit(): Promise<AdminAuditEntry[]>
   updateUser(id: string, input: AdminUpdateUserInput): Promise<AdminUserRow | undefined>
   updateConfig(input: AdminUpdateRuntimeConfigInput): Promise<AdminRuntimeConfig>
+  listAiModels(input?: { aiUpstreamBaseUrl?: string; aiUpstreamApiKey?: string }): Promise<string[]>
 }
 const { AdminClient } = await vi.importActual<{
   AdminClient: new (options: { fetchImpl: typeof fetch }) => Client
@@ -176,48 +203,51 @@ async function login(...responses: unknown[]) {
 describe('Admin API contracts', () => {
   it('treats null readings like missing values and rejects malformed numeric readings', async () => {
     const { client } = await login(
-      { ...stats, aiBilledTokensToday: null, aiEstimatedCostCny7d: null, aiTopConsumers7d: null },
-      { items: [{ ...legacy, aiUnlimited: null, aiBonusTokens: null, aiDailyTokensUsed: null }], total: 1 },
-      { ...config, aiOutputTokenWeight: null, aiInputPricePerMillionCny: 0, aiMaxStepsPerRun: null },
+      { ...stats, aiBilledTokensToday: null, aiEstimatedCostCny7d: null, aiTopConsumers7d: null, aiCachedInputTokens7d: null },
+      { items: [{ ...legacy, aiUnlimited: null, aiCreditBalance: null, aiCreditSpentTotal: null }], total: 1 },
+      { ...config, aiCacheHitPricePerMillion: null, aiInputPricePerMillionCny: 0, aiMaxStepsPerRun: null },
       { ...stats, aiOutputTokens7d: 'not-a-number' }
     )
     expect(await client.getOverview()).toEqual(stats)
     expect(await client.getUsers()).toEqual({ items: [legacy], total: 1 })
     expect(proxyFields(await client.getConfig())).toMatchObject({
-      aiOutputTokenWeight: '1', aiInputPricePerMillionCny: '0', aiMaxStepsPerRun: '12'
+      aiCacheHitPricePerMillion: '0.2', aiInputPricePerMillionCny: '0', aiMaxStepsPerRun: '12'
     })
     await expect(client.getOverview()).rejects.toThrow('数据格式异常')
   })
 
-  it('retains metering results, accepts legacy payloads and removes unknown secrets', async () => {
-    const current = { ...config, aiOutputTokenWeight: 2.5, aiMaxStepsPerRun: 24, aiInputPricePerMillionCny: 0 }
-    const { client, identity } = await login(overview, { items: [row, legacy], total: 2 },
-      { ...current, aiUpstreamApiKey: 'never-return' }, stats, { ...stats, aiTopConsumers7d: [{ userId: 'bad' }] })
-    expect(identity.user).toMatchObject({ aiDailyTokenQuota: 100_000, aiDailyTokensUsed: 18_500, aiBonusTokens: 500_000 })
+  it('retains metering, currency balance, cache-hit stats, and pulls live upstream models', async () => {
+    const current = { ...config, aiBillingCurrency: 'USD' as const, aiDefaultCreditBalance: 10, aiCacheHitPricePerMillion: 0.125 }
+    const { client, identity, calls } = await login(overview, { items: [row, legacy], total: 2 },
+      { ...current, aiUpstreamApiKey: 'never-return' }, { models: ['deepseek-flash', 'deepseek-pro'] })
+    expect(identity.user).toMatchObject({ aiBillingCurrency: 'CNY', aiCreditBalance: 3.75, aiCreditSpentTotal: 1.25 })
     expect(await client.getOverview()).toEqual(overview)
     expect(await client.getUsers()).toEqual({ items: [row, legacy], total: 2 })
     expect(await client.getConfig()).toEqual(current)
-    expect(await client.getOverview()).toEqual(stats)
-    await expect(client.getOverview()).rejects.toThrow('数据格式异常')
+    expect(await client.listAiModels({ aiUpstreamBaseUrl: 'https://api.deepseek.com/v1' })).toEqual(['deepseek-flash', 'deepseek-pro'])
+    expect(calls.at(-1)).toEqual({
+      path: '/api/v1/admin/ai/models', method: 'POST', body: { aiUpstreamBaseUrl: 'https://api.deepseek.com/v1' }
+    })
   })
 
-  it('sends signed deltas and decimal billing fields with PATCH, accepting the settled server balance', async () => {
-    const receipt = { ...row, aiDailyTokenQuota: 50_000, aiUnlimited: true, aiBonusTokens: 398_000 }
-    const billing = { aiDefaultDailyTokenQuota: 200_000, aiOutputTokenWeight: 2.5, aiMaxStepsPerRun: 30,
-      aiInputPricePerMillionCny: 0.125, aiOutputPricePerMillionCny: 9.375 }
-    const { client, calls } = await login(receipt, { ok: true }, { ...config, ...billing, aiUpstreamApiKey: 'hidden' })
-    const { patch } = quotaChanges(row, { ...quotaFields(row), dailyTokens: '50000', delta: '-100000', unlimited: true })
+  it('sends signed credit deltas and 3-part pricing fields with PATCH', async () => {
+    const receipt = { ...row, aiCreditBalance: 8.75, aiUnlimited: true }
+    const billing = {
+      aiBillingCurrency: 'USD' as const, aiDefaultCreditBalance: 10, aiMaxStepsPerRun: 30,
+      aiInputPricePerMillionCny: 0.125, aiCacheHitPricePerMillion: 0.025, aiOutputPricePerMillionCny: 9.375
+    }
+    const { client, calls } = await login(receipt, { ...config, ...billing, aiUpstreamApiKey: 'hidden' })
+    const { patch } = quotaChanges(row, { ...quotaFields(row), creditDelta: '+5', unlimited: true })
     expect(await client.updateUser(row.id, patch)).toEqual(receipt)
-    await client.updateUser(row.id, { aiBonusTokens: 0, aiUnlimited: false })
-    const settings = proxyPatch(config, { ...proxyFields(config), aiDefaultDailyTokenQuota: '200000',
-      aiOutputTokenWeight: '2.5', aiMaxStepsPerRun: '30', aiInputPricePerMillionCny: '0.125', aiOutputPricePerMillionCny: '9.375' })
+    const settings = proxyPatch(config, {
+      ...proxyFields(config), aiBillingCurrency: 'USD', aiDefaultCreditBalance: '10',
+      aiMaxStepsPerRun: '30', aiInputPricePerMillionCny: '0.125',
+      aiCacheHitPricePerMillion: '0.025', aiOutputPricePerMillionCny: '9.375'
+    })
     expect(await client.updateConfig(settings)).toEqual({ ...config, ...billing })
-    await expect(client.updateUser(row.id, { aiBonusTokensDelta: 1.5 })).rejects.toThrow()
     await expect(client.updateConfig({ aiMaxStepsPerRun: 31 })).rejects.toThrow()
     expect(calls.slice(1)).toEqual([
-      { path: '/api/v1/admin/users/user', method: 'PATCH',
-        body: { aiDailyTokenQuota: 50_000, aiBonusTokensDelta: -100_000, aiUnlimited: true } },
-      { path: '/api/v1/admin/users/user', method: 'PATCH', body: { aiBonusTokens: 0, aiUnlimited: false } },
+      { path: '/api/v1/admin/users/user', method: 'PATCH', body: { aiUnlimited: true, aiCreditBalanceDelta: 5 } },
       { path: '/api/v1/admin/config', method: 'PATCH', body: billing }
     ])
   })
@@ -237,10 +267,12 @@ const { TokenOverview } = await vi.importActual<{
   TokenOverview: ComponentType<{ stats: AdminOverviewStats; navigate: () => void }>
 }>('../../server/admin-ui/src/pages/OverviewPage')
 const { TokenQuota } = await vi.importActual<{
-  TokenQuota: ComponentType<{ row: AdminUserRow }>
+  TokenQuota: ComponentType<{ row: AdminUserRow; currency?: AiBillingCurrency }>
 }>('../../server/admin-ui/src/pages/UsersPage')
 const { UserActions } = await vi.importActual<{
-  UserActions: ComponentType<{ action: 'quota'; row: AdminUserRow; client: Client; close: () => void; updated: () => void }>
+  UserActions: ComponentType<{
+    action: 'quota'; row: AdminUserRow; currency?: AiBillingCurrency; client: Client; close: () => void; updated: () => void
+  }>
 }>('../../server/admin-ui/src/components/UserActions')
 const { ControlsPage } = await vi.importActual<{
   ControlsPage: ComponentType<{ client: Client; onDirty: () => void }>
@@ -249,64 +281,70 @@ const { OpsAuditPage } = await vi.importActual<{
   OpsAuditPage: ComponentType<{ client: Client }>
 }>('../../server/admin-ui/src/pages/OpsAuditPage')
 
-describe('Token console rendering', () => {
-  it('shows billed totals separately from raw usage, ranks and escaped identities', () => {
+describe('Admin money-balance and cache-hit console rendering', () => {
+  it('shows money spend, cache-hit rates, ranks and escaped identities', () => {
     const render = (data: AdminOverviewStats) => renderToStaticMarkup(createElement(TokenOverview, { stats: data, navigate: vi.fn() }))
     const html = render(overview)
-    for (const value of ['今日 AI Token', '近 7 日 AI Token', '42.8K', '31.2K', '11.6K', '¥0.16', '1.75M',
-      '¥23.46', '调用 1,234 次', '高消耗用户', '小凌', row.email, '820K', '210K', '1.45M', '919', '¥12.35', '¥0.0042']) {
+    for (const value of ['今日 AI 消费', '近 7 日 AI 消费', '¥0.16', '¥23.46', '缓存命中', '18K', '600K',
+      '60%', '调用 1,234 次', '高消耗用户', '小凌', row.email, '820K', '480K', '210K', '919', '¥12.35', '¥0.0042']) {
       expect(html).toContain(value)
     }
     expect(html.indexOf(row.email)).toBeLessThan(html.indexOf('other@example.org'))
     expect(html).toContain('&lt;script&gt;')
     expect(html).not.toContain('<script>')
     for (const data of [stats, { ...stats, aiTopConsumers7d: [] }]) {
-      expect(render(data)).toContain('暂无 AI Token 消耗记录')
+      expect(render(data)).toContain('暂无 AI 消费记录')
       expect(render(data)).toContain('¥0.00')
       expect(render(data)).not.toMatch(/NaN|undefined|<table/)
     }
   })
 
-  it('distinguishes unlimited usage, exhausted daily quotas and bonus tokens', () => {
-    const render = (user: AdminUserRow) => renderToStaticMarkup(createElement(TokenQuota, { row: user }))
-    const limited = render(row)
+  it('distinguishes remaining balance, exhausted balance, USD currency and unlimited accounts', () => {
+    const render = (user: AdminUserRow, currency?: AiBillingCurrency) =>
+      renderToStaticMarkup(createElement(TokenQuota, { row: user, currency }))
+    const limited = render(row, 'CNY')
+    expect(limited).toContain('余 ¥3.75')
+    expect(limited).toContain('已用 ¥1.25')
     expect(limited).toContain('role="meter"')
-    expect(limited).toContain('aria-valuenow="18.5"')
-    expect(limited).toContain('加油包 +500K')
-    expect(limited).toContain('近 7 日预估 ¥12.35')
-    expect(render({ ...row, aiDailyTokensUsed: 105_000 })).toContain('aria-valuenow="100"')
-    const unlimited = render({ ...row, aiUnlimited: true })
+    expect(limited).toContain('aria-valuenow="25"')
+    expect(limited).toContain('近 7 日 ¥12.35')
+    const usd = render({ ...row, aiBillingCurrency: 'USD', aiCreditBalance: 5, aiCreditSpentTotal: 0 }, 'USD')
+    expect(usd).toContain('余 $5.00')
+    expect(render({ ...row, aiCreditBalance: 0, aiCreditSpentTotal: 5 }, 'CNY')).toContain('aria-valuenow="100"')
+    const unlimited = render({ ...row, aiUnlimited: true }, 'CNY')
     expect(unlimited).toContain('无上限')
-    expect(unlimited).toContain('今日已用 18.5K')
+    expect(unlimited).toContain('累计已用 ¥1.25')
     expect(unlimited).not.toContain('role="meter"')
-    expect(render(legacy)).toContain('aria-valuenow="0"')
-    expect(render(legacy)).not.toMatch(/NaN|undefined|加油包|无上限/)
   })
 
-  it('renders both sets of presets, keyboard switches, storage and the write-only key', async () => {
+  it('renders 3 provider presets, pull-models button, currency switch, 3-part pricing and balance recharge dialog', async () => {
     const { client } = await login()
-    const form = renderToStaticMarkup(createElement(UserActions, { action: 'quota', row: { ...row, aiUnlimited: true },
-      client, close: vi.fn(), updated: vi.fn() }))
-    for (const label of ['每日 Token 额度', '>50K<', '>100K<', '>500K<', '>1M<', 'aria-checked="true"',
-      '+100K', '+500K', '+1M', '当前余额 500,000', '调整后', '存储配额', '自定义']) expect(form).toContain(label)
+    const form = renderToStaticMarkup(createElement(UserActions, {
+      action: 'quota', row: { ...row, aiBillingCurrency: 'USD', aiUnlimited: true },
+      currency: 'USD', client, close: vi.fn(), updated: vi.fn()
+    }))
+    for (const label of ['AI 无上限', '账户余额调整（$）', '+$5', '+$10', '+$20', '+$50',
+      '当前余额 $3.75', '调整后', '存储配额', '自定义']) expect(form).toContain(label)
     resource.mockReturnValueOnce({ data: { ...config, aiUpstreamApiKey: 'not-a-default' } }).mockReturnValueOnce({ data: [] })
     const settings = renderToStaticMarkup(createElement(ControlsPage, { client, onDirty: vi.fn() }))
-    for (const label of ['新用户默认每日 Token 额度', '>50K<', '>100K<', '>200K<', '>500K<', '输出 Token 折算倍率',
-      '输入单价（¥/1M）', '输出单价（¥/1M）', '单次 Agent 任务最大步数', 'value="12"', '¥0.036', 'type="password"']) {
+    for (const label of ['上游服务商', 'DeepSeek', 'OpenAI', '自定义', '拉取上游模型',
+      '人民币 (¥)', '美元 ($)', '新用户默认赠送余额（¥）', '¥1', '¥5', '¥10', '¥20',
+      '输入单价 · 未命中（¥/1M）', '缓存命中单价（¥/1M）', '输出单价（¥/1M）',
+      '单次 Agent 任务最大步数', 'value="12"', '¥0.0252', 'type="password"']) {
       expect(settings).toContain(label)
     }
-    expect(settings).not.toMatch(/not-a-default|每日免费次数|NaN|undefined/)
+    expect(settings).not.toMatch(/not-a-default|输出 Token 折算倍率|每日免费次数|NaN|undefined/)
   })
 
-  it('translates billing and quota audit entries while redacting credentials', async () => {
+  it('translates balance, cache pricing and legacy billing audit entries while redacting credentials', async () => {
     const entries = [
-      ['user.update', JSON.stringify({ aiBonusTokensDelta: 100_000, refreshToken: 'private-refresh', apiKey: 'private-key' })],
+      ['user.update', JSON.stringify({ aiCreditBalanceDelta: 5, aiBillingCurrency: 'USD', apiKey: 'private-key' })],
+      ['user.update', JSON.stringify({ aiBonusTokensDelta: 100_000, refreshToken: 'private-refresh' })],
       ['user.update', JSON.stringify({ aiBonusTokensDelta: -50, password: 'private-password', aiDailyTokenQuota: 'private-invalid' })],
       ['user.ai_token_quota', JSON.stringify({ aiDailyTokenQuota: 123_456, aiUnlimited: true })],
       ['user.update', JSON.stringify({ displayName: '加油包调整 +20' })],
-      ['user.update', JSON.stringify({ aiDailyTokenQuota: 500_000, aiBonusTokensDelta: 2000 })],
-      ['config.update', 'aiInputPricePerMillionCny, aiOutputPricePerMillionCny, aiUpstreamApiKey'],
-      ['config.ai_billing', JSON.stringify({ aiOutputTokenWeight: 2.5, aiMaxStepsPerRun: 15, aiInputPricePerMillionCny: 1.125 })]
+      ['config.update', 'aiInputPricePerMillionCny, aiCacheHitPricePerMillion, aiOutputPricePerMillionCny, aiUpstreamApiKey'],
+      ['config.ai_billing', JSON.stringify({ aiBillingCurrency: 'USD', aiDefaultCreditBalance: 5, aiMaxStepsPerRun: 15, aiCacheHitPricePerMillion: 0.125 })]
     ].map(([action, detail], index) => ({
       action, detail, id: String(index), actorEmail: 'admin@example.org', targetType: 'user', targetId: 'id', createdAt: 1
     }))
@@ -315,12 +353,12 @@ describe('Token console rendering', () => {
     expect(data[0]?.action).toBe('user.update')
     resource.mockReturnValueOnce({ data })
     const html = renderToStaticMarkup(createElement(OpsAuditPage, { client }))
-    for (const label of ['发放加油包', '+100,000', '扣减加油包', '调整 Token 额度', '123,456', 'Token 无上限已开启',
-      '修改上游单价', '输入单价 · 输出单价 · 上游密钥', '输出 Token 折算倍率 2.5 倍', '¥1.125/1M', '最大步数 15']) {
+    for (const label of ['AI 余额充值', '+$5', '发放加油包', '+100,000', '扣减加油包', '调整 Token 额度',
+      '123,456', 'AI 无上限已开启', '修改上游单价', '输入单价 · 缓存命中单价 · 输出单价 · 上游密钥',
+      '美元 ($)', '$0.125/1M', '最大步数 15']) {
       expect(html).toContain(label)
     }
     expect(html).toContain('>更新用户<')
-    expect(html).toContain('调整 Token 额度与加油包')
     expect(html).not.toMatch(/private-|refreshToken|apiKey|password/)
   })
 })

@@ -12,22 +12,36 @@ const metadata = `
   deleted_at INTEGER,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)`
 
+export const CREDIT_MICROS_PER_UNIT = 1_000_000
+export function toMicros(amount: number): number {
+  return Math.max(0, Math.round(amount * CREDIT_MICROS_PER_UNIT))
+}
+export function fromMicros(micros: number): number {
+  return Number((micros / CREDIT_MICROS_PER_UNIT).toFixed(6))
+}
+
 // Keep fresh installs and individual ALTERs on exactly the same column definitions.
 const meteringColumns = {
   users: [
     'ai_daily_token_quota INTEGER NOT NULL DEFAULT 100000 CHECK (ai_daily_token_quota >= 0)',
     'ai_bonus_tokens INTEGER NOT NULL DEFAULT 0 CHECK (ai_bonus_tokens >= 0)',
-    'ai_unlimited INTEGER NOT NULL DEFAULT 0 CHECK (ai_unlimited IN (0, 1))'
+    'ai_unlimited INTEGER NOT NULL DEFAULT 0 CHECK (ai_unlimited IN (0, 1))',
+    'ai_credit_balance_micros INTEGER NOT NULL DEFAULT 5000000 CHECK (ai_credit_balance_micros >= 0)',
+    'ai_credit_spent_micros INTEGER NOT NULL DEFAULT 0 CHECK (ai_credit_spent_micros >= 0)'
   ],
   runtime_config: [
     'ai_default_daily_token_quota INTEGER NOT NULL DEFAULT 100000',
     'ai_output_token_weight REAL NOT NULL DEFAULT 1.0',
     'ai_input_price_per_million_cny REAL NOT NULL DEFAULT 2.0',
+    'ai_cache_hit_price_per_million REAL NOT NULL DEFAULT 0.2',
     'ai_output_price_per_million_cny REAL NOT NULL DEFAULT 8.0',
-    'ai_max_steps_per_run INTEGER NOT NULL DEFAULT 12'
+    'ai_max_steps_per_run INTEGER NOT NULL DEFAULT 12',
+    "ai_billing_currency TEXT NOT NULL DEFAULT 'CNY' CHECK (ai_billing_currency IN ('CNY','USD'))",
+    'ai_default_credit_balance_micros INTEGER NOT NULL DEFAULT 5000000 CHECK (ai_default_credit_balance_micros >= 0)'
   ],
   ai_usage_daily: [
     'input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0)',
+    'cached_input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0)',
     'output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0)',
     'billed_tokens INTEGER NOT NULL DEFAULT 0 CHECK (billed_tokens >= 0)',
     'bonus_tokens_spent INTEGER NOT NULL DEFAULT 0 CHECK (bonus_tokens_spent >= 0)',
@@ -157,6 +171,7 @@ const ledgerSchema = `
     step_index INTEGER NOT NULL DEFAULT 0,
     model TEXT NOT NULL,
     input_tokens INTEGER NOT NULL CHECK (input_tokens >= 0),
+    cached_input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0),
     output_tokens INTEGER NOT NULL CHECK (output_tokens >= 0),
     billed_tokens INTEGER NOT NULL CHECK (billed_tokens >= 0),
     bonus_tokens_spent INTEGER NOT NULL CHECK (bonus_tokens_spent >= 0),
@@ -170,21 +185,35 @@ const ledgerSchema = `
 
 function addMissingColumns(db: DatabaseSync, initial: InitialConfig): void {
   // Only seed settings that didn't exist yet. Saved settings always win on restart.
-  const defaults: Record<string, number> = {
+  const defaults: Record<string, number | string> = {
     ai_default_daily_token_quota: initial.aiDefaultDailyTokenQuota,
     ai_output_token_weight: initial.aiOutputTokenWeight,
     ai_input_price_per_million_cny: initial.aiInputPricePerMillionCny,
+    ai_cache_hit_price_per_million: initial.aiCacheHitPricePerMillion,
     ai_output_price_per_million_cny: initial.aiOutputPricePerMillionCny,
-    ai_max_steps_per_run: initial.aiMaxStepsPerRun
+    ai_max_steps_per_run: initial.aiMaxStepsPerRun,
+    ai_billing_currency: initial.aiBillingCurrency,
+    ai_default_credit_balance_micros: toMicros(initial.aiDefaultCreditBalance)
   }
-  for (const [table, definitions] of Object.entries(meteringColumns)) {
-    const existing = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name))
+  const tables: Record<string, string[]> = {
+    ...meteringColumns,
+    ai_usage_ledger: [
+      'cached_input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0)'
+    ]
+  }
+  for (const [table, definitions] of Object.entries(tables)) {
+    const info = db.prepare(`PRAGMA table_info(${table})`).all()
+    if (!info.length) continue
+    const existing = new Set(info.map(row => row.name))
     for (const definition of definitions) {
       const name = definition.split(' ', 1)[0]!
       if (existing.has(name)) continue
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`)
-      if (table === 'runtime_config') {
+      if (table === 'runtime_config' && name in defaults) {
         db.prepare(`UPDATE runtime_config SET ${name} = ? WHERE singleton = 1`).run(defaults[name]!)
+      }
+      if (table === 'users' && name === 'ai_credit_balance_micros') {
+        db.prepare('UPDATE users SET ai_credit_balance_micros = ?').run(toMicros(initial.aiDefaultCreditBalance))
       }
     }
   }
@@ -214,10 +243,13 @@ export function openDatabase(config: ServerConfig, now: number): DatabaseSync {
     transaction(db, () => {
       const version = db.prepare('PRAGMA user_version').get()?.user_version
       if (version === 0) db.exec(schema)
-      else if (version === 1 || version === 2) addMissingColumns(db, config.initial)
+      else if (version === 1 || version === 2 || version === 3) {
+        db.exec(ledgerSchema)
+        addMissingColumns(db, config.initial)
+      }
       else throw new Error('无法打开不兼容的 cloud.db 版本')
       db.exec(ledgerSchema)
-      if (version !== 2) db.exec('PRAGMA user_version = 2')
+      if (version !== 3) db.exec('PRAGMA user_version = 3')
       const promote = db.prepare(`UPDATE users SET role = 'admin', updated_at = ?, revision = revision + 1
         WHERE email = ? AND role <> 'admin' AND deleted_at IS NULL`)
       for (const email of config.adminEmails) promote.run(now, email)

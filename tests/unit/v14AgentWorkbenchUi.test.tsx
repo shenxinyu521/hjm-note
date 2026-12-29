@@ -358,6 +358,26 @@ describe('Workbench input and stream', () => {
     await button('存为新文档').click()
     await button('已保存').waitFor()
     expect(report).toHaveBeenCalledWith('save', { title: '深挖此段', markdown: content.replace('[1]', '[[设计评审]]') })
+    // Verify money balance and KV cache-hit display on a second turn
+    await input().fill('查看余额')
+    await button('发送').click()
+    await button('停止').waitFor()
+    const second = api.sendMessage.mock.calls[1]![0]
+    const cachedUsage = { inputTokens: 10_000, cachedInputTokens: 6_000, outputTokens: 2_000, totalTokens: 12_000, cost: 0.0252, currency: 'CNY' as const }
+    await emit(
+      { sessionId: second.sessionId, runId: second.runId, type: 'delta', delta: '余额正常' },
+      {
+        sessionId: second.sessionId, runId: second.runId, type: 'usage', usage: cachedUsage,
+        quota: {
+          ...quota, currency: 'CNY', creditBalance: 4.9748, creditSpentToday: 0.0252,
+          creditSpentTotal: 0.0252, cachedInputTokensToday: 6_000
+        }
+      },
+      { sessionId: second.sessionId, runId: second.runId, type: 'done', message: assistant({ content: '余额正常', usage: cachedUsage }) }
+    )
+    await page.getByText('余 ¥4.97').waitFor()
+    await button('12K tokens · ¥0.03').click()
+    await page.getByText(/输入 10000（缓存命中 6000） · 输出 2000 · ¥0\.03/).waitFor()
     await page.evaluate(() => fixture.unmount())
     expect(await page.evaluate(() => fixture.count())).toBe(0)
   }, 15_000)

@@ -37,7 +37,7 @@ export function aiRoutes(api: Hono<CloudEnv>, s: Services): void {
     const legacy = legacyJson(c) && plainChat(input)
     const settings = runtime.read()
     const key = runtime.upstreamKey()
-    const hold = ledger.reserve(userId, input, settings, now())
+    const hold = ledger.reserve(userId, input, settings, now(), legacy)
     const controller = new AbortController()
     const signal = AbortSignal.any([c.req.raw.signal, controller.signal, AbortSignal.timeout(175_000)])
     let body: NonNullable<Response['body']>

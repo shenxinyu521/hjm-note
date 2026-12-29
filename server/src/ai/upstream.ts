@@ -7,7 +7,10 @@ import type { ReportedUsage } from './tokens.js'
 const tokenCount = z.uint32().nullish().catch(undefined)
 const usage = z.object({
   prompt_tokens: tokenCount, completion_tokens: tokenCount, total_tokens: tokenCount,
-  input_tokens: tokenCount, output_tokens: tokenCount
+  input_tokens: tokenCount, output_tokens: tokenCount,
+  prompt_cache_hit_tokens: tokenCount,
+  cache_read_input_tokens: tokenCount,
+  prompt_tokens_details: z.object({ cached_tokens: tokenCount }).nullish().catch(undefined)
 })
 
 const toolCall = z.object({
@@ -80,7 +83,11 @@ export async function* deltas(body: NonNullable<Response['body']>, signal: Abort
       const counts = frame.usage
       const input = counts.prompt_tokens ?? counts.input_tokens
       const output = counts.completion_tokens ?? counts.output_tokens
+      const cached = counts.prompt_tokens_details?.cached_tokens ??
+        counts.prompt_cache_hit_tokens ??
+        counts.cache_read_input_tokens
       if (input != null) reported.inputTokens = input
+      if (cached != null) reported.cachedInputTokens = cached
       if (output != null) reported.outputTokens = output
       if (counts.total_tokens != null) reported.totalTokens = counts.total_tokens
       if (!frame.choices?.length && (input != null || output != null)) finished = true

@@ -7,8 +7,14 @@ export const DEFAULT_AI_DAILY_QUOTA = 15
 export const DEFAULT_AI_DAILY_TOKEN_QUOTA = 100_000
 export const DEFAULT_AI_OUTPUT_TOKEN_WEIGHT = 1
 export const DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY = 2
+export const DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION = 0.2
 export const DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY = 8
 export const DEFAULT_AI_MAX_STEPS_PER_RUN = 12
+export const DEFAULT_AI_DEFAULT_CREDIT_BALANCE = 5
+
+export const aiBillingCurrencies = ['CNY', 'USD'] as const
+export type AiBillingCurrency = typeof aiBillingCurrencies[number]
+export const DEFAULT_AI_BILLING_CURRENCY: AiBillingCurrency = 'CNY'
 
 export const syncEntityTypes = [
   'document',
@@ -114,6 +120,9 @@ export interface CloudUserProfile {
   aiDailyTokenQuota?: number
   aiDailyTokensUsed?: number
   aiBonusTokens?: number
+  aiBillingCurrency?: AiBillingCurrency
+  aiCreditBalance?: number
+  aiCreditSpentTotal?: number
   aiUnlimited?: boolean
   createdAt: number
 }
@@ -239,9 +248,12 @@ export interface AdminRuntimeConfig {
   aiUpstreamModel: string
   aiUpstreamApiKeyConfigured: boolean
   aiDefaultDailyQuota: number
+  aiBillingCurrency?: AiBillingCurrency
+  aiDefaultCreditBalance?: number
   aiDefaultDailyTokenQuota?: number
   aiOutputTokenWeight?: number
   aiInputPricePerMillionCny?: number
+  aiCacheHitPricePerMillion?: number
   aiOutputPricePerMillionCny?: number
   aiMaxStepsPerRun?: number
 }
@@ -255,9 +267,12 @@ export const adminUpdateRuntimeConfigSchema = z.strictObject({
   aiUpstreamModel: z.string().trim().max(128).optional(),
   aiUpstreamApiKey: z.string().max(512).optional(),
   aiDefaultDailyQuota: z.int().min(0).max(10_000).optional(),
+  aiBillingCurrency: z.enum(aiBillingCurrencies).optional(),
+  aiDefaultCreditBalance: z.number().min(0).max(1_000_000).optional(),
   aiDefaultDailyTokenQuota: z.int().min(0).max(500_000_000).optional(),
   aiOutputTokenWeight: z.number().min(0.1).max(20).optional(),
   aiInputPricePerMillionCny: z.number().min(0).max(10_000).optional(),
+  aiCacheHitPricePerMillion: z.number().min(0).max(10_000).optional(),
   aiOutputPricePerMillionCny: z.number().min(0).max(10_000).optional(),
   aiMaxStepsPerRun: z.int().min(1).max(30).optional()
 })
@@ -267,6 +282,7 @@ export interface AdminTopAiConsumer {
   email: string
   displayName: string
   inputTokens: number
+  cachedInputTokens?: number
   outputTokens: number
   billedTokens: number
   estimatedCostCny: number
@@ -286,11 +302,14 @@ export interface AdminOverviewStats {
   diskTotalBytes: number | null
   aiRequestsToday: number
   aiRequests7d: number
+  aiBillingCurrency?: AiBillingCurrency
   aiInputTokensToday?: number
+  aiCachedInputTokensToday?: number
   aiOutputTokensToday?: number
   aiBilledTokensToday?: number
   aiEstimatedCostCnyToday?: number
   aiInputTokens7d?: number
+  aiCachedInputTokens7d?: number
   aiOutputTokens7d?: number
   aiBilledTokens7d?: number
   aiEstimatedCostCny7d?: number
@@ -311,9 +330,13 @@ export interface AdminUserRow {
   storageQuotaBytes: number
   aiDailyUsed: number
   aiDailyQuota: number
+  aiBillingCurrency?: AiBillingCurrency
+  aiCreditBalance?: number
+  aiCreditSpentTotal?: number
   aiDailyTokenQuota?: number
   aiDailyTokensUsed?: number
   aiInputTokensToday?: number
+  aiCachedInputTokensToday?: number
   aiOutputTokensToday?: number
   aiBonusTokens?: number
   aiUnlimited?: boolean
@@ -326,6 +349,8 @@ export const adminUpdateUserSchema = z.strictObject({
   status: z.enum(userStatuses).optional(),
   storageQuotaBytes: z.int().min(0).max(500 * 1024 * 1024 * 1024).optional(),
   aiDailyQuota: z.int().min(0).max(100_000).optional(),
+  aiCreditBalance: z.number().min(0).max(1_000_000).optional(),
+  aiCreditBalanceDelta: z.number().min(-1_000_000).max(1_000_000).optional(),
   aiDailyTokenQuota: z.int().min(0).max(500_000_000).optional(),
   aiBonusTokens: z.int().min(0).max(1_000_000_000).optional(),
   aiBonusTokensDelta: z.int().min(-1_000_000_000).max(1_000_000_000).optional(),

@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { AdminRuntimeConfig, AdminUpdateRuntimeConfigInput } from '../../../src/shared/contracts/sync.js'
 import { validUpstream, type RuntimeSettings, type ServerConfig } from '../config.js'
 import { ApiError } from '../middleware/http.js'
+import { fromMicros, toMicros } from './schema.js'
 
 export class RuntimeConfig {
   private readonly key: Buffer
@@ -12,14 +13,18 @@ export class RuntimeConfig {
     const initial = config.initial
     db.prepare(`INSERT INTO runtime_config (singleton, registration_mode, default_storage_quota_bytes,
       max_asset_size_bytes, ai_proxy_enabled, ai_upstream_base_url, ai_upstream_model,
-      ai_key_encrypted, ai_default_daily_quota, ai_default_daily_token_quota, ai_output_token_weight,
-      ai_input_price_per_million_cny, ai_output_price_per_million_cny, ai_max_steps_per_run, created_at, updated_at)
-      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING`)
+      ai_key_encrypted, ai_default_daily_quota, ai_billing_currency, ai_default_credit_balance_micros,
+      ai_default_daily_token_quota, ai_output_token_weight,
+      ai_input_price_per_million_cny, ai_cache_hit_price_per_million, ai_output_price_per_million_cny,
+      ai_max_steps_per_run, created_at, updated_at)
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING`)
       .run(initial.registrationMode, initial.defaultStorageQuotaBytes, initial.maxAssetSizeBytes,
         Number(initial.aiProxyEnabled), initial.aiUpstreamBaseUrl, initial.aiUpstreamModel,
-        this.encrypt(initial.aiUpstreamApiKey), initial.aiDefaultDailyQuota, initial.aiDefaultDailyTokenQuota,
-        initial.aiOutputTokenWeight, initial.aiInputPricePerMillionCny, initial.aiOutputPricePerMillionCny,
-        initial.aiMaxStepsPerRun, now, now)
+        this.encrypt(initial.aiUpstreamApiKey), initial.aiDefaultDailyQuota,
+        initial.aiBillingCurrency, toMicros(initial.aiDefaultCreditBalance),
+        initial.aiDefaultDailyTokenQuota, initial.aiOutputTokenWeight,
+        initial.aiInputPricePerMillionCny, initial.aiCacheHitPricePerMillion,
+        initial.aiOutputPricePerMillionCny, initial.aiMaxStepsPerRun, now, now)
   }
 
   private encrypt(value: string): string {
@@ -48,8 +53,11 @@ export class RuntimeConfig {
       default_storage_quota_bytes AS defaultStorageQuotaBytes, max_asset_size_bytes AS maxAssetSizeBytes,
       ai_proxy_enabled AS aiProxyEnabled, ai_upstream_base_url AS aiUpstreamBaseUrl,
       ai_upstream_model AS aiUpstreamModel, length(ai_key_encrypted) > 0 AS aiUpstreamApiKeyConfigured,
-      ai_default_daily_quota AS aiDefaultDailyQuota, ai_default_daily_token_quota AS aiDefaultDailyTokenQuota,
+      ai_default_daily_quota AS aiDefaultDailyQuota, ai_billing_currency AS aiBillingCurrency,
+      ai_default_credit_balance_micros AS aiDefaultCreditBalanceMicros,
+      ai_default_daily_token_quota AS aiDefaultDailyTokenQuota,
       ai_output_token_weight AS aiOutputTokenWeight, ai_input_price_per_million_cny AS aiInputPricePerMillionCny,
+      ai_cache_hit_price_per_million AS aiCacheHitPricePerMillion,
       ai_output_price_per_million_cny AS aiOutputPricePerMillionCny, ai_max_steps_per_run AS aiMaxStepsPerRun
       FROM runtime_config`).get()!
     return {
@@ -61,9 +69,12 @@ export class RuntimeConfig {
       aiUpstreamModel: String(row.aiUpstreamModel),
       aiUpstreamApiKeyConfigured: Boolean(row.aiUpstreamApiKeyConfigured),
       aiDefaultDailyQuota: Number(row.aiDefaultDailyQuota),
+      aiBillingCurrency: (row.aiBillingCurrency === 'USD' ? 'USD' : 'CNY'),
+      aiDefaultCreditBalance: fromMicros(Number(row.aiDefaultCreditBalanceMicros)),
       aiDefaultDailyTokenQuota: Number(row.aiDefaultDailyTokenQuota),
       aiOutputTokenWeight: Number(row.aiOutputTokenWeight),
       aiInputPricePerMillionCny: Number(row.aiInputPricePerMillionCny),
+      aiCacheHitPricePerMillion: Number(row.aiCacheHitPricePerMillion),
       aiOutputPricePerMillionCny: Number(row.aiOutputPricePerMillionCny),
       aiMaxStepsPerRun: Number(row.aiMaxStepsPerRun)
     }
@@ -83,13 +94,16 @@ export class RuntimeConfig {
     this.db.prepare(`UPDATE runtime_config SET registration_mode = ?, default_storage_quota_bytes = ?,
       max_asset_size_bytes = ?, ai_proxy_enabled = ?, ai_upstream_base_url = ?, ai_upstream_model = ?,
       ai_key_encrypted = COALESCE(?, ai_key_encrypted), ai_default_daily_quota = ?,
+      ai_billing_currency = ?, ai_default_credit_balance_micros = ?,
       ai_default_daily_token_quota = ?, ai_output_token_weight = ?, ai_input_price_per_million_cny = ?,
-      ai_output_price_per_million_cny = ?, ai_max_steps_per_run = ?, updated_at = ?,
+      ai_cache_hit_price_per_million = ?, ai_output_price_per_million_cny = ?, ai_max_steps_per_run = ?, updated_at = ?,
       revision = revision + 1 WHERE singleton = 1`)
       .run(value.registrationMode, value.defaultStorageQuotaBytes, value.maxAssetSizeBytes,
         Number(value.aiProxyEnabled), value.aiUpstreamBaseUrl, value.aiUpstreamModel,
-        encrypted, value.aiDefaultDailyQuota, value.aiDefaultDailyTokenQuota, value.aiOutputTokenWeight,
-        value.aiInputPricePerMillionCny, value.aiOutputPricePerMillionCny, value.aiMaxStepsPerRun, now)
+        encrypted, value.aiDefaultDailyQuota, value.aiBillingCurrency, toMicros(value.aiDefaultCreditBalance),
+        value.aiDefaultDailyTokenQuota, value.aiOutputTokenWeight,
+        value.aiInputPricePerMillionCny, value.aiCacheHitPricePerMillion,
+        value.aiOutputPricePerMillionCny, value.aiMaxStepsPerRun, now)
     return this.read()
   }
 }

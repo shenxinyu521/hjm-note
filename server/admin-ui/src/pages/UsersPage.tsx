@@ -12,7 +12,7 @@ import {
 } from '../components/ui'
 import { useResource } from '../components/useRequest'
 import { UserActions, type UserAction } from '../components/UserActions'
-import { formatBytes, formatCny, formatDate, formatRelativeTime, formatTokens } from '../utils/format'
+import { formatBytes, formatDate, formatMoney, formatRelativeTime, formatTokens } from '../utils/format'
 
 const filters = [
   { value: 'all', label: '全部' }, { value: 'active', label: '正常' }, { value: 'banned', label: '已封禁' }
@@ -41,7 +41,7 @@ function UserMenu({ row, isSelf, choose: open }: {
       <Menu.Content asChild align="end" sideOffset={4} collisionPadding={12} aria-label="用户操作">
         <motion.div className="menu" initial={{ opacity: 0, scale: reduce ? 1 : 0.97, y: reduce ? 0 : 4 }}
           animate={{ opacity: 1, scale: 1, y: 0 }} transition={SPRING_SNAPPY}>
-          <Menu.Item onSelect={() => choose('quota')}><SlidersHorizontal size={15} />调整配额与加油包</Menu.Item>
+          <Menu.Item onSelect={() => choose('quota')}><SlidersHorizontal size={15} />调整余额与配额</Menu.Item>
           <Menu.Item onSelect={() => choose('devices')}><MonitorSmartphone size={15} />设备清单</Menu.Item>
           <Menu.Item onSelect={() => choose('password')}><KeyRound size={15} />重置密码</Menu.Item>
           <Menu.Separator className="menu-rule" />
@@ -56,23 +56,25 @@ function UserMenu({ row, isSelf, choose: open }: {
 }
 
 export function TokenQuota({ row }: { row: AdminUserRow }) {
-  const used = row.aiDailyTokensUsed ?? 0
-  const quota = row.aiDailyTokenQuota ?? 0
-  const bonus = row.aiBonusTokens ?? 0
-  const detail = `今日输入 ${(row.aiInputTokensToday ?? 0).toLocaleString('zh-CN')} · 输出 ${(row.aiOutputTokensToday ?? 0).toLocaleString('zh-CN')}`
+  const currency = row.aiBillingCurrency ?? 'CNY'
+  const balance = row.aiCreditBalance ?? 0
+  const spentTotal = row.aiCreditSpentTotal ?? 0
+  const totalBudget = balance + spentTotal
+  const cached = row.aiCachedInputTokensToday ?? 0
+  const detail = `今日输入 ${(row.aiInputTokensToday ?? 0).toLocaleString('zh-CN')}${cached ? `（缓存命中 ${cached.toLocaleString('zh-CN')}）` : ''} · 输出 ${(row.aiOutputTokensToday ?? 0).toLocaleString('zh-CN')}`
   return <div className="token-quota">
     {row.aiUnlimited ? <div className="token-meta" title={detail}>
       <Badge tone="accent">无上限</Badge>
-      <span>今日已用 {formatTokens(used)}</span>
+      <span>累计已用 {formatMoney(spentTotal, currency)}</span>
     </div> : <>
-      <span title={`${detail} · 已用 ${used.toLocaleString('zh-CN')} / ${quota.toLocaleString('zh-CN')}`}>
-        <span className="sr-only">今日已用 </span>{formatTokens(used)} <span className="muted">/ {formatTokens(quota)}</span>
+      <span title={`${detail} · 剩余 ${formatMoney(balance, currency)} / 累计已用 ${formatMoney(spentTotal, currency)}`}>
+        <b className={balance <= 0 ? 'danger-text' : undefined}>余 {formatMoney(balance, currency)}</b>
+        <span className="muted"> · 已用 {formatMoney(spentTotal, currency)}</span>
       </span>
-      <Meter label={`${row.email} 今日 AI Token 用量`} used={used} total={quota} />
+      <Meter label={`${row.email} AI 余额消耗比例`} used={spentTotal} total={totalBudget > 0 ? totalBudget : 1} />
     </>}
     <div className="token-meta">
-      {bonus > 0 && <Badge tone="success">加油包 +{formatTokens(bonus)}</Badge>}
-      <span className="hint">近 7 日预估 {formatCny(row.aiEstimatedCostCny7d ?? 0)}</span>
+      <span className="hint">近 7 日 {formatMoney(row.aiEstimatedCostCny7d ?? 0, currency)} · 今日 {formatTokens((row.aiInputTokensToday ?? 0) + (row.aiOutputTokensToday ?? 0))}</span>
     </div>
   </div>
 }
@@ -108,7 +110,7 @@ function UserRow({ row, isSelf, choose }: {
         <Meter label={`${row.email} 存储用量`} used={row.storageUsedBytes} total={row.storageQuotaBytes} />
       </div>
     </td>
-    <td data-label="AI Token 额度"><TokenQuota row={row} /></td>
+    <td data-label="AI 余额"><TokenQuota row={row} /></td>
     <td className="muted" data-label="最近活跃" title={formatDate(row.lastActiveAt)}>{formatRelativeTime(row.lastActiveAt)}</td>
     <td><UserMenu row={row} isSelf={isSelf} choose={choose} /></td>
   </tr>
@@ -160,7 +162,7 @@ export function UsersPage({ client, identity }: { client: AdminClient; identity:
         <table className="users-table">
           <thead><tr>
             <th>用户</th><th>状态</th><th>设备 / 实体</th><th>存储用量</th>
-            <th>AI Token 额度</th><th>最近活跃</th><th><span className="sr-only">操作</span></th>
+            <th>AI 余额</th><th>最近活跃</th><th><span className="sr-only">操作</span></th>
           </tr></thead>
           <tbody>
             {data?.items.map(row => <UserRow key={row.id} row={row} isSelf={identity.user.id === row.id}

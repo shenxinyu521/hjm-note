@@ -20,6 +20,7 @@ export type ProviderOptions = TransportOptions & (
 
 export const loginRequired = '请先登录 HJM·Cloud 账号，或在设置中切换为自带 API Key'
 const quotaReached = '今日云端 Token 额度已用完，可明天继续、联系管理员增加额度包或切换自带 API Key'
+const creditExhausted = '云端 AI 余额不足，请联系管理员充值或切换自带 API Key'
 const cloudDisabled = '云端 AI 体验暂未开放，请切换自带 API Key'
 const timeout = '连接超时，请检查网络或稍后重试'
 
@@ -107,6 +108,9 @@ async function request(options: TransportOptions, signal: AbortSignal, protocol:
         if (protocol === 'cloud' && /最大步数|step.limit/i.test(hint)) {
           throw new AiStreamError('单次 Agent 任务已达到最大步数上限')
         }
+        if (protocol === 'cloud' && /余额不足|余额已用完|credit/i.test(hint)) {
+          throw new AiStreamError(creditExhausted)
+        }
       } finally { void reader.cancel().catch(() => {}) }
     } else void response.body?.cancel().catch(() => {})
     throw new AiStreamError(httpError(response.status, protocol))
@@ -189,10 +193,16 @@ export async function testProviderConnection(options: ProviderOptions) {
       // Reading quota probes authentication without spending a daily generation.
       const quota = await fetchCloudQuota(options)
       if (!quota.enabled) throw new AiStreamError(cloudDisabled)
-      const exhausted = quota.dailyTokenLimit !== undefined && quota.usedTokensToday !== undefined
-        ? quota.usedTokensToday >= quota.dailyTokenLimit && !quota.bonusTokens
-        : quota.usedToday >= quota.dailyLimit
-      if (!quota.unlimited && exhausted) throw new AiStreamError(quotaReached)
+      if (!quota.unlimited) {
+        if (quota.creditBalance !== undefined) {
+          if (quota.creditBalance <= 0) throw new AiStreamError(creditExhausted)
+        } else {
+          const exhausted = quota.dailyTokenLimit !== undefined && quota.usedTokensToday !== undefined
+            ? quota.usedTokensToday >= quota.dailyTokenLimit && !quota.bonusTokens
+            : quota.usedToday >= quota.dailyLimit
+          if (exhausted) throw new AiStreamError(quotaReached)
+        }
+      }
     } else {
       const probe = streamProvider({
         ...options, temperature: 0, maxTokens: 64, timeoutMs: options.timeoutMs ?? 20_000,

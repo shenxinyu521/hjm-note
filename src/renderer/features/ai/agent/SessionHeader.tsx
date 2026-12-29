@@ -24,9 +24,27 @@ interface HeaderProps {
   loading: boolean
 }
 
+function formatMoney(value: number, currency?: 'CNY' | 'USD') {
+  const symbol = currency === 'USD' ? '$' : '¥'
+  if (!Number.isFinite(value) || value <= 0) return symbol + '0.00'
+  if (value < 0.0001) return '<' + symbol + '0.0001'
+  const digits = value < 0.01 ? 4 : 2
+  return symbol + value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
 function Quota({ quota }: { quota: AiCloudQuota | null }) {
   if (!quota) return null
-  const { dailyTokenLimit, usedTokensToday, bonusTokens = 0, unlimited } = quota
+  const { creditBalance, creditSpentToday, cachedInputTokensToday, currency, dailyTokenLimit, usedTokensToday, bonusTokens = 0, unlimited } = quota
+  if (creditBalance !== undefined) {
+    const spent = creditSpentToday ?? quota.estimatedCostCnyToday ?? 0
+    const cacheText = cachedInputTokensToday ? ' · 缓存命中 ' + compactCount(cachedInputTokensToday) : ''
+    const detail = unlimited
+      ? '不限云端 AI 用量 · 今日消费 ' + formatMoney(spent, currency) + cacheText
+      : '余额 ' + formatMoney(creditBalance, currency) + ' · 今日消费 ' + formatMoney(spent, currency) + cacheText
+    return <span className="ag-meta ag-row ag-end" title={detail}>
+      <Gauge size={12} />{unlimited ? '不限量' : '余 ' + formatMoney(creditBalance, currency)}
+    </span>
+  }
   if (!unlimited && (dailyTokenLimit === undefined || usedTokensToday === undefined)) return null
   const remaining = Math.max(0, (dailyTokenLimit ?? 0) - (usedTokensToday ?? 0)) + bonusTokens
   const detail = unlimited ? '不限 Token 用量' :

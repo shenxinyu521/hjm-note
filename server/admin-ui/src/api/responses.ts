@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { formatAuditEntry } from '../utils/audit'
 import {
-  adminUpdateRuntimeConfigSchema, devicePlatforms, registrationModes, userRoles, userStatuses,
+  adminUpdateRuntimeConfigSchema, aiBillingCurrencies, devicePlatforms, registrationModes, userRoles, userStatuses,
   type AdminAuditEntry, type AdminBackupResult, type AdminGcResult, type AdminInviteCode,
   type AdminOverviewStats, type AdminRuntimeConfig, type AdminTopAiConsumer, type AdminUserRow, type AuthSessionResponse,
   type CloudDevice, type CloudUserProfile
@@ -14,11 +14,13 @@ const tokens = z.int().nonnegative()
 const reading = <T extends z.ZodType>(schema: T) => schema.nullable().transform(value => value ?? undefined).optional()
 const tokenReading = reading(tokens)
 const costReading = reading(count)
+const currencyReading = reading(z.enum(aiBillingCurrencies))
 const text = z.string()
 const id = text.min(1)
 const user = z.object({
   id, email: id, displayName: text, role: z.enum(userRoles), status: z.enum(userStatuses),
   storageUsedBytes: count, storageQuotaBytes: count, aiDailyUsed: count, aiDailyQuota: count, createdAt: count,
+  aiBillingCurrency: currencyReading, aiCreditBalance: costReading, aiCreditSpentTotal: costReading,
   aiDailyTokenQuota: tokenReading, aiDailyTokensUsed: tokenReading,
   aiBonusTokens: tokenReading, aiUnlimited: reading(z.boolean())
 }) satisfies z.ZodType<CloudUserProfile>
@@ -33,17 +35,18 @@ export const session = identity.extend({
 }) satisfies z.ZodType<AuthSessionResponse>
 
 const consumer = z.object({
-  userId: id, email: id, displayName: text, inputTokens: tokens, outputTokens: tokens,
-  billedTokens: tokens, estimatedCostCny: count, requestCount: count
+  userId: id, email: id, displayName: text, inputTokens: tokens, cachedInputTokens: tokenReading,
+  outputTokens: tokens, billedTokens: tokens, estimatedCostCny: count, requestCount: count
 }) satisfies z.ZodType<AdminTopAiConsumer>
 
 export const overview = z.object({
   totalUsers: count, activeUsers7d: count, bannedUsers: count, totalDevices: count, totalSyncedEntities: count,
   totalAssetsCount: count, totalStorageUsedBytes: count, deduplicatedBlobBytes: count,
   diskFreeBytes: count.nullable(), diskTotalBytes: count.nullable(), aiRequestsToday: count, aiRequests7d: count,
-  aiInputTokensToday: tokenReading, aiOutputTokensToday: tokenReading,
+  aiBillingCurrency: currencyReading,
+  aiInputTokensToday: tokenReading, aiCachedInputTokensToday: tokenReading, aiOutputTokensToday: tokenReading,
   aiBilledTokensToday: tokenReading, aiEstimatedCostCnyToday: costReading,
-  aiInputTokens7d: tokenReading, aiOutputTokens7d: tokenReading,
+  aiInputTokens7d: tokenReading, aiCachedInputTokens7d: tokenReading, aiOutputTokens7d: tokenReading,
   aiBilledTokens7d: tokenReading, aiEstimatedCostCny7d: costReading,
   aiTopConsumers7d: reading(z.array(consumer)),
   uptimeSeconds: count, dbSizeBytes: count
@@ -51,15 +54,19 @@ export const overview = z.object({
 
 export const row = user.extend({
   deviceCount: count, entityCount: count, lastActiveAt: count.nullable(),
-  aiInputTokensToday: tokenReading, aiOutputTokensToday: tokenReading, aiEstimatedCostCny7d: costReading
+  aiInputTokensToday: tokenReading, aiCachedInputTokensToday: tokenReading,
+  aiOutputTokensToday: tokenReading, aiEstimatedCostCny7d: costReading
 }) satisfies z.ZodType<AdminUserRow>
 export const users = z.object({ items: z.array(row), total: count })
 
 const runtime = adminUpdateRuntimeConfigSchema.shape
 export const config = z.object({
+  aiBillingCurrency: reading(runtime.aiBillingCurrency),
+  aiDefaultCreditBalance: reading(runtime.aiDefaultCreditBalance),
   aiDefaultDailyTokenQuota: reading(runtime.aiDefaultDailyTokenQuota),
   aiOutputTokenWeight: reading(runtime.aiOutputTokenWeight),
   aiInputPricePerMillionCny: reading(runtime.aiInputPricePerMillionCny),
+  aiCacheHitPricePerMillion: reading(runtime.aiCacheHitPricePerMillion),
   aiOutputPricePerMillionCny: reading(runtime.aiOutputPricePerMillionCny),
   aiMaxStepsPerRun: reading(runtime.aiMaxStepsPerRun),
   registrationMode: z.enum(registrationModes), defaultStorageQuotaBytes: count, maxAssetSizeBytes: count,

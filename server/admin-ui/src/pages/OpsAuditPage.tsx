@@ -10,6 +10,7 @@ import { formatBytes, formatDate } from '../utils/format'
 
 const actions = new Map(Object.entries({
   'user.update': '更新用户', 'user.reset_password': '重置密码', 'device.revoke': '踢出设备',
+  'user.ai_balance': '调整 AI 余额', 'user.ai_balance_topup': 'AI 余额充值', 'user.ai_balance_deduct': 'AI 余额扣减',
   'user.ai_token_quota': '调整 Token 额度', 'user.ai_unlimited': '修改无上限设置',
   'user.ai_bonus_tokens': '调整加油包', 'user.ai_bonus_grant': '发放加油包',
   'user.ai_bonus_deduct': '扣减加油包', 'user.ai_quota_and_bonus': '调整 Token 额度与加油包',

@@ -8,10 +8,11 @@ import { dayKey, dayMs } from '../db/runtime.js'
 import type { Services } from '../services.js'
 
 const usageTotals = `COALESCE(sum(request_count), 0) AS requestCount,
-  COALESCE(sum(input_tokens), 0) AS inputTokens, COALESCE(sum(output_tokens), 0) AS outputTokens,
+  COALESCE(sum(input_tokens), 0) AS inputTokens, COALESCE(sum(cached_input_tokens), 0) AS cachedInputTokens,
+  COALESCE(sum(output_tokens), 0) AS outputTokens,
   COALESCE(sum(billed_tokens), 0) AS billedTokens, round(total(estimated_cost_cny), 6) AS estimatedCostCny`
 
-function aiStats(db: DatabaseSync, time: number) {
+function aiStats(db: DatabaseSync, time: number, currency: 'CNY' | 'USD') {
   const day = dayKey(time)
   const start = dayKey(time - 6 * dayMs)
   const totals = db.prepare(`SELECT ${usageTotals} FROM ai_usage_daily WHERE day_key BETWEEN ? AND ?`)
@@ -20,16 +21,20 @@ function aiStats(db: DatabaseSync, time: number) {
   const top = db.prepare(`SELECT u.id, u.email, u.display_name, ${usageTotals}
     FROM ai_usage_daily d JOIN users u ON u.id = d.user_id
     WHERE d.day_key BETWEEN ? AND ? AND u.deleted_at IS NULL
-    GROUP BY d.user_id HAVING billedTokens > 0 ORDER BY billedTokens DESC, u.id LIMIT 8`).all(start, day)
+    GROUP BY d.user_id HAVING billedTokens > 0 ORDER BY estimatedCostCny DESC, billedTokens DESC, u.id LIMIT 8`).all(start, day)
   return {
+    aiBillingCurrency: currency,
     aiRequestsToday: Number(today.requestCount), aiRequests7d: Number(week.requestCount),
-    aiInputTokensToday: Number(today.inputTokens), aiOutputTokensToday: Number(today.outputTokens),
+    aiInputTokensToday: Number(today.inputTokens), aiCachedInputTokensToday: Number(today.cachedInputTokens),
+    aiOutputTokensToday: Number(today.outputTokens),
     aiBilledTokensToday: Number(today.billedTokens), aiEstimatedCostCnyToday: Number(today.estimatedCostCny),
-    aiInputTokens7d: Number(week.inputTokens), aiOutputTokens7d: Number(week.outputTokens),
+    aiInputTokens7d: Number(week.inputTokens), aiCachedInputTokens7d: Number(week.cachedInputTokens),
+    aiOutputTokens7d: Number(week.outputTokens),
     aiBilledTokens7d: Number(week.billedTokens), aiEstimatedCostCny7d: Number(week.estimatedCostCny),
     aiTopConsumers7d: top.map(row => ({
       userId: String(row.id), email: String(row.email), displayName: String(row.display_name),
-      inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens),
+      inputTokens: Number(row.inputTokens), cachedInputTokens: Number(row.cachedInputTokens),
+      outputTokens: Number(row.outputTokens),
       billedTokens: Number(row.billedTokens), estimatedCostCny: Number(row.estimatedCostCny),
       requestCount: Number(row.requestCount)
     }))
@@ -63,7 +68,7 @@ export function overview(s: Services): Required<AdminOverviewStats> {
     bannedUsers: Number(stats.bannedUsers), totalDevices: Number(stats.totalDevices),
     totalSyncedEntities: Number(stats.totalSyncedEntities), totalAssetsCount: Number(stats.totalAssetsCount),
     totalStorageUsedBytes: Number(stats.totalStorageUsedBytes), deduplicatedBlobBytes: Number(stats.deduplicatedBlobBytes),
-    ...aiStats(s.db, time),
+    ...aiStats(s.db, time, s.runtime.read().aiBillingCurrency),
     diskFreeBytes, diskTotalBytes, uptimeSeconds: Math.max(0, Math.floor((time - s.startedAt) / 1000)),
     dbSizeBytes: statSync(join(dir, 'cloud.db')).size
   }
@@ -77,7 +82,9 @@ export const userQuery = z.strictObject({
 })
 
 const userSelect = `SELECT ${profileColumns}, u.last_active_at AS lastActiveAt,
-  COALESCE(today.input_tokens, 0) AS aiInputTokensToday, COALESCE(today.output_tokens, 0) AS aiOutputTokensToday,
+  COALESCE(today.input_tokens, 0) AS aiInputTokensToday,
+  COALESCE(today.cached_input_tokens, 0) AS aiCachedInputTokensToday,
+  COALESCE(today.output_tokens, 0) AS aiOutputTokensToday,
   (SELECT round(total(estimated_cost_cny), 6) FROM ai_usage_daily
     WHERE user_id = u.id AND day_key BETWEEN ? AND ?) AS aiEstimatedCostCny7d,
   (SELECT count(*) FROM devices WHERE user_id = u.id AND revoked_at IS NULL) AS deviceCount,
@@ -88,7 +95,9 @@ function adminUser(row: Record<string, SQLOutputValue>): Required<AdminUserRow> 
   return {
     ...profileFromRow(row), lastActiveAt: row.lastActiveAt === null ? null : Number(row.lastActiveAt),
     deviceCount: Number(row.deviceCount), entityCount: Number(row.entityCount),
-    aiInputTokensToday: Number(row.aiInputTokensToday), aiOutputTokensToday: Number(row.aiOutputTokensToday),
+    aiInputTokensToday: Number(row.aiInputTokensToday),
+    aiCachedInputTokensToday: Number(row.aiCachedInputTokensToday),
+    aiOutputTokensToday: Number(row.aiOutputTokensToday),
     aiEstimatedCostCny7d: Number(row.aiEstimatedCostCny7d)
   }
 }

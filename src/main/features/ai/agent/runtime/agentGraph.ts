@@ -83,9 +83,17 @@ export function addUsage(previous: AiTokenUsage | null | undefined, step: AiToke
     outputTokens: previous.outputTokens + step.outputTokens,
     totalTokens: previous.totalTokens + step.totalTokens
   }
+  if (previous.cachedInputTokens !== undefined || step.cachedInputTokens !== undefined) {
+    usage.cachedInputTokens = (previous.cachedInputTokens ?? 0) + (step.cachedInputTokens ?? 0)
+  }
   if (previous.billedTokens !== undefined || step.billedTokens !== undefined) {
     usage.billedTokens = (previous.billedTokens ?? 0) + (step.billedTokens ?? 0)
   }
+  if (previous.cost !== undefined || step.cost !== undefined) {
+    usage.cost = Number(((previous.cost ?? 0) + (step.cost ?? 0)).toFixed(6))
+  }
+  const currency = step.currency ?? previous.currency
+  if (currency) usage.currency = currency
   if (previous.estimated !== undefined || step.estimated !== undefined) usage.estimated = !!(previous.estimated || step.estimated)
   return usage
 }
@@ -93,9 +101,11 @@ export function addUsage(previous: AiTokenUsage | null | undefined, step: AiToke
 function metadata(response: AIMessageChunk) {
   const quota = cloudQuotaSchema.safeParse(response.response_metadata.quota).data
   const tokens = response.usage_metadata
+  const cached = tokens?.input_token_details?.cache_read
   const usage = tokenUsageSchema.safeParse(response.response_metadata.usage).data ??
     (tokens && tokenUsageSchema.safeParse({
-      inputTokens: tokens.input_tokens, outputTokens: tokens.output_tokens, totalTokens: tokens.total_tokens
+      inputTokens: tokens.input_tokens, outputTokens: tokens.output_tokens, totalTokens: tokens.total_tokens,
+      ...(typeof cached === 'number' && cached > 0 ? { cachedInputTokens: Math.min(tokens.input_tokens, cached) } : {})
     }).data)
   return { usage, quota }
 }

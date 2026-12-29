@@ -290,6 +290,14 @@ export class AdminClient {
     return this.getConfig()
   }
 
+  async listAiModels(input: { aiUpstreamBaseUrl?: string; aiUpstreamApiKey?: string } = {}): Promise<string[]> {
+    const data = await this.request('/admin/ai/models', { method: 'POST', body: input })
+    if (!isRecord(data) || !Array.isArray(data.models) || !data.models.every(item => typeof item === 'string')) {
+      throw new AdminError('服务返回的数据格式异常，请刷新后重试')
+    }
+    return data.models
+  }
+
   async getInvites() {
     return validate(responses.invites, collection(await this.request('/admin/invites'), 'invites'))
   }

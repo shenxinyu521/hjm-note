@@ -3,7 +3,7 @@ import {
   loginRequestSchema, refreshRequestSchema, registerRequestSchema,
   type AuthSessionResponse, type LoginRequest
 } from '../../../src/shared/contracts/sync.js'
-import { transaction } from '../db/schema.js'
+import { toMicros, transaction } from '../db/schema.js'
 import { ApiError, jsonBody, legacyJson } from '../middleware/http.js'
 import { rateLimit } from '../middleware/rateLimit.js'
 import type { Services } from '../services.js'
@@ -61,10 +61,11 @@ export function authRoutes(api: Hono<CloudEnv>, s: Services, limits: CloudOption
       const role = config.adminEmails.has(input.email) ? 'admin' : 'user'
       const name = input.displayName ?? input.email.split('@')[0]!.slice(0, 64)
       const user = db.prepare(`INSERT INTO users (email, password_hash, display_name, role,
-        storage_quota_bytes, ai_daily_quota, ai_daily_token_quota, created_at, updated_at, last_active_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+        storage_quota_bytes, ai_daily_quota, ai_daily_token_quota, ai_credit_balance_micros, created_at, updated_at, last_active_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
         .get(input.email, passwordHash, name, role, settings.defaultStorageQuotaBytes,
-          settings.aiDefaultDailyQuota, settings.aiDefaultDailyTokenQuota, time, time, time)!
+          settings.aiDefaultDailyQuota, settings.aiDefaultDailyTokenQuota,
+          toMicros(settings.aiDefaultCreditBalance), time, time, time)!
       return newDevice(s, String(user.id), input, time)
     })
     return c.json(result)

@@ -1,20 +1,30 @@
-import { useEffect, useState } from 'react'
-import { Bot, Check, UserRoundPlus } from 'lucide-react'
-import type { AdminRuntimeConfig } from '../../../../src/shared/contracts/sync'
+import { useEffect, useRef, useState } from 'react'
+import { Bot, Check, RefreshCw, UserRoundPlus } from 'lucide-react'
+import type { AdminRuntimeConfig, AiBillingCurrency } from '../../../../src/shared/contracts/sync'
 import type { AdminClient } from '../api/adminClient'
 import { InviteStudio } from '../components/InviteStudio'
 import {
-  Badge, Button, FormError, LoadNotice, NumberField, PageTitle, Segments, Switch, TokenPresets, useNotice
+  Badge, Button, FormError, LoadNotice, NumberField, PageTitle, Segments, Switch, useNotice
 } from '../components/ui'
 import { useAction, useResource } from '../components/useRequest'
-import { formatCny, formatTokens } from '../utils/format'
-import { billingExample, policyFields, policyPatch, proxyFields, proxyPatch } from '../utils/runtime'
+import { currencySymbol, formatMoney, formatTokens } from '../utils/format'
+import {
+  aiUpstreamPresets, billingExample, detectAiUpstreamPreset, policyFields, policyPatch,
+  presetById, proxyFields, proxyPatch, type AiUpstreamPresetId
+} from '../utils/runtime'
 
 const modes = [
   { value: 'open', label: '公开开放注册' },
   { value: 'invite_only', label: '仅限邀请码' },
   { value: 'closed', label: '暂停新注册' }
 ] as const
+
+const currencies: readonly { value: AiBillingCurrency; label: string }[] = [
+  { value: 'CNY', label: '人民币 (¥)' },
+  { value: 'USD', label: '美元 ($)' }
+]
+
+const creditPresets = [1, 5, 10, 20] as const
 
 function useDraft<T extends object>(defaults: T, setError: (message: string) => void) {
   const [changes, setChanges] = useState<Partial<T>>({})
@@ -55,13 +65,72 @@ function Settings({ client, config, update, onDirty }: {
 }) {
   const registration = useAction()
   const ai = useAction()
+  const modelLookup = useAction()
   const policy = useDraft(policyFields(config), registration.setError)
   const proxy = useDraft(proxyFields(config), ai.setError)
+  const [providerOverride, setProviderOverride] = useState<AiUpstreamPresetId | null>(null)
+  const [fetchedModels, setFetchedModels] = useState<string[]>([])
+  const [modelFilter, setModelFilter] = useState('')
+  const autoFetchedUrl = useRef<string>('')
+  const activePresetId: AiUpstreamPresetId = providerOverride ?? detectAiUpstreamPreset(proxy.draft.url)
+  const activePreset = presetById(activePresetId)
+  const symbol = currencySymbol(proxy.draft.aiBillingCurrency)
+  const filteredModels = modelFilter.trim()
+    ? fetchedModels.filter(item => item.toLowerCase().includes(modelFilter.trim().toLowerCase()))
+    : fetchedModels
   const example = billingExample(proxy.draft)
   const notify = useNotice()
   const saving = registration.pending || ai.pending
   const dirty = policy.dirty || proxy.dirty
   useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
+
+  // Auto-fetch live model list directly from upstream when a saved key + URL are already configured.
+  useEffect(() => {
+    const url = config.aiUpstreamBaseUrl.trim()
+    if (!url || !config.aiUpstreamApiKeyConfigured || autoFetchedUrl.current === url) return
+    autoFetchedUrl.current = url
+    let cancelled = false
+    void client.listAiModels({ aiUpstreamBaseUrl: url }).then(models => {
+      if (!cancelled) setFetchedModels(models)
+    }).catch(() => { /* silent background lookup; manual click shows actionable error */ })
+    return () => { cancelled = true }
+  }, [client, config.aiUpstreamBaseUrl, config.aiUpstreamApiKeyConfigured])
+
+  function selectProvider(nextId: AiUpstreamPresetId) {
+    setProviderOverride(nextId === 'custom' ? 'custom' : null)
+    setFetchedModels([])
+    setModelFilter('')
+    modelLookup.setError('')
+    if (nextId === 'custom') return
+    const target = presetById(nextId)
+    proxy.edit('url', target.baseUrl)
+    if (target.currency) proxy.edit('aiBillingCurrency', target.currency)
+  }
+
+  function resetProxy() {
+    setProviderOverride(null)
+    setFetchedModels([])
+    setModelFilter('')
+    modelLookup.setError('')
+    proxy.reset()
+  }
+
+  function fetchUpstreamModels() {
+    if (saving || modelLookup.pending) return
+    void modelLookup.run(async () => {
+      const models = await client.listAiModels({
+        aiUpstreamBaseUrl: proxy.draft.url.trim() || undefined,
+        aiUpstreamApiKey: proxy.draft.key.trim() || undefined
+      })
+      setFetchedModels(models)
+      setModelFilter('')
+      if (!models.length) {
+        notify('上游未返回可用模型，请手动填写模型 ID')
+      } else {
+        notify(`已从上游拉取 ${models.length} 个可用模型`)
+      }
+    })
+  }
 
   return <>
     <form id="registration" tabIndex={-1} className="settings card" noValidate onSubmit={event => {
@@ -107,7 +176,7 @@ function Settings({ client, config, update, onDirty }: {
     }}>
       <div className="settings-heading">
         <h2><Bot size={18} />云端 AI 体验代理</h2>
-        <p>配置兼容 OpenAI 的上游服务。每日额度仅对新用户生效，修改单价不影响历史成本。</p>
+        <p>选择上游服务商并直接从上游拉取模型；按未命中输入、缓存命中与输出三段真实单价扣减账户余额。</p>
         <div className="switch-row">
           <Switch label="启用云端 AI 体验代理" checked={proxy.draft.enabled}
             disabled={saving} onChange={enabled => proxy.edit('enabled', enabled)} />
@@ -115,18 +184,60 @@ function Settings({ client, config, update, onDirty }: {
         </div>
       </div>
       <fieldset className="stack" disabled={saving}>
+        <div className="provider-row">
+          <span className="field-label">上游服务商</span>
+          <Segments
+            label="上游服务商"
+            value={activePresetId}
+            options={aiUpstreamPresets.map(item => ({ value: item.id, label: item.label }))}
+            onChange={selectProvider}
+          />
+        </div>
         <div className="form-grid">
           <label className="field">
             上游兼容 API 地址
-            <input type="url" value={proxy.draft.url} onChange={event => proxy.edit('url', event.target.value)}
-              spellCheck={false} autoComplete="off" maxLength={256} placeholder="https://api.example.com/v1" />
+            <input type="url" value={proxy.draft.url} onChange={event => {
+              const nextUrl = event.target.value
+              const detected = detectAiUpstreamPreset(nextUrl)
+              setProviderOverride(detected === 'custom' ? 'custom' : null)
+              setFetchedModels([])
+              proxy.edit('url', nextUrl)
+            }}
+              spellCheck={false} autoComplete="off" maxLength={256}
+              placeholder={activePreset.baseUrl || 'https://api.example.com/v1'} />
           </label>
-          <label className="field">
-            模型名称
-            <input value={proxy.draft.model} maxLength={128} onChange={event => proxy.edit('model', event.target.value)}
-              autoComplete="off" spellCheck={false} placeholder="输入模型 ID" />
-          </label>
+          <div className="field">
+            <div className="field-head">
+              <label htmlFor="ai-model-input">模型名称</label>
+              <Button className="plain small model-fetch" disabled={saving || modelLookup.pending}
+                onClick={fetchUpstreamModels}>
+                <RefreshCw size={12} className={modelLookup.pending ? 'spin' : undefined} />
+                {modelLookup.pending ? '拉取中…' : '拉取上游模型'}
+              </Button>
+            </div>
+            <input id="ai-model-input" value={proxy.draft.model} maxLength={128}
+              onChange={event => proxy.edit('model', event.target.value)}
+              autoComplete="off" spellCheck={false} placeholder="点击「拉取上游模型」选择，或直接输入" />
+          </div>
         </div>
+        {(fetchedModels.length > 0 || modelLookup.error) && <div className="model-picker">
+          <FormError message={modelLookup.error} />
+          {fetchedModels.length > 0 && <>
+            <div className="model-picker-head">
+              <span className="hint">已从上游拉取 {fetchedModels.length} 个模型（点击填入）</span>
+              {fetchedModels.length > 8 && <input className="model-filter" type="search" value={modelFilter}
+                onChange={event => setModelFilter(event.target.value)} placeholder="筛选模型…" aria-label="筛选模型" />}
+            </div>
+            <div className="preset-list model-chips" role="group" aria-label="上游可用模型列表">
+              {filteredModels.map(modelId => <Button key={modelId} className="secondary small"
+                aria-pressed={proxy.draft.model.trim() === modelId}
+                onClick={() => proxy.edit('model', modelId)}>
+                {modelId}
+              </Button>)}
+              {!filteredModels.length && <span className="hint">没有匹配的模型，可直接在上方输入框填写</span>}
+            </div>
+          </>}
+        </div>}
         <label className="field">
           <span className="flex gap-2 items-center">API Key
             <Badge tone={config.aiUpstreamApiKeyConfigured ? 'success' : 'neutral'}>
@@ -137,36 +248,47 @@ function Settings({ client, config, update, onDirty }: {
             autoComplete="new-password" maxLength={512} placeholder="仅输入新密钥时覆盖，留空保留原值" />
         </label>
         <section id="token-billing" className="stack billing-fields" tabIndex={-1}>
-          <h3>Token 额度与计费</h3>
-          <div className="quota-section">
-            <NumberField label="新用户默认每日 Token 额度" unit="Token" min={0} max={500_000_000}
-              value={proxy.draft.aiDefaultDailyTokenQuota} onChange={value => proxy.edit('aiDefaultDailyTokenQuota', value)} />
-            <TokenPresets options={[50_000, 100_000, 200_000, 500_000]} value={proxy.draft.aiDefaultDailyTokenQuota}
-              onChange={value => proxy.edit('aiDefaultDailyTokenQuota', value)} />
+          <div className="billing-head">
+            <h3>金额额度与三段单价</h3>
+            <Segments label="计费币种" value={proxy.draft.aiBillingCurrency} options={currencies}
+              onChange={currency => proxy.edit('aiBillingCurrency', currency)} />
           </div>
           <div className="form-grid">
-            <NumberField label="输出 Token 折算倍率" unit="倍" min={0.1} max={20} step={0.1} inputMode="decimal"
-              aria-describedby="billing-weight-hint"
-              value={proxy.draft.aiOutputTokenWeight} onChange={value => proxy.edit('aiOutputTokenWeight', value)} />
+            <div className="quota-section">
+              <NumberField label={`新用户默认赠送余额（${symbol}）`} unit={symbol} min={0} max={1_000_000} step={0.1}
+                inputMode="decimal" value={proxy.draft.aiDefaultCreditBalance}
+                onChange={value => proxy.edit('aiDefaultCreditBalance', value)} />
+              <div className="preset-list token-presets" role="group" aria-label="默认金额预设">
+                {creditPresets.map(amount => <Button key={amount} className="secondary small"
+                  aria-pressed={Number(proxy.draft.aiDefaultCreditBalance) === amount}
+                  onClick={() => proxy.edit('aiDefaultCreditBalance', String(amount))}>
+                  {symbol}{amount}
+                </Button>)}
+              </div>
+            </div>
             <NumberField label="单次 Agent 任务最大步数" unit="步" min={1} max={30}
               value={proxy.draft.aiMaxStepsPerRun} onChange={value => proxy.edit('aiMaxStepsPerRun', value)} />
           </div>
-          <p className="field-hint" id="billing-weight-hint">输出通常比输入更贵，1 表示按总 Token 1:1 计，3 表示输出按 3 倍折算。每次任务可设 1–30 步。</p>
-          <div className="form-grid price-fields">
-            <NumberField label="输入单价（¥/1M）" min={0} max={10_000} step={0.0001} inputMode="decimal"
+          <div className="price-fields-3">
+            <NumberField label={`输入单价 · 未命中（${symbol}/1M）`} min={0} max={10_000} step={0.0001} inputMode="decimal"
               aria-describedby="billing-price-hint"
               value={proxy.draft.aiInputPricePerMillionCny} onChange={value => proxy.edit('aiInputPricePerMillionCny', value)} />
-            <NumberField label="输出单价（¥/1M）" min={0} max={10_000} step={0.0001} inputMode="decimal"
+            <NumberField label={`缓存命中单价（${symbol}/1M）`} min={0} max={10_000} step={0.0001} inputMode="decimal"
+              aria-describedby="billing-price-hint"
+              value={proxy.draft.aiCacheHitPricePerMillion} onChange={value => proxy.edit('aiCacheHitPricePerMillion', value)} />
+            <NumberField label={`输出单价（${symbol}/1M）`} min={0} max={10_000} step={0.0001} inputMode="decimal"
               aria-describedby="billing-price-hint"
               value={proxy.draft.aiOutputPricePerMillionCny} onChange={value => proxy.edit('aiOutputPricePerMillionCny', value)} />
           </div>
-          <p className="field-hint" id="billing-price-hint">请参考 DeepSeek、Qwen 或 GPT-4o-mini 的实际报价，按每百万 Token 的人民币价格填写。</p>
+          <p className="field-hint" id="billing-price-hint">
+            自动识别上游返回的 KV 缓存命中 Token（<code>cached_tokens</code> / <code>prompt_cache_hit_tokens</code>），按未命中输入、缓存命中与输出精确扣减用户余额。
+          </p>
           {example && <output className="billing-example">
-            <span>示例 · 输入 {formatTokens(example.input)}，输出 {formatTokens(example.output)}</span>
-            <b>折算 {formatTokens(example.billed)} · 预估成本 {formatCny(example.cost)}</b>
+            <span>示例 · 输入 {formatTokens(example.input)}（含缓存命中 {formatTokens(example.cached)}），输出 {formatTokens(example.output)}</span>
+            <b>预估扣除 {formatMoney(example.cost, example.currency)}</b>
           </output>}
         </section>
-        <SaveBar dirty={proxy.dirty} error={ai.error} pending={ai.pending} reset={proxy.reset} label="保存 AI 配置" />
+        <SaveBar dirty={proxy.dirty} error={ai.error} pending={ai.pending} reset={resetProxy} label="保存 AI 配置" />
       </fieldset>
     </form>
   </>

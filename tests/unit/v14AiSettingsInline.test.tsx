@@ -226,6 +226,28 @@ describe('AI settings', () => {
     expect(await card.textContent()).toContain('从加油包扣除')
   })
 
+  it('displays currency credit balances, KV cache-hit tokens and exhausted warnings cleanly', async () => {
+    await mount({
+      cloud: {
+        enabled: true, model: 'deepseek-flash', dailyLimit: 15, usedToday: 2,
+        currency: 'CNY', creditBalance: 4.86, creditSpentToday: 0.14, creditSpentTotal: 0.14,
+        inputTokensToday: 10_000, cachedInputTokensToday: 6_000, outputTokensToday: 2_000, unlimited: false
+      }
+    })
+    const card = byId('ai-cloud-quota')
+    expect(await card.textContent()).toContain('云端 AI 余额')
+    expect(await card.textContent()).toContain('当前余额 ¥4.86')
+    expect(await card.textContent()).toContain('今日消费 ¥0.14')
+    expect(await card.textContent()).toContain('输入 10K（缓存命中 6K） · 输出 2K')
+    await page.evaluate(next => emit({ type: 'done', requestId: 'test', fullText: 'x', quota: next }), {
+      enabled: true, model: 'gpt-5-mini', dailyLimit: 15, usedToday: 3,
+      currency: 'USD', creditBalance: 0, creditSpentToday: 5, creditSpentTotal: 5,
+      inputTokensToday: 12_000, cachedInputTokensToday: 8_000, outputTokensToday: 3_000, unlimited: false
+    })
+    await page.getByText('云端 AI 余额已用完', { exact: false }).waitFor()
+    expect(await card.textContent()).toContain('$0.00')
+  })
+
   it('prompts signed-out users without requesting private quota data', async () => {
     await mount({ signedOut: true })
     await button('登录 HJM·Cloud').click()

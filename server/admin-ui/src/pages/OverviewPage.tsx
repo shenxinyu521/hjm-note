@@ -9,7 +9,7 @@ import type { AdminClient } from '../api/adminClient'
 import { Badge, Button, LoadNotice, PageTitle, RefreshButton, SPRING_PANEL } from '../components/ui'
 import { useResource } from '../components/useRequest'
 import {
-  computeDedupRatio, formatBytes, formatCny, formatPercent, formatTokens, formatUptime, quotaLevel, quotaRatio
+  computeDedupRatio, formatBytes, formatMoney, formatPercent, formatTokens, formatUptime, quotaLevel, quotaRatio
 } from '../utils/format'
 
 const registration: Record<RegistrationMode, string> = {
@@ -18,28 +18,30 @@ const registration: Record<RegistrationMode, string> = {
 const count = (value: number) => value.toLocaleString('zh-CN')
 type Navigate = (page: 'users' | 'controls', target?: string) => void
 
-function TokenMetric({ label, icon: Icon, input, output, billed, cost, requests }: {
+function TokenMetric({ label, icon: Icon, input, cached, output, cost, currency, requests }: {
   label: string
   icon: LucideIcon
   input: number
+  cached: number
   output: number
-  billed: number
   cost: number
+  currency: 'CNY' | 'USD'
   requests: number
 }) {
   const reduce = useReducedMotion()
   const total = input + output
+  const cacheRate = input > 0 ? formatPercent(cached / input) : null
   return <article className="card token-metric">
     <div className="card-heading">
       <h2><Icon size={18} />{label}</h2>
       <span className="muted">调用 {count(requests)} 次</span>
     </div>
     <dl className="token-readings">
-      <div><dt>折算用量</dt><dd title={`${count(billed)} tokens`}>{formatTokens(billed)} <small>tokens</small></dd></div>
-      <div><dt>预估上游成本</dt><dd className="accent-text">{formatCny(cost)}</dd></div>
+      <div><dt>消费金额</dt><dd className="accent-text">{formatMoney(cost, currency)}</dd></div>
+      <div><dt>总 Token</dt><dd title={`${count(total)} tokens`}>{formatTokens(total)} <small>tokens</small></dd></div>
     </dl>
     <div className="token-split">
-      <span title={`${count(input)} tokens`}>输入 <b>{formatTokens(input)}</b></span>
+      <span title={`${count(input)} tokens`}>输入 <b>{formatTokens(input)}</b>{cached > 0 && <>（缓存 {formatTokens(cached)} · {cacheRate}）</>}</span>
       <span title={`${count(output)} tokens`}>输出 <b>{formatTokens(output)}</b></span>
     </div>
     <div className="meter token-mix" data-empty={total === 0} aria-hidden>
@@ -51,29 +53,30 @@ function TokenMetric({ label, icon: Icon, input, output, billed, cost, requests 
 
 export function TokenOverview({ stats, navigate }: { stats: AdminOverviewStats; navigate: Navigate }) {
   const consumers = stats.aiTopConsumers7d ?? []
+  const currency = stats.aiBillingCurrency ?? 'CNY'
   return <>
     <div className="two-columns">
-      <TokenMetric label="今日 AI Token" icon={Bot} requests={stats.aiRequestsToday}
-        input={stats.aiInputTokensToday ?? 0} output={stats.aiOutputTokensToday ?? 0}
-        billed={stats.aiBilledTokensToday ?? 0} cost={stats.aiEstimatedCostCnyToday ?? 0} />
-      <TokenMetric label="近 7 日 AI Token" icon={CalendarDays} requests={stats.aiRequests7d}
-        input={stats.aiInputTokens7d ?? 0} output={stats.aiOutputTokens7d ?? 0}
-        billed={stats.aiBilledTokens7d ?? 0} cost={stats.aiEstimatedCostCny7d ?? 0} />
+      <TokenMetric label="今日 AI 消费" icon={Bot} requests={stats.aiRequestsToday}
+        input={stats.aiInputTokensToday ?? 0} cached={stats.aiCachedInputTokensToday ?? 0}
+        output={stats.aiOutputTokensToday ?? 0} cost={stats.aiEstimatedCostCnyToday ?? 0} currency={currency} />
+      <TokenMetric label="近 7 日 AI 消费" icon={CalendarDays} requests={stats.aiRequests7d}
+        input={stats.aiInputTokens7d ?? 0} cached={stats.aiCachedInputTokens7d ?? 0}
+        output={stats.aiOutputTokens7d ?? 0} cost={stats.aiEstimatedCostCny7d ?? 0} currency={currency} />
     </div>
     <section className="card table-card consumers" id="token-ranking" tabIndex={-1}>
       <div className="card-heading">
         <h2><ListOrdered size={18} />近 7 日高消耗用户 Top 排行</h2>
         <div className="flex gap-1">
           <Button className="plain small" onClick={() => navigate('controls', 'token-billing')}><Settings2 size={14} />计费设置</Button>
-          <Button className="plain small" onClick={() => navigate('users', 'user-search')}>管理额度<ArrowUpRight size={14} /></Button>
+          <Button className="plain small" onClick={() => navigate('users', 'user-search')}>管理余额<ArrowUpRight size={14} /></Button>
         </div>
       </div>
-      {!consumers.length ? <p className="empty">近 7 日暂无 AI Token 消耗记录</p> :
+      {!consumers.length ? <p className="empty">近 7 日暂无 AI 消费记录</p> :
         <div className="scroll-table">
           <table className="ranking-table" aria-label="近 7 日高消耗用户排行">
             <thead><tr>
-              <th>排名</th><th>用户</th><th>输入 Token</th><th>输出 Token</th>
-              <th>折算总 Token</th><th>预估成本</th><th>请求数</th>
+              <th>排名</th><th>用户</th><th>输入 Token</th><th>缓存命中</th><th>输出 Token</th>
+              <th>消费金额</th><th>请求数</th>
             </tr></thead>
             <tbody>{consumers.map((user, index) => <tr key={user.userId}>
               <td>{String(index + 1).padStart(2, '0')}</td>
@@ -82,9 +85,9 @@ export function TokenOverview({ stats, navigate }: { stats: AdminOverviewStats; 
                 <span className="block truncate hint" title={user.email}>{user.email}</span>
               </td>
               <td data-label="输入" title={count(user.inputTokens)}>{formatTokens(user.inputTokens)}</td>
+              <td data-label="缓存命中" title={count(user.cachedInputTokens ?? 0)}>{formatTokens(user.cachedInputTokens ?? 0)}</td>
               <td data-label="输出" title={count(user.outputTokens)}>{formatTokens(user.outputTokens)}</td>
-              <td data-label="折算总量" title={count(user.billedTokens)}><b>{formatTokens(user.billedTokens)}</b></td>
-              <td data-label="预估成本" className="accent-text">{formatCny(user.estimatedCostCny)}</td>
+              <td data-label="消费金额" className="accent-text"><b>{formatMoney(user.estimatedCostCny, currency)}</b></td>
               <td data-label="请求数">{count(user.requestCount)}</td>
             </tr>)}</tbody>
           </table>

@@ -1,7 +1,8 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { Context, MiddlewareHandler } from 'hono'
-import type { CloudDevice, CloudUserProfile } from '../../../src/shared/contracts/sync.js'
+import type { AiBillingCurrency, CloudDevice, CloudUserProfile } from '../../../src/shared/contracts/sync.js'
 import { dayKey } from '../db/runtime.js'
+import { fromMicros } from '../db/schema.js'
 import { ApiError } from '../middleware/http.js'
 import type { Services } from '../services.js'
 import type { CloudEnv, Principal } from '../types.js'
@@ -11,6 +12,8 @@ export const profileColumns = `u.id, u.email, u.display_name AS displayName, u.r
   u.storage_quota_bytes AS storageQuotaBytes, u.ai_daily_quota AS aiDailyQuota, u.created_at AS createdAt,
   COALESCE((SELECT sum(size_bytes) FROM user_assets WHERE user_id = u.id), 0) AS storageUsedBytes,
   u.ai_daily_token_quota AS aiDailyTokenQuota, u.ai_bonus_tokens AS aiBonusTokens, u.ai_unlimited AS aiUnlimited,
+  u.ai_credit_balance_micros AS aiCreditBalanceMicros, u.ai_credit_spent_micros AS aiCreditSpentMicros,
+  (SELECT ai_billing_currency FROM runtime_config WHERE singleton = 1) AS aiBillingCurrency,
   COALESCE(today.request_count, 0) AS aiDailyUsed, COALESCE(today.billed_tokens, 0) AS aiDailyTokensUsed`
 
 export const profileFrom = `FROM users u LEFT JOIN ai_usage_daily today
@@ -23,7 +26,11 @@ export function profileFromRow(row: Record<string, SQLOutputValue>): Required<Cl
     storageQuotaBytes: Number(row.storageQuotaBytes), storageUsedBytes: Number(row.storageUsedBytes),
     aiDailyQuota: Number(row.aiDailyQuota), aiDailyUsed: Number(row.aiDailyUsed),
     aiDailyTokenQuota: Number(row.aiDailyTokenQuota), aiDailyTokensUsed: Number(row.aiDailyTokensUsed),
-    aiBonusTokens: Number(row.aiBonusTokens), aiUnlimited: Boolean(row.aiUnlimited),
+    aiBonusTokens: Number(row.aiBonusTokens),
+    aiBillingCurrency: (row.aiBillingCurrency === 'USD' ? 'USD' : 'CNY') as AiBillingCurrency,
+    aiCreditBalance: fromMicros(Number(row.aiCreditBalanceMicros)),
+    aiCreditSpentTotal: fromMicros(Number(row.aiCreditSpentMicros)),
+    aiUnlimited: Boolean(row.aiUnlimited),
     createdAt: Number(row.createdAt)
   }
 }

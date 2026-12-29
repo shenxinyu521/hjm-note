@@ -119,7 +119,7 @@ test('v1.3 desktop cloud sync, AI settings master switch, ⌘J inline diff and �
     await expect(prefs).toBeVisible()
     await prefs.getByRole('tab', { name: 'AI 与 Agent' }).click()
     await expect(prefs).toContainText('deepseek-chat')
-    await expect(prefs).toContainText(/100(\.0)?K|100,000/)
+    await expect(prefs).toContainText('当前余额 ¥5.00')
 
     // Test master switch OFF -> close Preferences and verify zero AI chrome in titlebar, then switch back ON
     const masterSwitch = prefs.getByRole('switch').first()

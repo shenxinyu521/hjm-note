@@ -2,10 +2,10 @@ import { useRef, useState } from 'react'
 import { Globe, Laptop, Monitor, MonitorOff } from 'lucide-react'
 import type { AdminUserRow, CloudDevice, DevicePlatform } from '../../../../src/shared/contracts/sync'
 import type { AdminClient, AdminIdentity } from '../api/adminClient'
-import { formatBytes, formatDate, formatRelativeTime } from '../utils/format'
+import { currencySymbol, formatBytes, formatDate, formatMoney, formatRelativeTime } from '../utils/format'
 import { quotaChanges, quotaFields } from '../utils/quota'
 import { ConfirmDialog, Overlay } from './Overlay'
-import { Badge, Button, FormError, LoadNotice, NumberField, PasswordField, Switch, TokenPresets, useNotice } from './ui'
+import { Badge, Button, FormError, LoadNotice, NumberField, PasswordField, Switch, useNotice } from './ui'
 import { useAction, useResource } from './useRequest'
 
 export type UserAction = 'quota' | 'password' | 'devices' | 'status'
@@ -22,28 +22,32 @@ const presets = [
   { label: '500 MB', mb: 500 }, { label: '2 GB', mb: 2048 }, { label: '5 GB', mb: 5120 }, { label: '10 GB', mb: 10240 }
 ]
 
+const creditTopUpPresets = [5, 10, 20, 50] as const
+
 function QuotaDialog({ client, row, close, updated }: ActionProps) {
   const [draft, setDraft] = useState(() => quotaFields(row))
   const [custom, setCustom] = useState(!presets.some(preset => preset.mb === Number(draft.storage)))
   const field = useRef<HTMLInputElement>(null)
   const action = useAction()
   const notify = useNotice()
-  const { patch, error, bonusAfter, clamped } = quotaChanges(row, draft)
+  const currency = row.aiBillingCurrency ?? 'CNY'
+  const symbol = currencySymbol(currency)
+  const { patch, error, balanceAfter, clamped } = quotaChanges(row, draft)
   const canSave = Object.keys(patch).length > 0 && !action.pending
   function edit(changes: Partial<typeof draft>) {
     action.setError('')
     setDraft(current => ({ ...current, ...changes }))
   }
-  return <Overlay title="调整配额" description={row.email} close={close} pending={action.pending}>
+  return <Overlay title="调整余额与配额" description={row.email} close={close} pending={action.pending}>
     <form className="quota-form" noValidate onSubmit={event => {
       event.preventDefault()
       if (!canSave) return
       void action.run(async () => {
         const saved = await client.updateUser(row.id, patch)
-        const { aiBonusTokensDelta, ...changes } = patch
-        if (aiBonusTokensDelta && bonusAfter !== null) changes.aiBonusTokens = bonusAfter
+        const { aiCreditBalanceDelta, ...changes } = patch
+        if (aiCreditBalanceDelta && balanceAfter !== null) changes.aiCreditBalance = balanceAfter
         updated(saved ?? changes)
-        notify('用户配额已更新')
+        notify('用户余额与配额已更新')
         close()
       })
     }}>
@@ -51,24 +55,26 @@ function QuotaDialog({ client, row, close, updated }: ActionProps) {
         <div className="quota-section">
           <div className="quota-switch">
             <div>
-              <b>无上限</b>
-              <p className="hint">{draft.unlimited ? '仍统计用量与成本，保留日额和加油包。' : '日额用尽后自动扣减加油包。'}</p>
+              <b>AI 无上限</b>
+              <p className="hint">{draft.unlimited ? '仍记录真实消费与缓存命中，不扣减账户余额。' : '按输入、缓存命中与输出三段单价扣减账户余额。'}</p>
             </div>
-            <Switch label="AI Token 无上限" checked={draft.unlimited} onChange={unlimited => edit({ unlimited })} />
+            <Switch label="AI 无上限" checked={draft.unlimited} onChange={unlimited => edit({ unlimited })} />
           </div>
-          <NumberField label="每日 Token 额度" min={0} max={500_000_000} unit="Token"
-            value={draft.dailyTokens} onChange={dailyTokens => edit({ dailyTokens })} />
-          <TokenPresets options={[50_000, 100_000, 500_000, 1_000_000]}
-            value={draft.dailyTokens} onChange={dailyTokens => edit({ dailyTokens })} />
         </div>
         <div className="quota-section">
-          <NumberField label="加油包调整量" type="text" inputMode="text" unit="Token" placeholder="正数发放，负数扣减"
-            value={draft.delta} onChange={delta => edit({ delta })} aria-describedby="bonus-balance" />
-          <TokenPresets bonus options={[100_000, 500_000, 1_000_000]}
-            value={draft.delta} onChange={delta => edit({ delta })} />
-          <output id="bonus-balance" className="hint" aria-live="polite">
-            当前余额 {(row.aiBonusTokens ?? 0).toLocaleString('zh-CN')} · 调整后 <b className="accent-text">
-              {bonusAfter?.toLocaleString('zh-CN') ?? '—'}
+          <NumberField label={`账户余额调整（${symbol}）`} type="text" inputMode="decimal" unit={symbol}
+            placeholder="正数充值，负数扣减（如 5 或 -2）"
+            value={draft.creditDelta} onChange={creditDelta => edit({ creditDelta })} aria-describedby="credit-balance" />
+          <div className="preset-list token-presets" role="group" aria-label="快捷充值金额">
+            {creditTopUpPresets.map(amount => <Button key={amount} className="secondary small"
+              aria-pressed={Number(draft.creditDelta) === amount}
+              onClick={() => edit({ creditDelta: String(amount) })}>
+              +{symbol}{amount}
+            </Button>)}
+          </div>
+          <output id="credit-balance" className="hint" aria-live="polite">
+            当前余额 {formatMoney(row.aiCreditBalance ?? 0, currency)} · 调整后 <b className="accent-text">
+              {balanceAfter !== null ? formatMoney(balanceAfter, currency) : '—'}
             </b>
             {clamped && <span className="danger-text">（扣减超出余额，将归零）</span>}
           </output>

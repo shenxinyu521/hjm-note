@@ -18,10 +18,19 @@ export function formatTokens(n: number): string {
   return String(Math.round(n))
 }
 
-export function formatCny(n: number): string {
+export function currencySymbol(currency: 'CNY' | 'USD' = 'CNY'): '¥' | '$' {
+  return currency === 'USD' ? '$' : '¥'
+}
+
+export function formatMoney(n: number, currency: 'CNY' | 'USD' = 'CNY'): string {
+  const symbol = currencySymbol(currency)
   if (!Number.isFinite(n) || n < 0) return '—'
-  if (n > 0 && n < 0.0001) return '<¥0.0001'
-  return `¥${(n < 1 ? subYuan : yuan).format(n)}`
+  if (n > 0 && n < 0.0001) return `<${symbol}0.0001`
+  return `${symbol}${(n < 1 ? subYuan : yuan).format(n)}`
+}
+
+export function formatCny(n: number): string {
+  return formatMoney(n, 'CNY')
 }
 
 export function formatBytes(bytes: number | null): string {

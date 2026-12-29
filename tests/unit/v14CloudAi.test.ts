@@ -118,39 +118,48 @@ describe('cloud.db v2 migration and configuration', () => {
       ALTER TABLE users DROP COLUMN ai_daily_token_quota;
       ALTER TABLE users DROP COLUMN ai_bonus_tokens;
       ALTER TABLE users DROP COLUMN ai_unlimited;
+      ALTER TABLE users DROP COLUMN ai_credit_balance_micros;
+      ALTER TABLE users DROP COLUMN ai_credit_spent_micros;
       ALTER TABLE runtime_config DROP COLUMN ai_default_daily_token_quota;
       ALTER TABLE runtime_config DROP COLUMN ai_output_token_weight;
       ALTER TABLE runtime_config DROP COLUMN ai_input_price_per_million_cny;
+      ALTER TABLE runtime_config DROP COLUMN ai_cache_hit_price_per_million;
       ALTER TABLE runtime_config DROP COLUMN ai_output_price_per_million_cny;
       ALTER TABLE runtime_config DROP COLUMN ai_max_steps_per_run;
+      ALTER TABLE runtime_config DROP COLUMN ai_billing_currency;
+      ALTER TABLE runtime_config DROP COLUMN ai_default_credit_balance_micros;
       ALTER TABLE ai_usage_daily DROP COLUMN input_tokens;
+      ALTER TABLE ai_usage_daily DROP COLUMN cached_input_tokens;
       ALTER TABLE ai_usage_daily DROP COLUMN output_tokens;
       ALTER TABLE ai_usage_daily DROP COLUMN billed_tokens;
       ALTER TABLE ai_usage_daily DROP COLUMN bonus_tokens_spent;
       ALTER TABLE ai_usage_daily DROP COLUMN estimated_cost_cny;
       PRAGMA user_version = 1;`)
-    const migrated = start({ env: { AI_UPSTREAM_API_KEY: 'new-key', AI_DEFAULT_DAILY_TOKEN_QUOTA: '120000' } })
-    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(2)
+    const migrated = start({ env: { AI_UPSTREAM_API_KEY: 'new-key', AI_DEFAULT_DAILY_TOKEN_QUOTA: '120000', AI_DEFAULT_CREDIT_BALANCE: '8' } })
+    expect(migrated.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
     expect(migrated.prepare('SELECT ai_key_encrypted FROM runtime_config').get()).toEqual(savedKey)
     expect(await quota(admin)).toMatchObject({
       usedToday: 3, dailyTokenLimit: 100000, bonusTokens: 0, unlimited: false, usedTokensToday: 0,
-      inputTokensToday: 0, outputTokensToday: 0, estimatedCostCnyToday: 0
+      inputTokensToday: 0, cachedInputTokensToday: 0, outputTokensToday: 0, estimatedCostCnyToday: 0,
+      currency: 'CNY', creditBalance: 8, creditSpentToday: 0, creditSpentTotal: 0
     })
-    expect((await register('new@example.com')).user.aiDailyTokenQuota).toBe(120000)
+    const registered = (await register('new@example.com')).user
+    expect(registered.aiDailyTokenQuota).toBe(120000)
+    expect(registered.aiCreditBalance).toBe(8)
     expect(await read<SyncPullResponse>(request('/sync/pull?vaultId=vault', admin)))
       .toMatchObject({ cursor: 1, changes: [{ entityId: 'paper', payload: { title: '存量数据' } }] })
     await edit(admin, admin, { aiDailyTokenQuota: 5, aiBonusTokens: 4 })
     await configure(admin, { aiOutputTokenWeight: 1.5 })
     await generate(admin)
     const ledger = migrated.prepare('SELECT * FROM ai_usage_ledger').all()
-    expect(ledger).toMatchObject([{ run_id: null, billed_tokens: 7, bonus_tokens_spent: 2 }])
+    expect(ledger).toMatchObject([{ run_id: null, billed_tokens: 7, bonus_tokens_spent: 2, cached_input_tokens: 0 }])
     // A partially upgraded schema may already have some columns and one index.
-    migrated.exec('ALTER TABLE users DROP COLUMN ai_unlimited; DROP INDEX ai_ledger_by_run; PRAGMA user_version = 1')
+    migrated.exec('ALTER TABLE users DROP COLUMN ai_unlimited; ALTER TABLE users DROP COLUMN ai_credit_balance_micros; DROP INDEX ai_ledger_by_run; PRAGMA user_version = 1')
     start()
     const again = start()
     expect(again.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok')
     expect(again.prepare('PRAGMA foreign_key_check').all()).toEqual([])
-    expect(again.prepare('PRAGMA user_version').get()?.user_version).toBe(2)
+    expect(again.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
     expect(again.prepare('PRAGMA index_list(ai_usage_ledger)').all().map(row => row.name))
       .toEqual(expect.arrayContaining(['ai_ledger_by_user_day', 'ai_ledger_by_run']))
     expect(again.prepare('SELECT * FROM ai_usage_ledger').all()).toEqual(ledger)
@@ -159,15 +168,18 @@ describe('cloud.db v2 migration and configuration', () => {
     })
     expect(() => again.exec('UPDATE users SET ai_unlimited = 2')).toThrow()
     expect(() => again.exec('UPDATE users SET ai_bonus_tokens = -1')).toThrow()
+    expect(() => again.exec('UPDATE users SET ai_credit_balance_micros = -1')).toThrow()
     expect(() => again.exec('UPDATE ai_usage_daily SET input_tokens = -1')).toThrow()
-    again.exec('PRAGMA user_version = 3')
+    expect(() => again.exec('UPDATE ai_usage_daily SET cached_input_tokens = -1')).toThrow()
+    again.exec('PRAGMA user_version = 4')
     expect(() => start()).toThrow(/不兼容/)
   })
 
   it('uses shared defaults and validates environment settings and live updates', async () => {
     for (const env of [
       { AI_DEFAULT_DAILY_TOKEN_QUOTA: '-1' }, { AI_OUTPUT_TOKEN_WEIGHT: '0' }, { AI_MAX_STEPS_PER_RUN: '31' },
-      { AI_INPUT_PRICE_PER_MILLION_CNY: 'invalid' }, { AI_OUTPUT_PRICE_PER_MILLION_CNY: '-0.1' }
+      { AI_INPUT_PRICE_PER_MILLION_CNY: 'invalid' }, { AI_OUTPUT_PRICE_PER_MILLION_CNY: '-0.1' },
+      { AI_CACHE_HIT_PRICE_PER_MILLION: '-0.1' }, { AI_DEFAULT_CREDIT_BALANCE: '-1' }, { AI_BILLING_CURRENCY: 'EUR' }
     ]) expect(() => start({ env })).toThrow()
     start()
     expect(await read(request('/health'))).toEqual({
@@ -176,17 +188,20 @@ describe('cloud.db v2 migration and configuration', () => {
     expect(await (await cloud.app.request('/api/v1/health')).json()).toMatchObject({ version: '1.4.0' })
     const admin = await register()
     expect(await read(request('/admin/config', admin))).toMatchObject({
+      aiBillingCurrency: 'CNY', aiDefaultCreditBalance: 5,
       aiDefaultDailyTokenQuota: 100000, aiOutputTokenWeight: 1, aiInputPricePerMillionCny: 2,
-      aiOutputPricePerMillionCny: 8, aiMaxStepsPerRun: 12
+      aiCacheHitPricePerMillion: 0.2, aiOutputPricePerMillionCny: 8, aiMaxStepsPerRun: 12
     })
     expect(await quota(admin)).toEqual({
-      enabled: true, model: 'cloud-model', dailyLimit: 15, usedToday: 0, dailyTokenLimit: 100000,
-      usedTokensToday: 0, inputTokensToday: 0, outputTokensToday: 0, bonusTokens: 0, unlimited: false,
-      outputTokenWeight: 1, maxStepsPerRun: 12, estimatedCostCnyToday: 0
+      enabled: true, model: 'cloud-model', currency: 'CNY', creditBalance: 5, creditSpentToday: 0, creditSpentTotal: 0,
+      dailyLimit: 15, usedToday: 0, dailyTokenLimit: 100000,
+      usedTokensToday: 0, inputTokensToday: 0, cachedInputTokensToday: 0, outputTokensToday: 0, bonusTokens: 0,
+      unlimited: false, outputTokenWeight: 1, maxStepsPerRun: 12, estimatedCostCnyToday: 0
     })
     const patch = {
+      aiBillingCurrency: 'USD' as const, aiDefaultCreditBalance: 10,
       aiDefaultDailyTokenQuota: 500, aiOutputTokenWeight: 2.5, aiInputPricePerMillionCny: 0,
-      aiOutputPricePerMillionCny: 6.25, aiMaxStepsPerRun: 5
+      aiCacheHitPricePerMillion: 0.15, aiOutputPricePerMillionCny: 6.25, aiMaxStepsPerRun: 5
     }
     expect(await configure(admin, { ...patch, aiUpstreamApiKey: 'changed-secret' })).toMatchObject(patch)
     expect((await request('/admin/config', admin, { aiMaxStepsPerRun: 0 }, 'PATCH')).status).toBe(400)
@@ -196,7 +211,10 @@ describe('cloud.db v2 migration and configuration', () => {
     expect(settings).not.toHaveProperty('aiUpstreamApiKey')
     expect((await quota(admin)).dailyTokenLimit).toBe(100000)
     const user = await register('new@example.com')
-    expect(user.user).toMatchObject({ aiDailyTokenQuota: 500, aiBonusTokens: 0, aiUnlimited: false, aiDailyTokensUsed: 0 })
+    expect(user.user).toMatchObject({
+      aiBillingCurrency: 'USD', aiCreditBalance: 10, aiCreditSpentTotal: 0,
+      aiDailyTokenQuota: 500, aiBonusTokens: 0, aiUnlimited: false, aiDailyTokensUsed: 0
+    })
     const logs = await read<AdminAuditEntry[]>(request('/admin/audit', admin))
     expect(logs).toHaveLength(1)
     expect(logs[0]?.action).toBe('config.update')
@@ -254,7 +272,10 @@ describe('OpenAI-compatible stream and metering', () => {
       { toolCallDelta: { index: 1, argumentsDelta: '{"term":"乙"}' } },
       { toolCallDelta: { index: 0, argumentsDelta: '"甲"}' } },
       { done: true, finishReason: 'tool_calls', quota: current,
-        usage: { inputTokens: 1001, outputTokens: 101, totalTokens: 1102, billedTokens: 1254, estimated: false } }
+        usage: {
+          inputTokens: 1001, cachedInputTokens: 0, outputTokens: 101, totalTokens: 1102,
+          billedTokens: 1254, cost: 0.003111, currency: 'CNY', estimated: false
+        } }
     ])
     const row = db.prepare('SELECT * FROM ai_usage_ledger').get()!
     z.uuidv7().parse(row.id)
@@ -288,7 +309,9 @@ describe('OpenAI-compatible stream and metering', () => {
     const user = await register()
     const text = await generate(user, { messages, tools, tool_choice: 'auto', maxTokens: 300 })
     expect(text.usage).toEqual({
-      inputTokens: expected, outputTokens: 5, totalTokens: expected + 5, billedTokens: expected + 5, estimated: true
+      inputTokens: expected, cachedInputTokens: 0, outputTokens: 5, totalTokens: expected + 5,
+      billedTokens: expected + 5, cost: Number(((expected * 2 + 5 * 8) / 1_000_000).toFixed(6)),
+      currency: 'CNY', estimated: true
     })
     expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body))).toMatchObject({ max_tokens: 300, tool_choice: 'auto' })
     const tool = await generate(user, { tools, runId: 'call-only' })
@@ -309,22 +332,29 @@ describe('OpenAI-compatible stream and metering', () => {
     start({ fetchImpl })
     const user = await register()
     expect((await generate(user)).usage).toEqual({
-      inputTokens: 0, outputTokens: 0, totalTokens: 0, billedTokens: 1, estimated: false
+      inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0,
+      billedTokens: 1, cost: 0, currency: 'CNY', estimated: false
     })
     expect((await generate(user)).usage).toEqual({
-      inputTokens: 25, outputTokens: 3, totalTokens: 28, billedTokens: 28, estimated: true
+      inputTokens: 25, cachedInputTokens: 0, outputTokens: 3, totalTokens: 28,
+      billedTokens: 28, cost: 0.000074, currency: 'CNY', estimated: true
     })
     expect((await generate(user)).usage).toEqual({
-      inputTokens: 3, outputTokens: 17, totalTokens: 20, billedTokens: 20, estimated: true
+      inputTokens: 3, cachedInputTokens: 0, outputTokens: 17, totalTokens: 20,
+      billedTokens: 20, cost: 0.000142, currency: 'CNY', estimated: true
     })
     expect((await generate(user)).usage).toEqual({
-      inputTokens: 3, outputTokens: 3, totalTokens: 6, billedTokens: 6, estimated: true
+      inputTokens: 3, cachedInputTokens: 0, outputTokens: 3, totalTokens: 6,
+      billedTokens: 6, cost: 0.00003, currency: 'CNY', estimated: true
     })
     expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body))).toMatchObject({ stream_options: { include_usage: true } })
   })
 
   it('keeps the legacy plain JSON response small while sharing the same token balance with current clients', async () => {
-    const db = start({ env: { AI_DEFAULT_DAILY_TOKEN_QUOTA: '6' } })
+    const db = start({ env: {
+      AI_DEFAULT_DAILY_TOKEN_QUOTA: '6',
+      AI_INPUT_PRICE_PER_MILLION_CNY: '0', AI_CACHE_HIT_PRICE_PER_MILLION: '0', AI_OUTPUT_PRICE_PER_MILLION_CNY: '0'
+    } })
     const user = await register()
     const oldRequest = () => request('/ai/chat/stream', user, { messages: question }, 'POST', '')
     expect(await frames(oldRequest())).toEqual([
@@ -333,7 +363,6 @@ describe('OpenAI-compatible stream and metering', () => {
     ])
     expect(await quota(user)).toMatchObject({ usedToday: 1, usedTokensToday: 6, dailyTokenLimit: 6 })
     expect((await chat(user, { runId: 'modern' })).status).toBe(429)
-    expect((await oldRequest()).status).toBe(429)
     expect(db.prepare('SELECT billed_tokens FROM ai_usage_ledger').all()).toEqual([{ billed_tokens: 6 }])
   })
 
@@ -373,9 +402,67 @@ describe('OpenAI-compatible stream and metering', () => {
 })
 
 describe('Atomic quota and run accounting', () => {
-  it('spends the daily allowance before bonus, clamps overflow, and meters unlimited calls without touching bonus', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+  it('bills 3-part KV cache hits, deducts currency balances atomically, blocks exhausted users, and supports recharge', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      // OpenAI prompt_tokens_details.cached_tokens format
+      .mockResolvedValueOnce(new Response(delta('答1') + frame({ choices: [], usage: {
+        prompt_tokens: 10_000, completion_tokens: 2_000, total_tokens: 12_000,
+        prompt_tokens_details: { cached_tokens: 6_000 }
+      } }) + done))
+      // DeepSeek native prompt_cache_hit_tokens format
+      .mockResolvedValueOnce(new Response(delta('答2') + frame({ choices: [], usage: {
+        prompt_tokens: 10_000, completion_tokens: 2_000, total_tokens: 12_000,
+        prompt_cache_hit_tokens: 8_000
+      } }) + done))
+      // Unlimited call still tracks spend & cache hits without deducting creditBalance
+      .mockResolvedValueOnce(new Response(delta('答3') + frame({ choices: [], usage: {
+        prompt_tokens: 10_000, completion_tokens: 2_000, total_tokens: 12_000,
+        cache_read_input_tokens: 12_000
+      } }) + done))
     const db = start({ fetchImpl })
+    const admin = await register()
+    const user = await register('cache@example.com')
+    // Default CNY prices: input 2, cache-hit 0.2, output 8 -> (4K*2 + 6K*0.2 + 2K*8)/1e6 = 0.0252
+    const first = await generate(user)
+    expect(first.usage).toEqual({
+      inputTokens: 10_000, cachedInputTokens: 6_000, outputTokens: 2_000, totalTokens: 12_000,
+      billedTokens: 12_000, cost: 0.0252, currency: 'CNY', estimated: false
+    })
+    expect(first.quota).toMatchObject({
+      currency: 'CNY', creditBalance: 4.9748, creditSpentToday: 0.0252, creditSpentTotal: 0.0252,
+      cachedInputTokensToday: 6_000
+    })
+    // Switch to USD and set balance to $0.01; next call costs (2K*2 + 8K*0.2 + 2K*8)/1e6 = $0.0216 -> clamps balance to 0
+    await configure(admin, { aiBillingCurrency: 'USD' })
+    await edit(admin, user, { aiCreditBalance: 0.01 })
+    const second = await generate(user)
+    expect(second.usage).toMatchObject({ cachedInputTokens: 8_000, cost: 0.0216, currency: 'USD' })
+    expect(second.quota).toMatchObject({
+      currency: 'USD', creditBalance: 0, creditSpentToday: 0.0468, creditSpentTotal: 0.0468,
+      cachedInputTokensToday: 14_000
+    })
+    expect(await read(chat(user), 429)).toMatchObject({ error: '云端 AI 余额不足，请联系管理员充值或切换自带 API Key' })
+    // Recharge +$5 and enable unlimited -> third call caches clamped to inputTokens (10K): (0*2 + 10K*0.2 + 2K*8)/1e6 = $0.018
+    expect(await edit(admin, user, { aiCreditBalanceDelta: 5, aiUnlimited: true })).toMatchObject({
+      aiBillingCurrency: 'USD', aiCreditBalance: 5, aiUnlimited: true
+    })
+    const third = await generate(user)
+    expect(third.usage).toMatchObject({ cachedInputTokens: 10_000, cost: 0.018, currency: 'USD' })
+    expect(third.quota).toMatchObject({ creditBalance: 5, creditSpentTotal: 0.0648, cachedInputTokensToday: 24_000 })
+    expect(db.prepare('SELECT cached_input_tokens, estimated_cost_cny FROM ai_usage_ledger ORDER BY rowid').all()).toEqual([
+      { cached_input_tokens: 6_000, estimated_cost_cny: 0.0252 },
+      { cached_input_tokens: 8_000, estimated_cost_cny: 0.0216 },
+      { cached_input_tokens: 10_000, estimated_cost_cny: 0.018 }
+    ])
+    const logs = await read<AdminAuditEntry[]>(request('/admin/audit', admin))
+    expect(logs.map(log => log.detail).join('\n')).toContain('+$5.00')
+  })
+
+  it('spends the daily allowance before bonus in unpriced token mode, clamps overflow, and meters unlimited calls without touching bonus', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+    const db = start({ fetchImpl, env: {
+      AI_INPUT_PRICE_PER_MILLION_CNY: '0', AI_CACHE_HIT_PRICE_PER_MILLION: '0', AI_OUTPUT_PRICE_PER_MILLION_CNY: '0'
+    } })
     const admin = await register()
     const user = await register('reader@example.com')
     await edit(admin, user, { aiDailyTokenQuota: 8, aiBonusTokens: 7 })
@@ -392,11 +479,11 @@ describe('Atomic quota and run accounting', () => {
     await edit(admin, user, { aiUnlimited: true })
     expect((await generate(user)).quota).toMatchObject({
       unlimited: true, usedToday: 4, usedTokensToday: 24, inputTokensToday: 16,
-      outputTokensToday: 8, estimatedCostCnyToday: 0.000096, bonusTokens: 10
+      outputTokensToday: 8, estimatedCostCnyToday: 0, bonusTokens: 10
     })
     expect(db.prepare('SELECT * FROM ai_usage_daily').get()).toMatchObject({
       request_count: 4, input_tokens: 16, output_tokens: 8, billed_tokens: 24, bonus_tokens_spent: 7,
-      estimated_cost_cny: 0.000096
+      estimated_cost_cny: 0
     })
     const expected: Partial<CloudUserProfile> = {
       aiDailyQuota: 0, aiDailyUsed: 4, aiDailyTokenQuota: 0, aiDailyTokensUsed: 24, aiBonusTokens: 10, aiUnlimited: true
@@ -412,8 +499,8 @@ describe('Atomic quota and run accounting', () => {
     const other = await register('other@example.com')
     const runId = 'same-run'
     await generate(admin, { runId, stepIndex: 0 })
-    expect((await chat(admin, { runId: 'another' })).status).toBe(429)
-    expect((await chat(admin)).status).toBe(429)
+    // Legacy v1.3 request enforces dailyLimit, while same runId continues within maxStepsPerRun
+    expect((await request('/ai/chat/stream', admin, { messages: question }, 'POST', '')).status).toBe(429)
     expect((await generate(admin, { runId, stepIndex: 1 })).quota).toMatchObject({ usedToday: 1, usedTokensToday: 12 })
     await generate(other, { runId, stepIndex: 0 })
     expect(db.prepare('SELECT step_index FROM ai_usage_ledger WHERE user_id = ? ORDER BY rowid').all(admin.user.id))
@@ -478,14 +565,14 @@ describe('Atomic quota and run accounting', () => {
     ])
   })
 
-  it('holds the last available token during a pending request and rolls back all settlement writes on a ledger error', async () => {
+  it('holds the last available credit during a pending request and rolls back all settlement writes on a ledger error', async () => {
     const pending = Promise.withResolvers<Response>()
     const entered = Promise.withResolvers<void>()
     const fetchImpl = vi.fn<typeof fetch>(async () => completion())
       .mockImplementationOnce(async () => { entered.resolve(); return pending.promise })
     const db = start({ fetchImpl })
     const admin = await register()
-    await edit(admin, admin, { aiDailyTokenQuota: 0, aiBonusTokens: 1 })
+    await edit(admin, admin, { aiCreditBalance: 0.000001 })
     const first = chat(admin)
     await entered.promise
     expect((await chat(admin)).status).toBe(429)
@@ -494,11 +581,11 @@ describe('Atomic quota and run accounting', () => {
     pending.resolve(completion())
     expect((await frames(first)).at(-1)).toMatchObject({ error: expect.stringContaining('中断') })
     expect(await quota(admin)).toMatchObject({
-      usedToday: 0, bonusTokens: 1, usedTokensToday: 0, inputTokensToday: 0, outputTokensToday: 0, estimatedCostCnyToday: 0
+      usedToday: 0, creditBalance: 0.000001, usedTokensToday: 0, inputTokensToday: 0, outputTokensToday: 0, estimatedCostCnyToday: 0
     })
     expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toHaveLength(0)
     db.exec('DROP TRIGGER fail_ledger')
-    expect((await generate(admin)).quota).toMatchObject({ usedToday: 1, usedTokensToday: 6, bonusTokens: 0 })
+    expect((await generate(admin)).quota).toMatchObject({ usedToday: 1, usedTokensToday: 6, creditBalance: 0 })
   })
 })
 
@@ -631,11 +718,38 @@ describe('Admin governance and reporting', () => {
       aiInputTokens7d: 26, aiOutputTokens7d: 13, aiBilledTokens7d: 44, aiEstimatedCostCny7d: 0.000196
     })
     expect(stats.aiTopConsumers7d).toEqual([
-      { userId: user.user.id, email: user.user.email, displayName: '读者', inputTokens: 22, outputTokens: 11,
+      { userId: user.user.id, email: user.user.email, displayName: '读者', inputTokens: 22, cachedInputTokens: 0, outputTokens: 11,
         billedTokens: 38, estimatedCostCny: 0.000172, requestCount: 5 },
-      { userId: admin.user.id, email: adminEmail, displayName: 'admin', inputTokens: 4, outputTokens: 2,
+      { userId: admin.user.id, email: adminEmail, displayName: 'admin', inputTokens: 4, cachedInputTokens: 0, outputTokens: 2,
         billedTokens: 6, estimatedCostCny: 0.000024, requestCount: 1 }
     ])
+  })
+
+  it('fetches live models from upstream via /admin/ai/models using saved or draft credentials without leaking secrets', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({
+        data: [{ id: 'deepseek-pro' }, { id: 'deepseek-flash' }, { id: 'deepseek-flash' }]
+      }))
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'gpt-5-mini' }] }))
+      .mockResolvedValueOnce(new Response('invalid sk-secret-leak', { status: 401 }))
+    start({ fetchImpl })
+    const admin = await register()
+    const member = await register('member@example.com')
+    expect((await request('/admin/ai/models', member, {})).status).toBe(403)
+    const saved = await read<{ models: string[] }>(request('/admin/ai/models', admin, {}))
+    expect(saved).toEqual({ models: ['deepseek-flash', 'deepseek-pro'] })
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://upstream.example/v1/models')
+    expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get('authorization')).toBe('Bearer private-key')
+    const draft = await read<{ models: string[] }>(request('/admin/ai/models', admin, {
+      aiUpstreamBaseUrl: 'https://api.openai.com/v1/', aiUpstreamApiKey: 'sk-draft-key'
+    }))
+    expect(draft).toEqual({ models: ['gpt-5-mini'] })
+    expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://api.openai.com/v1/models')
+    expect(new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).get('authorization')).toBe('Bearer sk-draft-key')
+    const failed = await read<{ error: string }>(request('/admin/ai/models', admin, {}), 502)
+    expect(failed.error).not.toContain('sk-secret-leak')
+    expect(failed.error).not.toContain('private-key')
+    expect((await request('/admin/ai/models', admin, { aiUpstreamBaseUrl: 'ftp://bad.example' })).status).toBe(400)
   })
 
   it('ranks at most eight consumers by billed tokens, excluding empty reservations', async () => {

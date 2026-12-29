@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AiBillingCurrency } from './sync.js'
 
 export const activeAiProviderModes = ['cloud', 'byok'] as const
 export type ActiveAiProviderMode = typeof activeAiProviderModes[number]
@@ -178,9 +179,12 @@ export const defaultAiSettings: AiSettings = {
 
 export interface AiTokenUsage {
   inputTokens: number
+  cachedInputTokens?: number
   outputTokens: number
   totalTokens: number
   billedTokens?: number
+  cost?: number
+  currency?: AiBillingCurrency
   estimated?: boolean
 }
 
@@ -197,9 +201,14 @@ export interface AiCloudQuota {
   usedToday: number
   dailyLimit: number
   model: string
+  currency?: AiBillingCurrency
+  creditBalance?: number
+  creditSpentToday?: number
+  creditSpentTotal?: number
   dailyTokenLimit?: number
   usedTokensToday?: number
   inputTokensToday?: number
+  cachedInputTokensToday?: number
   outputTokensToday?: number
   bonusTokens?: number
   unlimited?: boolean

@@ -288,8 +288,12 @@ function InlineSurface({ api, onStreamEvent, selectionText, surroundingContext, 
       initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={transition}>
       {(usage || handoff) && <div className="ai-review-meta">
         {usage && <span className="ai-inline-usage" data-testid="ai-inline-usage"
-          title={'输入 ' + usage.inputTokens + ' · 输出 ' + usage.outputTokens}>
+          title={'输入 ' + usage.inputTokens + (usage.cachedInputTokens ? '（缓存命中 ' + usage.cachedInputTokens + '）' : '') +
+            ' · 输出 ' + usage.outputTokens + (usage.cost !== undefined && usage.cost > 0
+              ? ' · ' + (usage.currency === 'USD' ? '$' : '¥') + usage.cost.toFixed(usage.cost < 0.01 ? 4 : 2) : '')}>
           {usage.estimated && '约 '}{usage.totalTokens} tokens
+          {usage.cost !== undefined && usage.cost > 0 && (' · ' + (usage.currency === 'USD' ? '$' : '¥') +
+            (usage.cost < 0.0001 ? '<0.0001' : usage.cost.toFixed(usage.cost < 0.01 ? 4 : 2)))}
         </span>}
         {handoff}
       </div>}

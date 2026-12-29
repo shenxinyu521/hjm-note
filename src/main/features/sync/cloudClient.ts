@@ -3,7 +3,7 @@ import { isIPv4 } from 'node:net'
 import { z } from 'zod'
 import { MAX_ASSET_BYTES } from '../../../shared/contracts/editor'
 import {
-  assetCheckRequestSchema, cloudServerUrlSchema, DEFAULT_CLOUD_SERVER_URL, devicePlatforms,
+  aiBillingCurrencies, assetCheckRequestSchema, cloudServerUrlSchema, DEFAULT_CLOUD_SERVER_URL, devicePlatforms,
   entityIdSchema, loginRequestSchema, refreshRequestSchema, registerRequestSchema, sha256HexSchema,
   syncEntityTypes, syncPullQuerySchema, syncPushRequestSchema, userRoles, userStatuses,
   type AssetCheckResponse, type AuthSessionResponse, type CloudDevice, type CloudUserProfile,
@@ -23,6 +23,9 @@ export const profileSchema = z.object({
   aiDailyUsed: count, aiDailyQuota: count,
   aiDailyTokenQuota: count.optional(), aiDailyTokensUsed: count.optional(),
   aiBonusTokens: count.optional(), aiUnlimited: z.boolean().optional(),
+  aiBillingCurrency: z.enum(aiBillingCurrencies).optional(),
+  aiCreditBalance: z.number().nonnegative().optional(),
+  aiCreditSpentTotal: z.number().nonnegative().optional(),
   createdAt: count
 })
 export const deviceSchema = z.object({

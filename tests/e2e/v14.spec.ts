@@ -26,6 +26,17 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
   let agentPhase = 0
   let discoveredDocId: string | null = null
   const server: Server = createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url?.endsWith('/models')) {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({
+        object: 'list',
+        data: [
+          { id: 'deepseek-flash', object: 'model' },
+          { id: 'deepseek-pro', object: 'model' }
+        ]
+      }))
+      return
+    }
     const raw = await readBody(req)
     const parsed = JSON.parse(raw || '{}') as {
       messages?: Array<{ role: string; content?: unknown; name?: string }>
@@ -70,7 +81,10 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
       }
       writeFrame(res, { choices: [{ delta: { role: 'assistant', tool_calls: [tc] }, finish_reason: null }] })
       writeFrame(res, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] })
-      writeFrame(res, { choices: [], usage: { prompt_tokens: 950, completion_tokens: 45, total_tokens: 995 } })
+      writeFrame(res, { choices: [], usage: {
+        prompt_tokens: 950, completion_tokens: 45, total_tokens: 995,
+        prompt_tokens_details: { cached_tokens: 550 }
+      } })
     } else if (step === 1 && toolNames.has('submit_plan')) {
       const planArgs = JSON.stringify({
         summary: '补充知识库架构说明并生成一份 v1.4 演进备忘文档',
@@ -89,7 +103,10 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
         }]
       })
       writeFrame(res, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] })
-      writeFrame(res, { choices: [], usage: { prompt_tokens: 1450, completion_tokens: 180, total_tokens: 1630 } })
+      writeFrame(res, { choices: [], usage: {
+        prompt_tokens: 1450, completion_tokens: 180, total_tokens: 1630,
+        prompt_cache_hit_tokens: 950
+      } })
     } else if (step <= 2 && toolNames.has('propose_create_document')) {
       const calls = []
       if (discoveredDocId && toolNames.has('propose_edit_document')) {
@@ -124,12 +141,18 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
       })
       writeFrame(res, { choices: [{ delta: { role: 'assistant', tool_calls: calls }, finish_reason: null }] })
       writeFrame(res, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] })
-      writeFrame(res, { choices: [], usage: { prompt_tokens: 1820, completion_tokens: 240, total_tokens: 2060 } })
+      writeFrame(res, { choices: [], usage: {
+        prompt_tokens: 1820, completion_tokens: 240, total_tokens: 2060,
+        prompt_cache_hit_tokens: 1200
+      } })
     } else {
       const answer = '已按你的批准完成全部更新，并新建了《v1.4 Agent 实践指南》。你可以直接点击下方链接跳转核对，或随时点击「一键撤回」恢复原状。'
       writeFrame(res, { choices: [{ delta: { content: answer }, finish_reason: null }] })
       writeFrame(res, { choices: [{ delta: {}, finish_reason: 'stop' }] })
-      writeFrame(res, { choices: [], usage: { prompt_tokens: 1600, completion_tokens: 110, total_tokens: 1710 } })
+      writeFrame(res, { choices: [], usage: {
+        prompt_tokens: 1600, completion_tokens: 110, total_tokens: 1710,
+        prompt_tokens_details: { cached_tokens: 1100 }
+      } })
     }
     res.write('data: [DONE]\n\n')
     res.end()
@@ -163,11 +186,12 @@ async function startCloudProcess(dataDir: string, upstreamUrl: string): Promise<
       ADMIN_DIST_DIR: resolve('server/dist/admin'),
       AI_PROXY_ENABLED: 'true',
       AI_UPSTREAM_BASE_URL: upstreamUrl,
-      AI_UPSTREAM_MODEL: 'deepseek-chat',
+      AI_UPSTREAM_MODEL: 'deepseek-flash',
       AI_UPSTREAM_API_KEY: 'sk-e2e-upstream-mock-key-1234',
-      AI_DEFAULT_DAILY_TOKEN_QUOTA: '100000',
-      AI_OUTPUT_TOKEN_WEIGHT: '2',
+      AI_BILLING_CURRENCY: 'CNY',
+      AI_DEFAULT_CREDIT_BALANCE: '5',
       AI_INPUT_PRICE_PER_MILLION_CNY: '2',
+      AI_CACHE_HIT_PRICE_PER_MILLION: '0.2',
       AI_OUTPUT_PRICE_PER_MILLION_CNY: '8',
       AI_MAX_STEPS_PER_RUN: '12'
     },
@@ -227,15 +251,18 @@ test('v1.4 LangGraph Agent workbench, Plan & Diff approval, rollback, Token sett
     await syncDialog.locator('input[name="password"]').fill('Password123!')
     await syncDialog.getByRole('button', { name: '创建账号并同步' }).click()
     await expect(syncDialog).toContainText('creator@sunwell.best', { timeout: 10_000 })
+    await expect(syncDialog).toContainText('云端 AI 余额')
+    await expect(syncDialog).toContainText('余 ¥5.00')
     await page.keyboard.press('Escape')
     await expect(syncDialog).toHaveCount(0)
 
-    // 2. Open Preferences -> AI 与 Agent: verify NO Ollama, Token progress bar, Trust Mode & MCP section
+    // 2. Open Preferences -> AI 与 Agent: verify NO Ollama, currency balance bar, Trust Mode & MCP section
     await page.getByRole('button', { name: '偏好设置', exact: true }).click()
     const prefs = page.getByRole('dialog', { name: '偏好设置', exact: true })
     await prefs.getByRole('tab', { name: 'AI 与 Agent' }).click()
-    await expect(prefs).toContainText('deepseek-chat')
-    await expect(prefs).toContainText(/100(\.0)?K|100,000/)
+    await expect(prefs).toContainText('deepseek-flash')
+    await expect(prefs).toContainText('云端 AI 余额')
+    await expect(prefs).toContainText('当前余额 ¥5.00')
     await expect(prefs).toContainText('严格审批')
     await expect(prefs).toContainText('MCP')
     await expect(prefs).not.toContainText(/ollama/i)
@@ -292,10 +319,11 @@ test('v1.4 LangGraph Agent workbench, Plan & Diff approval, rollback, Token sett
     await page.waitForTimeout(350)
     await page.screenshot({ path: join(qaDir, '05-agent-write-diff-approval-warm.png'), scale: 'device' })
 
-    // Approve Writes -> executes & shows rollback bar + token footer
+    // Approve Writes -> executes & shows rollback bar + money balance + token footer
     await drawer.getByRole('button', { name: /批准已选/ }).click()
     await expect(drawer.getByRole('button', { name: '一键撤回' })).toBeVisible({ timeout: 15_000 })
     await expect(drawer).toContainText('已按你的批准完成全部更新', { timeout: 15_000 })
+    await expect(drawer).toContainText(/余 ¥4\.9\d/)
 
     // Expand workbench wide + toggle dark theme via ⌘⇧L for visual check of wide dark Agent Workbench
     await drawer.getByRole('button', { name: /宽屏|切换宽度|展开宽屏/ }).click()
@@ -321,9 +349,20 @@ test('v1.4 LangGraph Agent workbench, Plan & Diff approval, rollback, Token sett
 
     await adminPage.getByRole('button', { name: '用户与配额' }).click()
     await expect(adminPage.getByText('creator@sunwell.best')).toBeVisible()
+    await expect(adminPage.getByText(/余 ¥4\.9\d/)).toBeVisible()
     await adminPage.getByRole('button', { name: /切换.*主题|深色|黑曜石|暖纸/ }).click()
     await adminPage.waitForTimeout(350)
     await adminPage.screenshot({ path: join(qaDir, '08-admin-token-users-dark.png') })
+
+    // Switch back to Warm Paper light and inspect ControlsPage (3 presets, live model pull, 3-part pricing)
+    await adminPage.getByRole('button', { name: /切换.*主题|深色|黑曜石|暖纸/ }).click()
+    await adminPage.getByRole('button', { name: '运行策略与 AI' }).click()
+    await expect(adminPage.getByText('金额额度与三段单价')).toBeVisible()
+    await adminPage.getByRole('button', { name: '拉取上游模型' }).click()
+    await expect(adminPage.getByRole('button', { name: 'deepseek-pro' })).toBeVisible({ timeout: 8_000 })
+    await adminPage.locator('#ai-proxy').scrollIntoViewIfNeeded()
+    await adminPage.waitForTimeout(350)
+    await adminPage.screenshot({ path: join(qaDir, '09-admin-controls-models-pricing.png') })
     await ctx.close()
   } finally {
     await browser.close()

@@ -182,8 +182,30 @@ function bytes(n: number) {
   return Number(n.toFixed(1)) + ' ' + units[i]
 }
 
-function Quota({ storage, used, limit }: { storage?: boolean; used: number; limit: number }) {
+function formatMoney(value: number, currency?: 'CNY' | 'USD') {
+  const symbol = currency === 'USD' ? '$' : '¥'
+  if (!Number.isFinite(value) || value <= 0) return symbol + '0.00'
+  const digits = value < 0.01 ? 4 : 2
+  return symbol + value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+function Quota({ storage, used, limit, creditBalance, creditSpentTotal, currency, unlimited }: {
+  storage?: boolean; used: number; limit: number
+  creditBalance?: number; creditSpentTotal?: number; currency?: 'CNY' | 'USD'; unlimited?: boolean
+}) {
   const reduced = useReducedMotion()
+  if (!storage && (creditBalance !== undefined || unlimited)) {
+    const balance = creditBalance ?? 0
+    const total = balance + (creditSpentTotal ?? 0)
+    const ratio = unlimited ? 1 : total > 0 ? Math.min(1, Math.max(0, balance / total)) : 0
+    const detail = unlimited ? '无上限' : '余 ' + formatMoney(balance, currency)
+    return <div className="sync-quota" data-limit={!unlimited && balance <= 0}>
+      <div><Sparkles size={14} /> 云端 AI 余额<span>{detail}</span></div>
+      <div role="progressbar" aria-label="云端 AI 余额" aria-valuenow={Math.round(ratio * 100)} aria-valuetext={detail}>
+        <motion.span initial={false} animate={{ scaleX: ratio }} transition={reduced ? { duration: 0 } : SPRING_SNAPPY} />
+      </div>
+    </div>
+  }
   const label = storage ? '云端空间' : '今日 AI 免费额度'
   const ratio = limit > 0 ? Math.min(1, used / limit) : 0
   const detail = storage ? bytes(used) + ' / ' + bytes(limit) : used + ' / ' + limit + ' 次'
@@ -280,7 +302,9 @@ function AccountContent({ api, state: supplied, onStateChange, onOpenConflicts }
           </div>
           <div className="sync-quotas">
             <Quota storage used={user.storageUsedBytes} limit={user.storageQuotaBytes} />
-            <Quota used={user.aiDailyUsed} limit={user.aiDailyQuota} />
+            <Quota used={user.aiDailyUsed} limit={user.aiDailyQuota}
+              creditBalance={user.aiCreditBalance} creditSpentTotal={user.aiCreditSpentTotal}
+              currency={user.aiBillingCurrency} unlimited={user.aiUnlimited} />
           </div>
           <div className="sync-activity" role="status">
             {status === 'offline' ? <CloudOff size={14} /> : <Cloud size={14} />}{activity}

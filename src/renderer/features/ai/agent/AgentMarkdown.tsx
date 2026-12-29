@@ -158,6 +158,14 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   </>
 })
 
+function formatCost(cost: number, currency?: 'CNY' | 'USD') {
+  const symbol = currency === 'USD' ? '$' : '¥'
+  if (cost <= 0) return symbol + '0.00'
+  if (cost < 0.0001) return '<' + symbol + '0.0001'
+  const digits = cost < 0.01 ? 4 : 2
+  return symbol + cost.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
 export function ReplyFooter({ text, usage, onSave }: {
   text: string; usage?: AiTokenUsage | null; onSave: () => Promise<boolean>
 }) {
@@ -165,7 +173,10 @@ export function ReplyFooter({ text, usage, onSave }: {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
-  const detail = usage && '输入 ' + usage.inputTokens + ' · 输出 ' + usage.outputTokens
+  const costText = usage?.cost !== undefined && usage.cost > 0 ? formatCost(usage.cost, usage.currency) : ''
+  const detail = usage && '输入 ' + usage.inputTokens +
+    (usage.cachedInputTokens ? '（缓存命中 ' + usage.cachedInputTokens + '）' : '') +
+    ' · 输出 ' + usage.outputTokens + (costText ? ' · ' + costText : '')
   async function save() {
     setSaving(true)
     setError('')
@@ -177,7 +188,7 @@ export function ReplyFooter({ text, usage, onSave }: {
     <div className="ag-row ag-wrap">
       {usage && <Button className="ag-usage" aria-expanded={expanded} title={detail || undefined}
         onClick={() => setExpanded(!expanded)}>
-        {usage.estimated && '≈ '}{compactCount(usage.totalTokens)} tokens
+        {usage.estimated && '≈ '}{compactCount(usage.totalTokens)} tokens{costText && ' · ' + costText}
       </Button>}
       {text.trim() && <div className="ag-row ag-end ag-reply-tools">
         <CopyButton text={text} label="复制回复" />

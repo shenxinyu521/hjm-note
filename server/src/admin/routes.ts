@@ -9,7 +9,7 @@ import {
 import { collectBlobs } from '../assets/gc.js'
 import { authenticate, listDevices, profile, revoke } from '../auth/accounts.js'
 import { dayMs } from '../db/runtime.js'
-import { transaction } from '../db/schema.js'
+import { toMicros, transaction } from '../db/schema.js'
 import { ApiError, jsonBody, parse } from '../middleware/http.js'
 import type { Services } from '../services.js'
 import type { CloudEnv, Principal } from '../types.js'
@@ -21,8 +21,16 @@ function requireAdmin(actor: Principal): void {
 }
 
 function userChanges(patch: AdminUpdateUserInput, result: Required<AdminUserRow>): string {
-  const { aiDailyTokenQuota, aiBonusTokens, aiBonusTokensDelta, aiUnlimited, ...other } = patch
+  const {
+    aiCreditBalance, aiCreditBalanceDelta, aiDailyTokenQuota, aiBonusTokens, aiBonusTokensDelta, aiUnlimited, ...other
+  } = patch
+  const symbol = result.aiBillingCurrency === 'USD' ? '$' : '¥'
   const changes = []
+  if (aiCreditBalance !== undefined) changes.push(`AI 余额设为 ${symbol}${aiCreditBalance.toFixed(2)}`)
+  if (aiCreditBalanceDelta !== undefined) {
+    const sign = aiCreditBalanceDelta > 0 ? '+' : '-'
+    changes.push(`AI 余额调整 ${sign}${symbol}${Math.abs(aiCreditBalanceDelta).toFixed(2)}，当前余额 ${symbol}${result.aiCreditBalance.toFixed(2)}`)
+  }
   if (aiDailyTokenQuota !== undefined) changes.push(`每日 Token 额度设为 ${aiDailyTokenQuota}`)
   if (aiBonusTokens !== undefined) changes.push(`加油包设为 ${aiBonusTokens} Token`)
   if (aiBonusTokensDelta !== undefined) {
@@ -75,11 +83,17 @@ export function adminRoutes(api: Hono<CloudEnv>, s: Services): void {
       const user = { ...profile(db, id, time), ...patch }
       const bonus = Math.max(0, user.aiBonusTokens + (patch.aiBonusTokensDelta ?? 0))
       if (!Number.isSafeInteger(bonus)) throw new ApiError(400, '加油包余额超出范围')
+      const baseMicros = toMicros(patch.aiCreditBalance !== undefined ? patch.aiCreditBalance : user.aiCreditBalance)
+      const deltaMicros = Math.round((patch.aiCreditBalanceDelta ?? 0) * 1_000_000)
+      const creditMicros = Math.max(0, baseMicros + deltaMicros)
+      if (!Number.isSafeInteger(creditMicros) || creditMicros > 1_000_000 * 1_000_000) {
+        throw new ApiError(400, 'AI 账户余额超出范围')
+      }
       db.prepare(`UPDATE users SET status = ?, storage_quota_bytes = ?, ai_daily_quota = ?,
-        ai_daily_token_quota = ?, ai_bonus_tokens = ?, ai_unlimited = ?,
+        ai_daily_token_quota = ?, ai_bonus_tokens = ?, ai_credit_balance_micros = ?, ai_unlimited = ?,
         display_name = ?, role = ?, updated_at = ?, revision = revision + 1 WHERE id = ?`)
         .run(user.status, user.storageQuotaBytes, user.aiDailyQuota, user.aiDailyTokenQuota, bonus,
-          Number(user.aiUnlimited), user.displayName, user.role, time, id)
+          creditMicros, Number(user.aiUnlimited), user.displayName, user.role, time, id)
       if (user.status === 'banned') revoke(db, id, time)
       return userRow(db, time, id)
     }))
@@ -118,6 +132,60 @@ export function adminRoutes(api: Hono<CloudEnv>, s: Services): void {
     // Only the names of changed settings belong in the log, never the provider key.
     return c.json(write(c, 'config.update', 'config', null, Object.keys(patch).join(', '),
       (_, time) => runtime.update(patch, time)))
+  })
+
+  const fetchModelsSchema = z.strictObject({
+    aiUpstreamBaseUrl: z.string().trim().max(256).optional(),
+    aiUpstreamApiKey: z.string().max(512).optional()
+  })
+  admin.post('/ai/models', async c => {
+    const input = await jsonBody(c, fetchModelsSchema)
+    const current = runtime.read()
+    const rawUrl = (input.aiUpstreamBaseUrl?.trim() || current.aiUpstreamBaseUrl).trim()
+    const parsed = rawUrl && URL.canParse(rawUrl) ? new URL(rawUrl) : null
+    if (!parsed || !['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw new ApiError(400, '请先填写有效的 HTTP 或 HTTPS 上游 API 地址')
+    }
+    const key = input.aiUpstreamApiKey?.trim() || runtime.upstreamKey()
+    if (!key) throw new ApiError(400, '请先填写或保存上游 API Key 再拉取模型列表')
+    const endpoint = rawUrl.replace(/\/+$/, '') + '/models'
+    let response: Response
+    try {
+      response = await s.fetchImpl(endpoint, {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(12_000)])
+      })
+    } catch {
+      throw new ApiError(502, '无法连接上游服务拉取模型列表，请检查地址与网络')
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {})
+      if (response.status === 401 || response.status === 403) {
+        throw new ApiError(502, '上游 API Key 无效或无权读取模型列表')
+      }
+      throw new ApiError(502, `上游返回错误（${response.status}），可继续手动填写模型名称`)
+    }
+    let payload: unknown
+    try {
+      payload = await response.json()
+    } catch {
+      throw new ApiError(502, '上游返回的模型列表格式无法解析')
+    }
+    const data = typeof payload === 'object' && payload !== null && 'data' in payload
+      ? (payload as { data?: unknown }).data
+      : Array.isArray(payload) ? payload : null
+    if (!Array.isArray(data)) throw new ApiError(502, '上游未返回标准 OpenAI 模型列表')
+    const unique = new Set<string>()
+    for (const item of data) {
+      if (typeof item === 'object' && item !== null && 'id' in item) {
+        const id = (item as { id?: unknown }).id
+        if (typeof id === 'string' && id.trim() && id.length <= 128) unique.add(id.trim())
+      }
+      if (unique.size >= 200) break
+    }
+    return c.json({ models: [...unique].sort((a, b) => a.localeCompare(b)) })
   })
 
   admin.get('/invites', c => {

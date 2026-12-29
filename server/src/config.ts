@@ -4,7 +4,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { byokPresetDefaults } from '../../src/shared/contracts/ai.js'
 import {
-  DEFAULT_AI_DAILY_QUOTA, DEFAULT_AI_DAILY_TOKEN_QUOTA, DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY,
+  DEFAULT_AI_BILLING_CURRENCY, DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION, DEFAULT_AI_DAILY_QUOTA,
+  DEFAULT_AI_DAILY_TOKEN_QUOTA, DEFAULT_AI_DEFAULT_CREDIT_BALANCE, DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY,
   DEFAULT_AI_MAX_STEPS_PER_RUN, DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY, DEFAULT_AI_OUTPUT_TOKEN_WEIGHT,
   DEFAULT_MAX_ASSET_SIZE_BYTES, DEFAULT_STORAGE_QUOTA_BYTES, adminUpdateRuntimeConfigSchema,
   emailSchema, registrationModes, type AdminRuntimeConfig
@@ -14,8 +15,9 @@ export type RuntimeSettings = Required<AdminRuntimeConfig>
 export type InitialConfig = Omit<RuntimeSettings, 'aiUpstreamApiKeyConfigured'> & { aiUpstreamApiKey: string }
 
 const meteringSchema = adminUpdateRuntimeConfigSchema.pick({
+  aiBillingCurrency: true, aiDefaultCreditBalance: true,
   aiDefaultDailyTokenQuota: true, aiOutputTokenWeight: true, aiInputPricePerMillionCny: true,
-  aiOutputPricePerMillionCny: true, aiMaxStepsPerRun: true
+  aiCacheHitPricePerMillion: true, aiOutputPricePerMillionCny: true, aiMaxStepsPerRun: true
 }).required()
 
 export interface ServerConfig {
@@ -91,10 +93,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
       aiDefaultDailyQuota: z.coerce.number().int().min(0).max(10000)
         .parse(env.AI_DEFAULT_DAILY_QUOTA || DEFAULT_AI_DAILY_QUOTA),
       ...meteringSchema.parse({
+        aiBillingCurrency: (env.AI_BILLING_CURRENCY?.trim().toUpperCase() || DEFAULT_AI_BILLING_CURRENCY),
+        aiDefaultCreditBalance: Number(env.AI_DEFAULT_CREDIT_BALANCE ?? DEFAULT_AI_DEFAULT_CREDIT_BALANCE),
         aiDefaultDailyTokenQuota: Number(env.AI_DEFAULT_DAILY_TOKEN_QUOTA || DEFAULT_AI_DAILY_TOKEN_QUOTA),
         aiOutputTokenWeight: Number(env.AI_OUTPUT_TOKEN_WEIGHT || DEFAULT_AI_OUTPUT_TOKEN_WEIGHT),
-        aiInputPricePerMillionCny: Number(env.AI_INPUT_PRICE_PER_MILLION_CNY || DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY),
-        aiOutputPricePerMillionCny: Number(env.AI_OUTPUT_PRICE_PER_MILLION_CNY || DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY),
+        aiInputPricePerMillionCny: Number(env.AI_INPUT_PRICE_PER_MILLION_CNY ?? DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY),
+        aiCacheHitPricePerMillion: Number(env.AI_CACHE_HIT_PRICE_PER_MILLION ?? DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION),
+        aiOutputPricePerMillionCny: Number(env.AI_OUTPUT_PRICE_PER_MILLION_CNY ?? DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY),
         aiMaxStepsPerRun: Number(env.AI_MAX_STEPS_PER_RUN || DEFAULT_AI_MAX_STEPS_PER_RUN)
       })
     }

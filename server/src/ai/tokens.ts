@@ -43,16 +43,27 @@ export function estimateTokensFromMessages(messages: readonly CloudAiMessage[], 
   return counter.tokens() + images * 768
 }
 
-export type ReportedUsage = Partial<Pick<AiTokenUsage, 'inputTokens' | 'outputTokens' | 'totalTokens'>>
+export type ReportedUsage = Partial<Pick<AiTokenUsage, 'inputTokens' | 'cachedInputTokens' | 'outputTokens' | 'totalTokens'>>
 
 export function measureUsage(input: CloudAiStreamRequest, output: TextTokenCounter, reported: ReportedUsage,
   settings: RuntimeSettings): { usage: Required<AiTokenUsage>; estimatedCostCny: number } {
   const inputTokens = reported.inputTokens ?? estimateTokensFromMessages(input.messages, input.tools)
+  const cachedInputTokens = Math.min(inputTokens, Math.max(0, reported.cachedInputTokens ?? 0))
+  const uncachedInputTokens = Math.max(0, inputTokens - cachedInputTokens)
   const outputTokens = reported.outputTokens ?? output.tokens()
   const estimated = reported.inputTokens === undefined || reported.outputTokens === undefined
   const totalTokens = reported.totalTokens ?? inputTokens + outputTokens
   const billedTokens = Math.max(1, Math.round(inputTokens + outputTokens * settings.aiOutputTokenWeight))
-  const estimatedCostCny = Number(((inputTokens / 1_000_000) * settings.aiInputPricePerMillionCny +
-    (outputTokens / 1_000_000) * settings.aiOutputPricePerMillionCny).toFixed(6))
-  return { usage: { inputTokens, outputTokens, totalTokens, billedTokens, estimated }, estimatedCostCny }
+  const cost = Number((
+    (uncachedInputTokens / 1_000_000) * settings.aiInputPricePerMillionCny +
+    (cachedInputTokens / 1_000_000) * settings.aiCacheHitPricePerMillion +
+    (outputTokens / 1_000_000) * settings.aiOutputPricePerMillionCny
+  ).toFixed(6))
+  return {
+    usage: {
+      inputTokens, cachedInputTokens, outputTokens, totalTokens, billedTokens,
+      cost, currency: settings.aiBillingCurrency, estimated
+    },
+    estimatedCostCny: cost
+  }
 }
