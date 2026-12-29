@@ -6,9 +6,9 @@ import { CanvasRepo } from '../../src/main/features/canvas/canvasRepo'
 import { DatabaseRepo } from '../../src/main/features/database/databaseRepo'
 import type { CanvasGraph, CanvasSummary } from '../../src/shared/contracts/canvas'
 import type { DatabaseSummary } from '../../src/shared/contracts/database'
-import type { MoveDocumentInput } from '../../src/shared/contracts/workbench'
+import type { MoveDocumentInput, PaneTab } from '../../src/shared/contracts/workbench'
 import { uuidv7 } from '../../src/shared/ids'
-import type { DocumentSummary } from '../../src/shared/types'
+import type { AppSettings, CreateDocumentInput, DocumentSummary } from '../../src/shared/types'
 
 // The Node composite loads the renderer through Vitest, without importing DOM types.
 type Item = { id: string; parentId: string | null; title: string; entityType: 'document' | 'database' | 'canvas' }
@@ -196,8 +196,17 @@ type WorkspaceState = {
   canvases: CanvasSummary[]
   error: string | null
   busy: boolean
+  activeId: string | null
+  activeTab?: PaneTab
+  tabs: string[]
+  editing: boolean
+  focus: boolean
+  settings: AppSettings
+  pendingTreeRenameId: string | null
+  clearPendingTreeRename(): void
   refreshLibrary(): Promise<void>
-  createDatabase(docId?: string | null): Promise<void>
+  createDoc(input?: CreateDocumentInput, options?: { open?: boolean }): Promise<void>
+  createDatabase(docId?: string | null, options?: { title?: string; open?: boolean }): Promise<DatabaseSummary | undefined>
   createCanvas(parentId?: string | null): Promise<void>
   canvasSession(id: string): BoardSession
   registerCanvas(session: BoardSession): () => void
@@ -225,7 +234,11 @@ async function workspace() {
       update: vi.fn(async (...args: Parameters<CanvasRepo['update']>) => canvases.update(...args)),
       delete: vi.fn(async (id: string) => canvases.delete(id))
     },
-    documents: { listTree: vi.fn(async (includeTrash: boolean) => docs.listTree(includeTrash)) },
+    documents: {
+      listTree: vi.fn(async (includeTrash: boolean) => docs.listTree(includeTrash)),
+      create: vi.fn(async (input: CreateDocumentInput) => docs.create(input))
+    },
+    settings: { update: vi.fn(async (patch: Partial<AppSettings>) => patch) },
     tags: { list: async () => [] },
     vault: { getStatus: async () => null }
   }
@@ -239,6 +252,77 @@ async function workspace() {
 }
 
 describe('workspace collection operations', () => {
+  it.each([
+    { focus: false, sidebarOpen: true },
+    { focus: false, sidebarOpen: false },
+    { focus: true, sidebarOpen: true }
+  ])('requests inline folder naming without leaving the editor (focus=$focus, sidebar=$sidebarOpen)', async ({ focus, sidebarOpen }) => {
+    const { api, state, set } = await workspace()
+    await state().createDoc({ title: '研究笔记' })
+    const { activeId, activeTab, tabs, settings } = state()
+    expect(activeTab).toMatchObject({ kind: 'document', title: '研究笔记' })
+    expect(state().pendingTreeRenameId).toBeNull()
+    set({ focus, settings: { ...settings, sidebarOpen } })
+    const id = uuidv7()
+    const creating = state().createDoc({ id, kind: 'folder', parentId: activeId })
+    expect(state()).toMatchObject({ activeId, activeTab, tabs, editing: true, pendingTreeRenameId: id,
+      focus: false, settings: { sidebarOpen: true } })
+    expect(api.settings.update).toHaveBeenCalledTimes(focus || !sidebarOpen ? 1 : 0)
+    state().clearPendingTreeRename()
+    await creating
+    expect(state()).toMatchObject({ activeId, activeTab, tabs, editing: true, pendingTreeRenameId: null })
+    expect(docs.get(id)).toMatchObject({ kind: 'folder', title: '', parentId: activeId })
+  })
+
+  it('allows an explicit request to open a newly created folder', async () => {
+    const { state } = await workspace()
+    const id = uuidv7()
+    await state().createDoc({ id, kind: 'folder' }, { open: true })
+    expect(state()).toMatchObject({ activeId: id, editing: false, pendingTreeRenameId: null })
+  })
+
+  it('creates a named database in place and returns the persisted summary without changing tabs', async () => {
+    const { api, state } = await workspace()
+    await state().createDoc({ title: '实验笔记' })
+    const { activeId, activeTab, tabs } = state()
+    const creating = state().createDatabase(activeId, { title: '  实验排期  ', open: false })
+    const draft = state().databases[0]!
+    expect(draft).toMatchObject({ docId: activeId, title: '实验排期', rowCount: 0 })
+    expect(api.databases.create).toHaveBeenCalledExactlyOnceWith({
+      id: draft.id, title: '实验排期', icon: draft.icon, docId: activeId
+    })
+    expect(state().activeTab).toBe(activeTab)
+    const created = await creating
+    expect(created).toEqual(databases.get(draft.id)!.database)
+    expect(state().databases[0]).toBe(created)
+    expect(state()).toMatchObject({ activeId, activeTab, tabs, editing: true })
+    const blank = await state().createDatabase()
+    expect(blank).toMatchObject({ title: '', docId: null })
+    expect(state().activeTab).toMatchObject({ kind: 'database', refId: blank!.id })
+  })
+
+  it('skips creation while busy and removes only the failed database draft', async () => {
+    const existing = databases.create({ title: '保留' }).database
+    const { api, state, set } = await workspace()
+    set({ busy: true })
+    expect(await state().createDatabase()).toBeUndefined()
+    expect(api.databases.create).not.toHaveBeenCalled()
+    set({ busy: false })
+    expect(await state().createDatabase(uuidv7(), { title: '丢失', open: false })).toBeUndefined()
+    expect(state().databases).toEqual([existing])
+    expect(state().error).toContain('上级目录')
+  })
+
+  it('discards an in-flight placeholder if the workspace becomes busy before the response', async () => {
+    const { state, set } = await workspace()
+    const creating = state().createDatabase()
+    expect(state().databases).toHaveLength(1)
+    set({ busy: true })
+    expect(await creating).toBeUndefined()
+    expect(state().databases).toHaveLength(0)
+    expect(state().activeTab).toBeUndefined()
+  })
+
   it('projects placeholders under the chosen parent and keeps global commands at the root', async () => {
     const folder = docs.create({ kind: 'folder' })
     const { api, state } = await workspace()

@@ -143,11 +143,53 @@ export function applyOfficialPricing(models: ModelDraft[], currency: AiBillingCu
   })
 }
 
-export function createBlankModel(provider: AiCloudProviderId, modelId = ''): ModelDraft {
+export function isProviderReady(provider: ProviderDraft | undefined): boolean {
+  return Boolean(
+    provider?.enabled &&
+    provider.baseUrl.trim() &&
+    (provider.apiKey.trim() || provider.apiKeyConfigured)
+  )
+}
+
+export function getLiveModels(models: ModelDraft[], providers: ProviderDraft[]): ModelDraft[] {
+  const readyIds = new Set(providers.filter(isProviderReady).map(p => p.id))
+  return models.filter(m => m.enabled && readyIds.has(m.provider))
+}
+
+/**
+ * Keep exactly one valid default model whenever enabled models or provider availability change.
+ * Prefers a currently live model (enabled + ready provider), then any enabled model.
+ */
+export function ensureValidDefault(models: ModelDraft[], providers: ProviderDraft[]): ModelDraft[] {
+  if (!models.length) return models
+  const readyIds = new Set(providers.filter(isProviderReady).map(p => p.id))
+  const currentDefault = models.find(m => m.isDefault)
+  const currentIsLive = Boolean(currentDefault && currentDefault.enabled && readyIds.has(currentDefault.provider))
+  if (currentIsLive) {
+    return models.map(m => ({ ...m, isDefault: m === currentDefault }))
+  }
+  const fallback =
+    models.find(m => m.enabled && readyIds.has(m.provider)) ??
+    models.find(m => m.enabled)
+  if (!fallback) {
+    return models.map(m => (m.isDefault ? { ...m, isDefault: false } : m))
+  }
+  return models.map(m => ({ ...m, isDefault: m === fallback }))
+}
+
+export function createBlankModel(
+  provider: AiCloudProviderId,
+  modelId = '',
+  currency: AiBillingCurrency = 'CNY'
+): ModelDraft {
   const trimmed = modelId.trim()
+  const official = trimmed ? OFFICIAL_MODEL_PRICING[trimmed]?.[currency] : undefined
   const levels: AiReasoningEffort[] = provider === 'deepseek'
     ? ['none', 'low', 'high', 'max']
     : ['none', 'low', 'medium', 'high']
+  const fallbackPrices = currency === 'USD'
+    ? { in: '1', cache: '0.05', out: '5' }
+    : { in: '2', cache: '0.04', out: '8' }
   return {
     id: trimmed,
     label: trimmed || '新模型',
@@ -155,9 +197,9 @@ export function createBlankModel(provider: AiCloudProviderId, modelId = ''): Mod
     provider,
     enabled: true,
     isDefault: false,
-    inputPrice: '2',
-    cacheHitPrice: '0.04',
-    outputPrice: '8',
+    inputPrice: official ? String(official.inputPricePerMillion) : fallbackPrices.in,
+    cacheHitPrice: official ? String(official.cacheHitPricePerMillion) : fallbackPrices.cache,
+    outputPrice: official ? String(official.outputPricePerMillion) : fallbackPrices.out,
     offPeakDiscount: provider === 'deepseek',
     supportsReasoning: true,
     reasoningLevels: levels,

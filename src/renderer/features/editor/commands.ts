@@ -32,7 +32,7 @@ export const editorCommands = [
   ['inline', '行内公式', Radical, 'inline math latex katex', '/inline', '插入'],
   ['mermaid', '流程图表', Waypoints, '图表 流程图 diagram chart', '/mermaid', '插入'],
   ['table', '表格', Table, 'grid bg', '/table', '插入'],
-  ['database', '嵌入数据库', Database, 'database 数据库 嵌入视图', '/database', '插入'],
+  ['database', '嵌入数据库', Database, 'database 数据库 嵌入视图 新建数据库 多维表 表格', '/database', '插入'],
   ['image', '图片', ImagePlus, '上传 image photo tp', '/image', '插入'],
   ['toc', '文章目录', ListTree, 'toc outline mulu 目录', '/toc', '插入'],
   ['duplicateBlock', '创建块副本', Copy, 'duplicate clone 复制块', '⌘D', '写作'],
@@ -164,7 +164,7 @@ export function runEditorCommand(editor: Editor, key: EditorCommand, range?: Ran
     case 'toc': {
       const atom = key === 'toc' ? createTocBlock() : { type: 'embeddedDatabase', attrs: { blockId: uuidv7() } }
       if (!editor.schema.nodes[atom.type]) return false
-      return chain.insertContent(atom).command(({ tr, state }) => {
+      const inserted = chain.insertContent(atom).command(({ tr, state }) => {
         // Keep the next keystroke from overwriting the newly inserted atom.
         if (tr.selection instanceof NodeSelection && tr.selection.node.type.name === atom.type) {
           const after = tr.selection.to
@@ -173,6 +173,12 @@ export function runEditorCommand(editor: Editor, key: EditorCommand, range?: Ran
         }
         return true
       }).run()
+      // Focus only this insertion, never a picker restored on load or in a sibling pane.
+      if (inserted && key === 'database') requestAnimationFrame(() => {
+        if (editor.isDestroyed || !editor.isEditable || !editor.view.hasFocus()) return
+        editor.view.dom.querySelector<HTMLInputElement>(`[data-block-id="${atom.attrs.blockId}"] .ed-db-picker input`)?.focus()
+      })
+      return inserted
     }
     case 'image':
       if (!pickImage) return false

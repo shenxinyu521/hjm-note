@@ -58,12 +58,13 @@ function entity(item: UnifiedTreeItem) {
 interface InlineRenameProps {
   title: string
   label: string
+  placeholder?: string
   maxLength?: number
   onFinish: (value: string | null, keyboard: boolean) => void
 }
 
 /** One completion per edit, including Enter followed by blur and IME blur before compositionend. */
-export function InlineRenameInput({ title, label, maxLength = 1024, onFinish }: InlineRenameProps) {
+export function InlineRenameInput({ title, label, placeholder, maxLength = 1024, onFinish }: InlineRenameProps) {
   const input = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
   const blurred = useRef(false)
@@ -83,7 +84,7 @@ export function InlineRenameInput({ title, label, maxLength = 1024, onFinish }: 
 
   return <motion.input ref={input} className="wb-inline-rename" aria-label={label} data-commit-on-blur
     initial={reduced ? false : { opacity: 0, scale: .98 }} animate={{ opacity: 1, scale: 1 }} transition={spring}
-    defaultValue={title} maxLength={maxLength} autoComplete="off" spellCheck={false} draggable={false}
+    defaultValue={title} placeholder={placeholder} maxLength={maxLength} autoComplete="off" spellCheck={false} draggable={false}
     onPointerDown={event => event.stopPropagation()}
     onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onDragStartCapture={event => { event.preventDefault(); event.stopPropagation() }}
@@ -190,7 +191,7 @@ function DocRow({ row, index, expanded, selected, tabbable, disabled, zone, inst
     </button> : <span className="wb-tree-toggle" />}
     {events.editing ? <div role="treeitem" {...treeItem} className="wb-tree-open wb-tree-editing">
       <TreeIcon item={item} expanded={hasChildren && expanded} />
-      <InlineRenameInput title={entity(item).title} label={'重命名 ' + title} onFinish={events.onFinish} />
+      <InlineRenameInput title={entity(item).title} placeholder={title} label={'重命名 ' + title} onFinish={events.onFinish} />
     </div> : <button ref={setNodeRef} type="button" role="treeitem" tabIndex={tabbable ? 0 : -1}
       {...treeItem} className="wb-tree-open" title={title} onClick={events.onOpen}
       onFocus={events.onFocus} onKeyDown={events.onKeyDown}
@@ -342,7 +343,8 @@ export function DraggableDocTree({ documents, databases, canvases, activeId, act
   useLayoutEffect(() => {
     if (editingIndex < 0) return
     if (virtual) viewport.scrollToIndex(editingIndex)
-    else ref.current?.querySelector('.wb-tree-editing')?.scrollIntoView({ block: 'nearest' })
+    // The virtualizer scrolls the tree, but the sidebar can also scroll around it.
+    ref.current?.querySelector('.wb-tree-editing')?.scrollIntoView({ block: 'nearest' })
   }, [editingIndex, editingId, virtual])
 
   useLayoutEffect(() => {

@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
+import { z } from 'zod'
 import {
   cloudAiStreamRequestSchema, type AiCloudQuota, type AiTokenUsage, type CloudAiStreamRequest
 } from '../../../src/shared/contracts/ai.js'
@@ -23,6 +24,88 @@ function legacyQuota({ enabled, usedToday, dailyLimit, model }: AiCloudQuota): A
   return { enabled, usedToday, dailyLimit, model }
 }
 
+// An error page can be arbitrarily large, fragmented, or never finish sending.
+async function readErrorText(body: Response['body'], signal: AbortSignal): Promise<string> {
+  if (!body || body.locked) return ''
+  const reader = body.getReader()
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(2000)])
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  deadline.addEventListener('abort', cancel, { once: true })
+  try {
+    const bytes = new Uint8Array(4096)
+    let size = 0
+    while (size < bytes.length && !deadline.aborted) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const chunk = value.subarray(0, bytes.length - size)
+      bytes.set(chunk, size)
+      size += chunk.byteLength
+    }
+    return new TextDecoder().decode(bytes.subarray(0, size))
+  } catch {
+    return ''
+  } finally {
+    deadline.removeEventListener('abort', cancel)
+    cancel()
+    reader.releaseLock()
+  }
+}
+
+const errorField = z.string().catch('')
+const errorEnvelope = z.object({
+  error: z.object({ code: errorField, type: errorField, param: errorField, message: errorField })
+})
+
+function upstreamFields(text: string) {
+  if (text) {
+    try { return errorEnvelope.parse(JSON.parse(text)).error } catch { /* non-JSON gateway or truncated body */ }
+  }
+  // Plain text is only a hint for the fixed messages below.
+  return { code: '', type: '', param: '', message: text }
+}
+
+// Even identifier-shaped strings can be credentials or echoed user input.
+const diagnosticTokens = new Set([
+  'invalid_request_error', 'invalid_request', 'unsupported_parameter', 'unsupported_value', 'invalid_value',
+  'context_length_exceeded', 'model_not_found', 'invalid_model', 'not_found_error', 'invalid_api_key',
+  'authentication_error', 'permission_denied', 'permission_error', 'rate_limit_exceeded', 'rate_limit_error',
+  'insufficient_quota', 'server_error', 'api_error', 'model', 'messages', 'tools', 'tool_choice',
+  'stream_options', 'max_tokens', 'max_completion_tokens', 'temperature', 'reasoning_effort'
+])
+
+function diagnosticToken(value: string) {
+  const token = value.toLowerCase()
+  return diagnosticTokens.has(token) ? token : null
+}
+
+function diagnosticModel(id: string, apiKey: string) {
+  if (id.includes(apiKey) || /(?:^|[/:@])sk-/i.test(id) || !/^[a-z0-9._:/@-]{1,128}$/i.test(id)) return '[redacted]'
+  return id
+}
+
+function streamErrorType(error: unknown, signal: AbortSignal) {
+  if (signal.aborted) return signal.reason?.name === 'TimeoutError' ? 'timeout' : 'aborted'
+  if (error instanceof SyntaxError) return 'invalid_json'
+  if (error instanceof z.ZodError) return 'invalid_frame'
+  return 'stream_error'
+}
+
+function upstreamMessage(status: number | null, hint: string): string {
+  if (status === null) return '无法连接 AI 上游服务，请检查服务器网络与 API 地址'
+  if (status === 401 || status === 403) return 'AI 上游密钥无效或无权访问该模型（401），请在管理后台检查 API Key'
+  if (status === 404) return 'AI 上游未找到该模型或接口路径（404），请检查模型 ID 与 API 地址'
+  if (status === 400 || status === 422) {
+    if (/context_length|maximum context|too long/i.test(hint)) return '发送内容超过模型上下文上限（400），请缩短对话后重试'
+    if (/model_not_found|does not exist|invalid_model/i.test(hint)) return 'AI 上游未找到该模型（400），请检查模型 ID 是否正确'
+    if (/unsupported_parameter|max_tokens|max_completion_tokens|reasoning_effort|temperature/i.test(hint)) {
+      return 'AI 上游不支持当前模型参数（400），请调整推理等级或检查模型配置'
+    }
+    return 'AI 上游拒绝了本次请求（400），请检查模型 ID 与接口兼容性'
+  }
+  if (status === 429) return 'AI 上游限流或上游账户额度不足（429），请稍后重试或检查上游余额'
+  return 'AI 上游服务暂时异常，请稍后重试'
+}
+
 export function aiRoutes(api: Hono<CloudEnv>, s: Services): void {
   const { db, runtime, now } = s
   const ledger = new UsageLedger(db)
@@ -44,25 +127,34 @@ export function aiRoutes(api: Hono<CloudEnv>, s: Services): void {
     const hold = ledger.reserve(userId, input, settings, now(), legacy, resolved.model)
     const controller = new AbortController()
     const signal = AbortSignal.any([c.req.raw.signal, controller.signal, AbortSignal.timeout(175_000)])
-    let body: NonNullable<Response['body']>
+    const context = { provider: resolved.provider.id, model: diagnosticModel(resolved.model.id, resolved.apiKey) }
+    let response: Response | undefined
+    let transportFailure: 'timeout' | 'network_error' | undefined
     try {
       const endpoint = resolved.provider.baseUrl.replace(/\/+$/, '') + '/chat/completions'
       const upstreamBody = buildUpstreamRequestBody(input, resolved.model, resolved.provider.id, resolved.provider.baseUrl, legacy)
-      const response = await s.fetchImpl(endpoint, {
+      response = await s.fetchImpl(endpoint, {
         method: 'POST', signal, redirect: 'error',
         headers: { Authorization: 'Bearer ' + resolved.apiKey, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify(upstreamBody)
       })
-      if (!response.ok || !response.body) {
-        void response.body?.cancel().catch(() => {})
-        throw new Error('上游拒绝请求')
-      }
-      body = response.body
-    } catch {
-      controller.abort()
-      ledger.refund(hold, now())
-      throw new ApiError(502, 'AI 上游暂不可用，本次未扣减额度')
+    } catch (error) {
+      transportFailure = error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network_error'
     }
+    if (!response?.ok || !response.body) {
+      // Release the hold before waiting for a possibly slow error page.
+      ledger.refund(hold, now())
+      const httpStatus = response?.status ?? null
+      const text = await readErrorText(response?.body ?? null, signal)
+      controller.abort()
+      const { code, type, param, message } = upstreamFields(text)
+      console.error('[cloud-ai] upstream error', {
+        ...context, httpStatus, code: diagnosticToken(code),
+        type: transportFailure ?? diagnosticToken(type), param: diagnosticToken(param)
+      })
+      throw new ApiError(502, upstreamMessage(httpStatus, [code, type, param, message].join(' ')))
+    }
+    const body = response.body
 
     c.header('X-Accel-Buffering', 'no')
     return streamSSE(c, async stream => {
@@ -113,7 +205,9 @@ export function aiRoutes(api: Hono<CloudEnv>, s: Services): void {
           await send(legacy ? { done: true, quota: legacyQuota(latest) } :
             { done: true, finishReason, usage: settled, quota: latest })
         }
-      } catch {
+      } catch (error) {
+        // Parser exceptions may include a fragment of the response in their message.
+        console.error('[cloud-ai] stream error', { ...context, httpStatus: response.status, type: streamErrorType(error, signal) })
         if (!settled) ledger.refund(hold, now())
         if (!stream.aborted) await send({ error: 'AI 响应中断，请稍后重试' })
       } finally {

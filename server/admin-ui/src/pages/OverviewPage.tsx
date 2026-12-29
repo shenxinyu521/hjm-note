@@ -16,7 +16,7 @@ const registration: Record<RegistrationMode, string> = {
   open: '公开开放注册', invite_only: '仅限邀请码', closed: '暂停新注册'
 }
 const count = (value: number) => value.toLocaleString('zh-CN')
-type Navigate = (page: 'users' | 'controls', target?: string) => void
+type Navigate = (page: 'users' | 'ai' | 'controls', target?: string) => void
 
 function TokenMetric({ label, icon: Icon, input, cached, output, cost, currency, requests }: {
   label: string
@@ -67,7 +67,7 @@ export function TokenOverview({ stats, navigate }: { stats: AdminOverviewStats; 
       <div className="card-heading">
         <h2><ListOrdered size={18} />近 7 日高消耗用户 Top 排行</h2>
         <div className="flex gap-1">
-          <Button className="plain small" onClick={() => navigate('controls', 'token-billing')}><Settings2 size={14} />计费设置</Button>
+          <Button className="plain small" onClick={() => navigate('ai', 'token-billing')}><Settings2 size={14} />计费设置</Button>
           <Button className="plain small" onClick={() => navigate('users', 'user-search')}>管理余额<ArrowUpRight size={14} /></Button>
         </div>
       </div>
@@ -211,7 +211,7 @@ export function OverviewPage({ client, navigate }: { client: AdminClient; naviga
       <section className="card service">
         <div className="card-heading">
           <h2><Server size={18} />服务运行状态</h2>
-          <Button className="plain small" onClick={() => navigate('controls')}><Settings2 size={14} />运行策略</Button>
+          <Button className="plain small" onClick={() => navigate('controls')}><Settings2 size={14} />注册与邀请</Button>
         </div>
         <dl className="service-readings">
           <div><dt>运行时长</dt><dd>{formatUptime(stats.uptimeSeconds)}</dd></div>

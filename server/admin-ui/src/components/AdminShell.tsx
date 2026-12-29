@@ -6,6 +6,7 @@ import {
   PanelLeftOpen, Search, Settings2, ShieldCheck, Sun, Ticket, Trash2, UsersRound, type LucideIcon
 } from 'lucide-react'
 import type { AdminClient, AdminIdentity } from '../api/adminClient'
+import { AiSettingsPage } from '../pages/AiSettingsPage'
 import { ControlsPage } from '../pages/ControlsPage'
 import { OpsAuditPage } from '../pages/OpsAuditPage'
 import { OverviewPage } from '../pages/OverviewPage'
@@ -17,7 +18,8 @@ import { Avatar, Button, IconButton, SPRING_PANEL, SPRING_SNAPPY } from './ui'
 const sections = [
   { page: 'overview', label: '总览仪表盘', Icon: LayoutDashboard },
   { page: 'users', label: '用户与配额', Icon: UsersRound },
-  { page: 'controls', label: '运行策略与 AI', Icon: Settings2 },
+  { page: 'ai', label: 'AI 与模型', Icon: Bot },
+  { page: 'controls', label: '注册与邀请', Icon: Ticket },
   { page: 'ops', label: '运维与审计', Icon: Activity }
 ] as const
 
@@ -41,8 +43,8 @@ function Palette({ close, navigate, dark, toggleTheme }: Appearance & {
     { label: '查找用户 · 调整配额、封禁、重置密码或踢出设备', Icon: Search, page: 'users', target: 'user-search' },
     { label: '修改注册策略与默认配额', Icon: Settings2, page: 'controls', target: 'registration' },
     { label: '批量生成邀请码', Icon: Ticket, page: 'controls', target: 'invites' },
-    { label: '配置云端 AI 体验代理', Icon: Bot, page: 'controls', target: 'ai-proxy' },
-    { label: '配置 Token 日额、折算倍率、单价与 Agent 步数', Icon: Settings2, page: 'controls', target: 'token-billing' },
+    { label: '配置云端 AI 渠道与模型目录', Icon: Bot, page: 'ai', target: 'ai-proxy' },
+    { label: '配置计费币种、默认余额与 Agent 步数', Icon: Settings2, page: 'ai', target: 'token-billing' },
     { label: '在线热备份数据库', Icon: DatabaseBackup, page: 'ops', target: 'backup' },
     { label: '清理孤儿附件', Icon: Trash2, page: 'ops', target: 'gc' },
     { label: '查看审计日志', Icon: History, page: 'ops', target: 'audit' }
@@ -187,6 +189,7 @@ export function AdminShell({ client, identity, logout, ...appearance }: ShellPro
           {route.page === 'overview' && <OverviewPage client={client}
             navigate={(page, target) => navigate({ page, target })} />}
           {route.page === 'users' && <UsersPage client={client} identity={identity} />}
+          {route.page === 'ai' && <AiSettingsPage client={client} onDirty={setDirty} />}
           {route.page === 'controls' && <ControlsPage client={client} onDirty={setDirty} />}
           {route.page === 'ops' && <OpsAuditPage client={client} />}
         </motion.div>
@@ -196,7 +199,7 @@ export function AdminShell({ client, identity, logout, ...appearance }: ShellPro
       {palette && <Palette key="commands" close={() => setPalette(false)} navigate={navigate} {...appearance} />}
       {destination && <ConfirmDialog key="discard" title="放弃未保存的更改？" action="放弃更改并离开" danger
         close={() => setDestination(null)} onAccept={() => { setDirty(false); open(destination) }}>
-        运行策略中还有未保存的修改。离开后，这些修改将丢失。
+        当前页面还有未保存的修改。离开后，这些修改将丢失。
       </ConfirmDialog>}
     </AnimatePresence>
     {leaving && <div className="veil signing-out"><ChevronsRight size={16} />正在安全退出…</div>}

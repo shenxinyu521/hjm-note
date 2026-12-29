@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { CloudOptions, CloudServer, CreateCloudServer } from '../../server/src/types.js'
+import { streamCloudProxy } from '../../src/main/features/ai/providers/streamProviders'
 import type {
   AiCloudQuota, AiTokenUsage, AiToolDefinition, CloudAiMessage, CloudAiStreamRequest
 } from '../../src/shared/contracts/ai'
@@ -227,6 +228,58 @@ describe('cloud.db v2 migration and configuration', () => {
 })
 
 describe('OpenAI-compatible stream and metering', () => {
+  it.each(['https://api.openai.com/v1', 'https://relay.example/v1'])(
+    'budgets for gpt-6.3-astra reasoning at %s and meters a null-choices usage trailer', async baseUrl => {
+      const model = 'gpt-6.3-astra'
+      const fetchImpl = vi.fn<typeof fetch>(async () => new Response(delta('回答') +
+        frame({ choices: null, usage: { prompt_tokens: 13, completion_tokens: 51 } }) + done))
+      start({ fetchImpl, env: { AI_UPSTREAM_BASE_URL: baseUrl, AI_UPSTREAM_MODEL: model } })
+      const user = await register()
+      const result = await generate(user, { model, reasoningEffort: 'high', temperature: 0.4 })
+      expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+        model, messages: question, stream: true, stream_options: { include_usage: true },
+        max_completion_tokens: 16_384, reasoning_effort: 'high'
+      })
+      expect(result.usage).toMatchObject({ inputTokens: 13, outputTokens: 51, billedTokens: 64, estimated: false })
+    }
+  )
+
+  it('respects model boundaries, forced reasoning and explicit token budgets on a relay', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+    start({ fetchImpl })
+    const admin = await register()
+    const cases = [
+      ['custom', 'gpt-6.3-astra', 'none', { max_completion_tokens: 512 }],
+      ['custom', 'GPT-6.2', 'none', { max_completion_tokens: 512 }],
+      ['custom', 'gpt-6.1-terra', 'none', { max_completion_tokens: 512, reasoning_effort: 'none' }],
+      ['custom', 'gpt-5_mini', undefined, { max_completion_tokens: 512 }],
+      ['custom', 'o1', 'none', { max_completion_tokens: 512 }],
+      ['custom', 'O3-mini', 'max', { max_completion_tokens: 512, reasoning_effort: 'high' }],
+      ['custom', 'o4.preview', undefined, { max_completion_tokens: 512 }],
+      ['custom', 'gpt-60', 'none', { max_tokens: 512, temperature: 0.5 }],
+      ['custom', 'o10', undefined, { max_tokens: 512, temperature: 0.5 }],
+      ['openai', 'alias', undefined, { max_completion_tokens: 512, temperature: 0.5 }],
+      ['deepseek', 'gpt-5-alias', 'medium', { max_tokens: 512, thinking: { type: 'enabled' }, reasoning_effort: 'high' }]
+    ] as const
+    await configure(admin, {
+      aiProviders: [
+        { id: 'openai', enabled: true, baseUrl: 'https://relay.example/v1', apiKey: 'private-key' },
+        { id: 'deepseek', enabled: true, baseUrl: 'https://relay.example/v1', apiKey: 'private-key' }
+      ],
+      aiModels: cases.map(([provider, id]) => ({
+        id, label: id, provider, enabled: true,
+        inputPricePerMillion: 1, cacheHitPricePerMillion: 0, outputPricePerMillion: 1,
+        reasoningLevels: id === 'gpt-60' ? ['high'] : ['none', 'high']
+      }))
+    })
+    for (const [, model, reasoningEffort, expected] of cases) {
+      await generate(admin, { model, reasoningEffort, maxTokens: 512, temperature: 0.5 })
+      expect(JSON.parse(String(fetchImpl.mock.calls.at(-1)?.[1]?.body)), model).toEqual({
+        model, messages: question, stream: true, stream_options: { include_usage: true }, ...expected
+      })
+    }
+  })
+
   it('forwards multimodal history and tool choices, streams interleaved calls, and charges the trailing usage frame', async () => {
     const payload = ': ping\r\n\r\n' + frame({ choices: [{ delta: { role: 'assistant' } }], usage: null }) +
       delta('查询🌙') + frame({ choices: [{ delta: { content: null, tool_calls: [
@@ -532,6 +585,8 @@ describe('Atomic quota and run accounting', () => {
     expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://api.deepseek.com/v1/chat/completions')
     expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get('authorization')).toBe('Bearer sk-ds-live')
     const dsBody = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))
+    expect(dsBody.max_tokens).toBe(4096)
+    expect(dsBody).not.toHaveProperty('max_completion_tokens')
     expect(dsBody.thinking).toEqual({ type: 'enabled' })
     expect(dsBody.reasoning_effort).toBe('high')
     expect(dsBody.temperature).toBeUndefined()
@@ -688,13 +743,125 @@ describe('Atomic quota and run accounting', () => {
 })
 
 describe('Stream failure and cancellation', () => {
+  it('classifies upstream failures as safe 502s, logs only allowed fields and refunds every hold', async () => {
+    using log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fetchImpl = vi.fn<typeof fetch>()
+    const db = start({ fetchImpl, env: { AI_DEFAULT_CREDIT_BALANCE: '0.000001' } })
+    const user = await register()
+    const before = await quota(user)
+    const prompt = 'private_prompt_text'
+    const secret = 'sk-upstream-secret'
+    const checkFailure = async (expected: string) => {
+      const messages: CloudAiMessage[] = [{ role: 'user', content: prompt }]
+      const response = await chat(user, { messages })
+      expect(response.status).toBe(502)
+      expect(await response.clone().json()).toEqual({ error: expected, message: expected })
+      // Verify the desktop allowlist against the actual proxy response.
+      const stream = streamCloudProxy({
+        serverUrl: 'https://cloud.example', accessToken: user.accessToken, messages, fetchImpl: async () => response
+      })
+      await expect(stream.next()).rejects.toMatchObject({ message: expected })
+      expect(await quota(user)).toEqual(before)
+    }
+    const cases = [
+      [400, { code: 'unsupported_parameter', type: 'invalid_request_error', param: 'max_tokens' },
+        'AI 上游不支持当前模型参数（400），请调整推理等级或检查模型配置'],
+      [400, { code: 'model_not_found' }, 'AI 上游未找到该模型（400），请检查模型 ID 是否正确'],
+      [400, { message: 'Maximum context length exceeded' }, '发送内容超过模型上下文上限（400），请缩短对话后重试'],
+      [422, { message: 'Unsupported value for temperature' },
+        'AI 上游不支持当前模型参数（400），请调整推理等级或检查模型配置'],
+      [400, {}, 'AI 上游拒绝了本次请求（400），请检查模型 ID 与接口兼容性'],
+      [401, {}, 'AI 上游密钥无效或无权访问该模型（401），请在管理后台检查 API Key'],
+      [403, {}, 'AI 上游密钥无效或无权访问该模型（401），请在管理后台检查 API Key'],
+      [404, {}, 'AI 上游未找到该模型或接口路径（404），请检查模型 ID 与 API 地址'],
+      [429, {}, 'AI 上游限流或上游账户额度不足（429），请稍后重试或检查上游余额'],
+      [503, {}, 'AI 上游服务暂时异常，请稍后重试']
+    ] as const
+    for (const [status, fields, expected] of cases) {
+      const error = {
+        code: secret, type: prompt, param: 'private-key', ...fields,
+        message: ('message' in fields ? fields.message : '') + ' Authorization: Bearer ' + secret + ' ' + prompt
+      }
+      fetchImpl.mockResolvedValueOnce(Response.json({ error }, { status }))
+      await checkFailure(expected)
+      expect(log).toHaveBeenLastCalledWith('[cloud-ai] upstream error', expect.objectContaining({
+        provider: 'custom', model: 'cloud-model', httpStatus: status
+      }))
+    }
+    fetchImpl.mockRejectedValueOnce(new DOMException(secret, 'TimeoutError'))
+    await checkFailure('无法连接 AI 上游服务，请检查服务器网络与 API 地址')
+    expect(log.mock.calls[0]?.[1]).toEqual({
+      provider: 'custom', model: 'cloud-model', httpStatus: 400,
+      code: 'unsupported_parameter', type: 'invalid_request_error', param: 'max_tokens'
+    })
+    expect(log).toHaveBeenCalledTimes(cases.length + 1)
+    expect(log).toHaveBeenLastCalledWith('[cloud-ai] upstream error', expect.objectContaining({
+      httpStatus: null, type: 'timeout'
+    }))
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-key|sk-upstream-secret|private_prompt_text|Authorization|Bearer/)
+    expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toEqual([])
+  })
+
+  it('releases the last credit before reading a stalled error body and preserves a successful retry', async () => {
+    using log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const reading = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const body = new ReadableStream<Uint8Array>({
+      async pull() {
+        reading.resolve()
+        await release.promise
+        throw new Error('private-key')
+      }
+    }, { highWaterMark: 0 })
+    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+      .mockResolvedValueOnce(new Response(body, { status: 429 }))
+    start({ fetchImpl, env: { AI_DEFAULT_CREDIT_BALANCE: '0.000001' } })
+    const user = await register()
+    const failed = chat(user)
+    await reading.promise
+    expect(await quota(user)).toMatchObject({ usedToday: 0, creditBalance: 0.000001 })
+    const retry = await generate(user)
+    release.resolve()
+    expect(await read(failed, 502)).toMatchObject({ error: expect.stringContaining('AI 上游限流') })
+    expect(await quota(user)).toEqual(retry.quota)
+    expect(body.locked).toBe(false)
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private-key')
+  })
+
+  it('reads fragmented error JSON up to 4096 bytes and cancels the remainder', async () => {
+    using log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const cancel = vi.fn()
+    const json = JSON.stringify({ error: { message: '参数 max_tokens 无效' } })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const byte of Buffer.from(json)) controller.enqueue(Uint8Array.of(byte))
+          controller.close()
+        }
+      }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Buffer.alloc(4095, 32))
+          controller.enqueue(Buffer.from(json))
+        }, cancel
+      }), { status: 400 }))
+    start({ fetchImpl })
+    const user = await register()
+    expect(await read(chat(user), 502)).toMatchObject({ error: expect.stringContaining('不支持当前模型参数') })
+    expect(await read(chat(user), 502)).toMatchObject({ error: expect.stringContaining('拒绝了本次请求') })
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(log).toHaveBeenCalledTimes(2)
+    expect((await quota(user)).usedToday).toBe(0)
+  })
+
   it('refunds connection failures, empty streams and malformed frames without leaking secrets or erasing prior steps', async () => {
+    using log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const fetchImpl = vi.fn<typeof fetch>(async () => completion())
       .mockRejectedValueOnce(new Error('private-key'))
       .mockResolvedValueOnce(new Response('private-key', { status: 401 }))
       .mockResolvedValueOnce(new Response(null))
       .mockResolvedValueOnce(new Response(': heartbeat\n\n' + done))
-      .mockResolvedValueOnce(new Response(frame({ choices: [{ delta: { role: 'assistant' } }] }) + 'data: {invalid\n\n'))
+      .mockResolvedValueOnce(new Response(frame({ choices: [{ delta: { role: 'assistant' } }] }) + 'data: {private-key\n\n'))
       .mockResolvedValueOnce(new Response(frame({ error: { message: 'private-key' } })))
     const db = start({ fetchImpl, env: { AI_DEFAULT_DAILY_QUOTA: '1', AI_MAX_STEPS_PER_RUN: '2' } })
     const user = await register()
@@ -705,11 +872,16 @@ describe('Stream failure and cancellation', () => {
     for (let i = 0; i < 3; i++) {
       expect(await frames(chat(user, run))).toEqual([{ error: 'AI 响应中断，请稍后重试' }])
     }
+    expect(log.mock.calls.filter(([tag]) => tag === '[cloud-ai] stream error')).toHaveLength(3)
+    expect(log).toHaveBeenCalledWith('[cloud-ai] stream error', {
+      provider: 'custom', model: 'cloud-model', httpStatus: 200, type: 'invalid_json'
+    })
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private-key')
     expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toEqual([])
     expect(await quota(user)).toMatchObject({ usedToday: 0, usedTokensToday: 0 })
     await generate(user, run)
     fetchImpl.mockRejectedValueOnce(new Error('connection lost'))
-    expect((await chat(user, run)).status).toBe(502)
+    expect(await read(chat(user, run), 502)).toMatchObject({ error: '无法连接 AI 上游服务，请检查服务器网络与 API 地址' })
     expect(await quota(user)).toMatchObject({ usedToday: 1, usedTokensToday: 6 })
     await generate(user, run)
     expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toHaveLength(2)

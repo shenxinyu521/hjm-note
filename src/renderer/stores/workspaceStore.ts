@@ -48,6 +48,8 @@ interface Workspace {
   tabs: string[]
   activeTab?: PaneTab
   activeId: string | null
+  pendingTreeRenameId: string | null
+  clearPendingTreeRename: () => void
   editing: boolean
   focus: boolean
   typewriterMode: boolean
@@ -73,7 +75,7 @@ interface Workspace {
   closeTab: (id: string) => void
   scrollPosition: (tabId: string) => number
   rememberScroll: (tabId: string, top: number) => void
-  createDoc: (input?: CreateDocumentInput) => Promise<void>
+  createDoc: (input?: CreateDocumentInput, options?: { open?: boolean }) => Promise<void>
   duplicateDoc: (id: string, recursive?: boolean) => Promise<void>
   renameCollection: (entityType: 'database' | 'canvas', id: string, title: string) => Promise<void>
   navigateHistory: (paneId: string, direction: 'back' | 'forward') => Promise<void>
@@ -93,7 +95,7 @@ interface Workspace {
   canvasSession: (id: string) => CanvasSession
   registerCanvas: (session: CanvasSession) => () => void
   registerCanvasCommands: (commands: CanvasCommand[]) => () => void
-  createDatabase: (docId?: string | null) => Promise<void>
+  createDatabase: (docId?: string | null, options?: { title?: string; open?: boolean }) => Promise<DatabaseSummary | undefined>
   moveDatabase: (id: string, docId: string | null) => Promise<void>
   deleteDatabase: (id: string) => Promise<void>
   openDatabase: (id: string) => void
@@ -135,7 +137,7 @@ function mergeCollections<T extends CanvasSummary | DatabaseSummary>(
 const initial = {
   status: null, isMac: true, settings: defaultSettings, docs: [], databases: [], tags: [], pinnedTagIds: [] as string[], details: {}, saves: {},
   canvases: [], canvasCommands: [], canvasSaving: false, canvasError: null,
-  tabs: [], activeTab: undefined, activeId: null, editing: false, focus: false, panel: 'outline' as Panel,
+  tabs: [], activeTab: undefined, activeId: null, pendingTreeRenameId: null, editing: false, focus: false, panel: 'outline' as Panel,
   typewriterMode: false, tasksOverview: undefined, taskCommands: [],
   headings: [], activeHeading: null, jump: null, editor: null, databaseCommands: [],
   modal: null, target: null, busy: false, error: null
@@ -372,15 +374,24 @@ export const useWorkspace = create<Workspace>((set, get) => {
     if (tab) state.closeTab(tab.id)
   }
 
-  async function createDoc(input: CreateDocumentInput = {}) {
-    const { docs, tags, busy } = get()
+  async function createDoc(input: CreateDocumentInput = {}, options?: { open?: boolean }) {
+    const { docs, tags, busy, focus, settings } = get()
     if (busy) return
     const page = placeholder(input, docs, tags)
     const id = page.id
+    const shouldOpen = options?.open ?? (page.kind !== 'folder')
     newPages.set(id, input)
     set(state => ({ docs: [...docs, toSummary(page)], details: { ...state.details, [id]: page } }))
-    select(documentTab(page))
-    set({ editing: page.kind !== 'folder' })
+    if (shouldOpen) {
+      select(documentTab(page))
+      set({ editing: page.kind !== 'folder' })
+    } else {
+      if (focus || !settings.sidebarOpen) {
+        set({ focus: false })
+        updateSettings({ sidebarOpen: true })
+      }
+      set({ pendingTreeRenameId: id })
+    }
     queue.enqueue(id, {})
     await queue.flush(id)
   }
@@ -832,22 +843,29 @@ export const useWorkspace = create<Workspace>((set, get) => {
     split().openTab({ ...activeTab, viewId })
   }
 
-  async function createDatabase(docId?: string | null) {
+  async function createDatabase(docId?: string | null, options?: { title?: string; open?: boolean }) {
     if (get().busy) return
     const now = Date.now()
     const id = uuidv7()
+    const title = options?.title?.trim() ?? ''
     const database: DatabaseSummary = {
-      id, title: '', icon: 'table', description: null, docId: docId ?? null, rowCount: 0,
+      id, title, icon: 'table', description: null, docId: docId ?? null, rowCount: 0,
       createdAt: now, updatedAt: now, deletedAt: null, revision: 1
     }
     pendingEntries.add(id)
     set(state => ({ databases: [database, ...state.databases] }))
+    const rollback = () => set(state => ({ databases: state.databases.filter(db => db.id !== id) }))
     try {
-      const result = await track(api.databases.create({ id, title: '', icon: database.icon, docId: database.docId }))
+      const result = await track(api.databases.create({ id, title, icon: database.icon, docId: database.docId }))
+      if (get().busy) {
+        rollback()
+        return
+      }
       set(state => ({ databases: state.databases.map(db => db.id === id ? result.database : db) }))
-      if (!get().busy) openDatabase(id)
+      if (options?.open ?? true) openDatabase(id)
+      return result.database
     } catch (error) {
-      set(state => ({ databases: state.databases.filter(db => db.id !== id) }))
+      rollback()
       report(error)
     } finally { pendingEntries.delete(id) }
   }
@@ -1081,6 +1099,7 @@ export const useWorkspace = create<Workspace>((set, get) => {
     ...initial, initialize, open, openInRightSplit, load, navigate: (id, blockId) => { void open(id, false, blockId) },
     scrollPosition: id => positions.get(id) ?? 0,
     rememberScroll: (id, top) => { positions.set(id, top) },
+    clearPendingTreeRename: () => set({ pendingTreeRenameId: null }),
     closeTab, createDoc, duplicateDoc, renameCollection, navigateHistory, setTagsState, togglePinTag,
     acceptPage, createLinkedPage, selectDate, move, replaceTree, openDatabase, selectDatabaseView,
     createDatabase, moveDatabase, deleteDatabase, createCanvas, moveCanvas, deleteCanvas,

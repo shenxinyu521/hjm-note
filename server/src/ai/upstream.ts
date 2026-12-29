@@ -29,7 +29,7 @@ const completion = z.object({
       tool_calls: z.array(toolCall).nullish()
     }).nullish(),
     finish_reason: z.string().nullish()
-  })).optional(),
+  })).nullish(),
   usage: usage.nullish().catch(undefined),
   error: z.unknown().optional()
 })
@@ -41,6 +41,15 @@ type UpstreamEvent =
   | { finishReason: string }
   | { usage: ReportedUsage }
 
+function modelCompatibility(modelId: string, providerId: AiCloudProviderId, baseUrl: string) {
+  const url = baseUrl.toLowerCase()
+  const isDeepSeek = providerId === 'deepseek' || url.includes('deepseek.com')
+  const isOpenAiReasoningModel = !isDeepSeek && /^(o[134](?:$|[-._])|gpt-[56](?:$|[-._]))/i.test(modelId)
+  const usesMaxCompletionTokens = !isDeepSeek && (providerId === 'openai' || url.includes('openai.com') || isOpenAiReasoningModel)
+  const requiresReasoning = !isDeepSeek && /^(o[134](?:$|[-._])|gpt-6\.[23](?:$|[-._]))/i.test(modelId)
+  return { isDeepSeek, isOpenAiReasoningModel, usesMaxCompletionTokens, requiresReasoning }
+}
+
 export function buildUpstreamRequestBody(
   input: CloudAiStreamRequest,
   model: AiCloudModelOption,
@@ -48,6 +57,8 @@ export function buildUpstreamRequestBody(
   baseUrl: string,
   legacy: boolean
 ): Record<string, unknown> {
+  const { isDeepSeek, isOpenAiReasoningModel, usesMaxCompletionTokens, requiresReasoning } =
+    modelCompatibility(model.id, providerId, baseUrl)
   const body: Record<string, unknown> = {
     model: model.id,
     messages: input.messages,
@@ -55,12 +66,14 @@ export function buildUpstreamRequestBody(
     tools: input.tools,
     tool_choice: input.tool_choice,
     stream_options: legacy ? undefined : { include_usage: true },
-    temperature: input.temperature,
-    max_tokens: input.maxTokens ?? 4096
+    ...(isOpenAiReasoningModel ? {} : { temperature: input.temperature }),
+    // OpenAI counts hidden reasoning and visible output against the same limit.
+    ...(usesMaxCompletionTokens
+      ? { max_completion_tokens: input.maxTokens ?? 16_384 }
+      : { max_tokens: input.maxTokens ?? 4096 })
   }
   const effort = input.reasoningEffort
   if (effort && model.supportsReasoning !== false) {
-    const isDeepSeek = providerId === 'deepseek' || baseUrl.toLowerCase().includes('deepseek.com')
     if (isDeepSeek) {
       if (effort === 'none') {
         body.thinking = { type: 'disabled' }
@@ -71,7 +84,7 @@ export function buildUpstreamRequestBody(
         delete body.temperature
       }
     } else if (effort === 'none') {
-      if (model.reasoningLevels?.includes('none')) body.reasoning_effort = 'none'
+      if (!requiresReasoning && model.reasoningLevels?.includes('none')) body.reasoning_effort = 'none'
     } else {
       body.reasoning_effort = effort === 'max' ? 'high' : effort
       // OpenAI reasoning models reject temperature when reasoning is active.
@@ -125,7 +138,7 @@ export async function* deltas(body: NonNullable<Response['body']>, signal: Abort
     if (data === '[DONE]') return
     const frame = completion.parse(JSON.parse(data))
     if (frame.error || (!frame.choices && !frame.usage)) throw new Error('AI 上游响应异常')
-    // The usage event can follow finish_reason with an empty choices array.
+    // Some relays send null instead of an empty choices array on the usage trailer.
     if (frame.usage) {
       const counts = frame.usage
       const input = counts.prompt_tokens ?? counts.input_tokens

@@ -17,8 +17,10 @@ import {
 } from '../../src/shared/contracts/ai'
 import {
   AiRuntime, AiSettingsStore, apiKeyHint, buildInlineMessages, parseAiStream, parseSse,
+  streamCloudProxy, streamOpenAiCompatible,
   type AiRuntimeOptions, type AiTextStreamer, type SecretCipher, type StreamProtocol
 } from '../../src/main/features/ai/providers'
+import { createAgentModel } from '../../src/main/features/ai/agent/runtime/modelFactory'
 
 const safeStorage = vi.hoisted(() => ({
   isAsyncEncryptionAvailable: vi.fn<() => Promise<boolean>>(),
@@ -237,6 +239,41 @@ function body(init?: RequestInit): unknown {
 }
 
 describe('stream routing and reusable AiTextStreamer', () => {
+  it.each([
+    ['https://relay.example/v1', 'gpt-6.3-astra', { max_completion_tokens: 8192 }],
+    ['https://relay.example/v1', 'GPT-5-mini', { max_completion_tokens: 8192 }],
+    ['https://relay.example/v1', 'o3', { max_completion_tokens: 8192 }],
+    ['https://api.openai.com/v1', 'gpt-4o-mini', { max_completion_tokens: 8192, temperature: 0.4 }],
+    ['https://api.deepseek.com/v1', 'gpt-6.3-astra', { max_tokens: 8192, temperature: 0.4 }],
+    ['https://relay.example/v1', 'o11', { max_tokens: 8192, temperature: 0.4 }]
+  ] as const)('selects BYOK completion parameters at %s for %s without explicit effort', async (baseUrl, model, expected) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(streams.openai))
+    const stream = streamOpenAiCompatible({
+      baseUrl, model, apiKey: key, fetchImpl, messages: chat, maxTokens: 8192, temperature: 0.4
+    })
+    expect((await stream.next()).value).toBe('你好')
+    await stream.return({})
+    expect(body(fetchImpl.mock.calls[0]?.[1])).toEqual({
+      messages: chat, model, stream: true, stream_options: { include_usage: true }, ...expected
+    })
+  })
+
+  it('omits temperature in the Agent SDK request for forced reasoning but preserves DeepSeek overrides', async () => {
+    const model = 'gpt-6.3-astra'
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({
+      id: 'reply', object: 'chat.completion', created: 1, model,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '回复' } }]
+    }))
+    for (const preset of ['custom', 'deepseek'] as const) {
+      const agent = createAgentModel({
+        provider: 'byok', preset, model, baseUrl: 'https://relay.example/v1', apiKey: key, fetchImpl
+      }, { runId: 'agent-test', stepIndex: 0, temperature: 0.4, reasoningEffort: 'none' })
+      await agent.invoke('请求')
+    }
+    expect(body(fetchImpl.mock.calls[0]?.[1])).not.toHaveProperty('temperature')
+    expect(body(fetchImpl.mock.calls[1]?.[1])).toMatchObject({ temperature: 0.4, thinking: { type: 'disabled' } })
+  })
+
   it.each<StreamProtocol>(['cloud', 'openai', 'anthropic'])('streams %s and emits one terminal event', async protocol => {
     const fetchImpl = vi.fn<typeof fetch>(async () => fragment(streams[protocol]))
     const ai = runtime(fetchImpl)
@@ -390,6 +427,41 @@ describe('stream routing and reusable AiTextStreamer', () => {
 })
 
 describe('connection checks and error boundaries', () => {
+  it('surfaces a controlled cloud 502 across UTF-8 chunks and rejects unexpected gateway responses', async () => {
+    const message = 'AI 上游密钥无效或无权访问该模型（401），请在管理后台检查 API Key'
+    const fallback = '模型服务暂时不可用，请稍后重试'
+    const stream = (response: Response) =>
+      streamCloudProxy({ ...auth, messages: chat, fetchImpl: async () => response }).next()
+    const json = JSON.stringify({ error: message, message })
+    await expect(stream(new Response(fragment(json).body, { status: 502 }))).rejects.toMatchObject({ message })
+    for (const payload of [
+      null, '', '<html>Bad Gateway</html>', JSON.stringify({ error: { message } }),
+      JSON.stringify({ error: 'AI 上游 ' + key }), JSON.stringify({ error: message + ' ' + chat[0]!.content }),
+      ' '.repeat(4096) + json
+    ]) {
+      await expect(stream(new Response(payload, { status: 502 }))).rejects.toMatchObject({ message: fallback })
+    }
+    await expect(streamOpenAiCompatible({
+      baseUrl: 'https://relay.example/v1', model: 'edit', apiKey: key, messages: chat,
+      fetchImpl: async () => new Response(json, { status: 502 })
+    }).next()).rejects.toMatchObject({ message: fallback })
+  })
+
+  it('stops reading a pending cloud 502 when the caller cancels', async () => {
+    const controller = new AbortController()
+    const reading = Promise.withResolvers<void>()
+    const cancel = vi.fn()
+    const body = new ReadableStream<Uint8Array>({ pull() { reading.resolve() }, cancel }, { highWaterMark: 0 })
+    const pending = streamCloudProxy({
+      ...auth, messages: chat, signal: controller.signal, fetchImpl: async () => new Response(body, { status: 502 })
+    }).next()
+    await reading.promise
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
+  })
+
   it('guides unauthenticated cloud and missing or mismatched BYOK users without making requests', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
     const ai = runtime(fetchImpl, { getCloudAuth: async () => null })

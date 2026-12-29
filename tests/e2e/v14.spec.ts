@@ -397,9 +397,9 @@ test('v1.4 LangGraph Agent workbench, Plan & Diff approval, rollback, Token sett
     await adminPage.waitForTimeout(350)
     await adminPage.screenshot({ path: join(qaDir, '08-admin-token-users-dark.png') })
 
-    // Switch back to Warm Paper light and inspect ControlsPage (multi-provider tabs, curated catalog, probe models)
+    // Switch back to Warm Paper light and inspect AiSettingsPage (multi-provider tabs, curated catalog, probe models)
     await adminPage.getByRole('button', { name: /切换.*主题|深色|黑曜石|暖纸/ }).click()
-    await adminPage.getByRole('button', { name: '运行策略与 AI' }).click()
+    await adminPage.getByRole('button', { name: 'AI 与模型' }).click()
     await expect(adminPage.getByText('上架模型与独立计价')).toBeVisible()
     await adminPage.getByRole('button', { name: '探测上游模型 ID' }).click()
     await expect(adminPage.getByRole('button', { name: 'deepseek-pro' })).toBeVisible({ timeout: 8_000 })

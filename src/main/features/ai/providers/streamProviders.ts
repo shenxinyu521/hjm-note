@@ -18,7 +18,7 @@ interface ChatOptions {
   model?: string
   reasoningEffort?: AiReasoningEffort
 }
-interface Model { baseUrl: string; model: string }
+interface Model { baseUrl: string; model: string; preset?: ByokPreset }
 interface Byok extends Model { apiKey: string }
 export type ProviderOptions = TransportOptions & (
   | ({ provider: 'cloud' } & CloudAuth)
@@ -30,6 +30,28 @@ const quotaReached = '今日云端 Token 额度已用完，可明天继续、联
 const creditExhausted = '云端 AI 余额不足，请联系管理员充值或切换自带 API Key'
 const cloudDisabled = '云端 AI 体验暂未开放，请切换自带 API Key'
 const timeout = '连接超时，请检查网络或稍后重试'
+
+// Only the exact messages from the cloud proxy are safe to show. A gateway
+// can prepend a plausible prefix to an arbitrary upstream error or prompt.
+const cloudDiagnostics = new Set([
+  'AI 上游密钥无效或无权访问该模型（401），请在管理后台检查 API Key',
+  'AI 上游未找到该模型或接口路径（404），请检查模型 ID 与 API 地址',
+  '发送内容超过模型上下文上限（400），请缩短对话后重试',
+  'AI 上游未找到该模型（400），请检查模型 ID 是否正确',
+  'AI 上游不支持当前模型参数（400），请调整推理等级或检查模型配置',
+  'AI 上游拒绝了本次请求（400），请检查模型 ID 与接口兼容性',
+  'AI 上游限流或上游账户额度不足（429），请稍后重试或检查上游余额',
+  'AI 上游服务暂时异常，请稍后重试',
+  '无法连接 AI 上游服务，请检查服务器网络与 API 地址'
+])
+
+function cloudDiagnostic(text: string) {
+  let value: unknown
+  try { value = JSON.parse(text) } catch { return }
+  if (!value || typeof value !== 'object' || !('error' in value)) return
+  const { error } = value
+  if (typeof error === 'string' && error.length <= 120 && cloudDiagnostics.has(error)) return error
+}
 
 function httpError(status: number, protocol: StreamProtocol) {
   const cloud = protocol === 'cloud'
@@ -95,6 +117,30 @@ function failure(error: unknown, signal: AbortSignal) {
   return new AiStreamError(safeAiError(signal.aborted ? signal.reason : error))
 }
 
+async function readErrorHint(body: NonNullable<Response['body']>, signal: AbortSignal) {
+  if (body.locked) return ''
+  const reader = body.getReader()
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(2000)])
+  try {
+    const bytes = new Uint8Array(4096)
+    let size = 0
+    while (size < bytes.length) {
+      const { done, value } = await abortable(reader.read(), limit)
+      if (done) break
+      const chunk = value.subarray(0, bytes.length - size)
+      bytes.set(chunk, size)
+      size += chunk.byteLength
+    }
+    return new TextDecoder().decode(bytes.subarray(0, size))
+  } catch {
+    signal.throwIfAborted()
+    return ''
+  } finally {
+    void reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+}
+
 async function request(options: TransportOptions, signal: AbortSignal, protocol: StreamProtocol,
   url: string, headers: Record<string, string>, body?: object) {
   signal.throwIfAborted()
@@ -105,12 +151,13 @@ async function request(options: TransportOptions, signal: AbortSignal, protocol:
     redirect: 'error', signal
   }), signal)
   if (!response.ok) {
-    // Never forward the upstream response (it can echo credentials or the prompt).
-    if ([400, 422, 429].includes(response.status) && response.body) {
-      const reader = response.body.getReader()
-      try {
-        const chunk = await abortable(reader.read(), signal)
-        const hint = new TextDecoder().decode(chunk.value?.subarray(0, 4096))
+    const cloud502 = protocol === 'cloud' && response.status === 502
+    if ((cloud502 || [400, 422, 429].includes(response.status)) && response.body) {
+      const hint = await readErrorHint(response.body, signal)
+      if (cloud502) {
+        const message = cloudDiagnostic(hint)
+        if (message) throw new AiStreamError(message)
+      } else {
         if (isVisionError(hint)) throw new AiStreamError(visionUnsupported)
         if (protocol === 'cloud' && /最大步数|step.limit/i.test(hint)) {
           throw new AiStreamError('单次 Agent 任务已达到最大步数上限')
@@ -118,7 +165,7 @@ async function request(options: TransportOptions, signal: AbortSignal, protocol:
         if (protocol === 'cloud' && /余额不足|余额已用完|credit/i.test(hint)) {
           throw new AiStreamError(creditExhausted)
         }
-      } finally { void reader.cancel().catch(() => {}) }
+      }
     } else void response.body?.cancel().catch(() => {})
     throw new AiStreamError(httpError(response.status, protocol))
   }
@@ -151,25 +198,31 @@ export async function* streamCloudProxy(options: TransportOptions & CloudAiStrea
     cloudHeaders(accessToken), input.data)
 }
 
+// Keep the direct HTTP and Agent SDK paths on the same provider and model rules.
+export function openAiRequestOptions({ baseUrl, model, preset }: Model, effort?: AiReasoningEffort) {
+  const url = baseUrl.toLowerCase()
+  const isDeepSeek = preset === 'deepseek' || url.includes('deepseek.com')
+  const isOpenAiReasoningModel = !isDeepSeek && /^(o[134](?:$|[-._])|gpt-[56](?:$|[-._]))/i.test(model)
+  const usesMaxCompletionTokens = !isDeepSeek && (preset === 'openai' || url.includes('openai.com') || isOpenAiReasoningModel)
+  const modelKwargs: Record<string, unknown> = {}
+  if (effort && isDeepSeek) {
+    modelKwargs.thinking = { type: effort === 'none' ? 'disabled' : 'enabled' }
+    if (effort !== 'none') modelKwargs.reasoning_effort = effort === 'medium' ? 'high' : effort
+  } else if (effort && effort !== 'none') {
+    modelKwargs.reasoning_effort = effort === 'max' ? 'high' : effort
+  }
+  const omitTemperature = isOpenAiReasoningModel || Boolean(effort && effort !== 'none')
+  return { usesMaxCompletionTokens, omitTemperature, modelKwargs }
+}
+
 export async function* streamOpenAiCompatible(options: TransportOptions & ChatOptions & Byok): AiStream {
   const { messages, temperature, maxTokens, baseUrl, model, apiKey, reasoningEffort } = options
-  const body: Record<string, unknown> = {
-    messages, model, temperature, max_tokens: maxTokens, stream: true, stream_options: { include_usage: true }
-  }
-  if (reasoningEffort) {
-    const isDeepSeek = baseUrl.toLowerCase().includes('deepseek.com')
-    if (isDeepSeek) {
-      if (reasoningEffort === 'none') {
-        body.thinking = { type: 'disabled' }
-      } else {
-        body.thinking = { type: 'enabled' }
-        body.reasoning_effort = reasoningEffort === 'medium' ? 'high' : reasoningEffort
-        delete body.temperature
-      }
-    } else if (reasoningEffort !== 'none') {
-      body.reasoning_effort = reasoningEffort === 'max' ? 'high' : reasoningEffort
-      delete body.temperature
-    }
+  const { usesMaxCompletionTokens, omitTemperature, modelKwargs } = openAiRequestOptions(options, reasoningEffort)
+  const body = {
+    messages, model, stream: true, stream_options: { include_usage: true },
+    ...(usesMaxCompletionTokens ? { max_completion_tokens: maxTokens ?? 16_384 } : { max_tokens: maxTokens }),
+    ...(omitTemperature ? {} : { temperature }),
+    ...modelKwargs
   }
   return yield* stream(options, 'openai', endpoint(baseUrl) + '/chat/completions',
     { Authorization: 'Bearer ' + requireKey(apiKey) }, body)

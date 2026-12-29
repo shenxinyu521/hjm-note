@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
   ArrowUpCircle, ArrowUpDown, ArrowUpRight, CalendarDays, CheckSquare, ChevronDown, ChevronRight, ChevronsUpDown,
@@ -76,16 +76,9 @@ function TreeMenu({ page, onRename }: { page: DocumentSummary; onRename?: () => 
 }
 
 function TreeActions({ page, onRename }: { page: DocumentSummary; onRename: () => void }) {
-  const { createDoc } = useWorkspace.getState()
-  const title = treeTitle(page)
-  return <>
-    <Popup label="文档选项" trigger={<IconButton label={'更多操作 ' + title}><Ellipsis size={15} /></IconButton>}>
-      <TreeMenu page={page} onRename={onRename} />
-    </Popup>
-    <IconButton label={'在 ' + title + ' 下新建子页面'} onClick={() => void createDoc({ parentId: page.id })}>
-      <Plus size={15} />
-    </IconButton>
-  </>
+  return <Popup label="文档选项" trigger={<IconButton label={'更多操作 ' + treeTitle(page)}><Ellipsis size={15} /></IconButton>}>
+    <TreeMenu page={page} onRename={onRename} />
+  </Popup>
 }
 
 function SavedStatus() {
@@ -116,9 +109,10 @@ export function LeftSidebar() {
   const { openCapture, openSettings, state: desktop, updateState } = useDesktop()
   const hasUpdate = updateState?.status === 'available' || updateState?.status === 'downloaded'
   const active = useWorkspace(state => state.activeTab)
+  const pendingTreeRenameId = useWorkspace(state => state.pendingTreeRenameId)
   const {
     run, showModal, selectDate, open, move, patch, renameCollection, togglePinTag,
-    openDatabase, openCanvas, moveDatabase, moveCanvas
+    openDatabase, openCanvas, moveDatabase, moveCanvas, clearPendingTreeRename
   } = useWorkspace.getState()
   const activeItem = active && (active.kind === 'document' || active.kind === 'database' || active.kind === 'canvas')
     ? { kind: active.kind, id: active.refId } : null
@@ -133,6 +127,24 @@ export function LeftSidebar() {
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [sortMode, setSortMode] = useState<'manual' | 'updated' | 'title'>('manual')
   const [expandSignal, setExpandSignal] = useState<{ mode: 'expand' | 'collapse'; token: number }>()
+  useEffect(() => {
+    if (!pendingTreeRenameId) return
+    setDocumentsOpen(true)
+    // Radix closes after onSelect and restores focus in a timer on unmount.
+    // Queue the rename after that commit so the trigger cannot blur the input.
+    let timer: number | undefined
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => {
+        setRenamingId(pendingTreeRenameId)
+        clearPendingTreeRename()
+      }, 0)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [pendingTreeRenameId, clearPendingTreeRename])
+
   const tree = useMemo(() => filterKnowledgeTreeDocs(docs, databases, canvases), [docs, databases, canvases])
   const sortedTags = useMemo(() => {
     const pinned = new Set(pinnedTagIds)
