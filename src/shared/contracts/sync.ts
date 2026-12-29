@@ -19,22 +19,33 @@ export const DEFAULT_AI_BILLING_CURRENCY: AiBillingCurrency = 'CNY'
 export const aiCloudProviderIds = ['deepseek', 'openai', 'custom'] as const
 export type AiCloudProviderId = typeof aiCloudProviderIds[number]
 
+export const aiApiModes = ['responses', 'chat'] as const
+export type AiApiMode = typeof aiApiModes[number]
+
+// Only a custom relay may opt into Chat Completions, including in older saved configurations.
+export function providerApiMode(provider: AiCloudProviderId, mode?: unknown): AiApiMode {
+  return provider === 'custom' && mode === 'chat' ? 'chat' : 'responses'
+}
+
 export const aiReasoningEfforts = ['none', 'low', 'medium', 'high', 'max'] as const
 export type AiReasoningEffort = typeof aiReasoningEfforts[number]
 
-export interface AdminAiProviderConfig {
-  id: AiCloudProviderId
-  label: string
-  enabled: boolean
-  baseUrl: string
-  apiKeyConfigured: boolean
-}
+export const adminAiProviderConfigSchema = z.object({
+  id: z.enum(aiCloudProviderIds),
+  label: z.string(),
+  enabled: z.boolean(),
+  baseUrl: z.string(),
+  apiMode: z.enum(aiApiModes).optional(),
+  apiKeyConfigured: z.boolean()
+})
+export type AdminAiProviderConfig = z.infer<typeof adminAiProviderConfigSchema>
 
 export const adminAiProviderUpdateSchema = z.strictObject({
   id: z.enum(aiCloudProviderIds),
   label: z.string().trim().min(1).max(64).optional(),
   enabled: z.boolean().optional(),
   baseUrl: z.string().trim().max(256).optional(),
+  apiMode: z.enum(aiApiModes).optional(),
   apiKey: z.string().max(512).optional()
 })
 export type AdminAiProviderUpdate = z.infer<typeof adminAiProviderUpdateSchema>
@@ -57,11 +68,12 @@ export const aiCloudModelOptionSchema = z.strictObject({
 export type AiCloudModelOption = z.infer<typeof aiCloudModelOptionSchema>
 
 export const DEFAULT_AI_PROVIDERS: readonly AdminAiProviderConfig[] = [
-  { id: 'deepseek', label: 'DeepSeek', enabled: true, baseUrl: 'https://api.deepseek.com/v1', apiKeyConfigured: false },
-  { id: 'openai', label: 'OpenAI', enabled: false, baseUrl: 'https://api.openai.com/v1', apiKeyConfigured: false },
-  { id: 'custom', label: '自定义中转', enabled: false, baseUrl: '', apiKeyConfigured: false }
+  { id: 'deepseek', label: 'DeepSeek', enabled: true, baseUrl: 'https://api.deepseek.com/v1', apiMode: 'responses', apiKeyConfigured: false },
+  { id: 'openai', label: 'OpenAI', enabled: false, baseUrl: 'https://api.openai.com/v1', apiMode: 'responses', apiKeyConfigured: false },
+  { id: 'custom', label: '自定义中转', enabled: false, baseUrl: '', apiMode: 'responses', apiKeyConfigured: false }
 ] as const
 
+// Per million tokens. DeepSeek uses peak rates. OpenAI uses standard rates up to 272K input tokens, with CNY at 7.2 per USD.
 export const OFFICIAL_MODEL_PRICING: Record<string, Record<AiBillingCurrency, {
   inputPricePerMillion: number
   cacheHitPricePerMillion: number
@@ -86,6 +98,10 @@ export const OFFICIAL_MODEL_PRICING: Record<string, Record<AiBillingCurrency, {
   'gpt-6.2-sol': {
     CNY: { inputPricePerMillion: 14.4, cacheHitPricePerMillion: 0.72, outputPricePerMillion: 72 },
     USD: { inputPricePerMillion: 2, cacheHitPricePerMillion: 0.1, outputPricePerMillion: 10 }
+  },
+  'gpt-6.3-astra': {
+    CNY: { inputPricePerMillion: 57.6, cacheHitPricePerMillion: 2.88, outputPricePerMillion: 288 },
+    USD: { inputPricePerMillion: 8, cacheHitPricePerMillion: 0.4, outputPricePerMillion: 40 }
   }
 }
 
@@ -150,8 +166,25 @@ export const DEFAULT_AI_MODEL_CATALOG: readonly AiCloudModelOption[] = [
     supportsReasoning: true,
     reasoningLevels: ['low', 'medium', 'high'],
     defaultReasoningEffort: 'high'
+  },
+  {
+    id: 'gpt-6.3-astra',
+    label: 'GPT-6.3 Astra',
+    provider: 'openai',
+    enabled: false,
+    ...OFFICIAL_MODEL_PRICING['gpt-6.3-astra']!.CNY,
+    offPeakDiscount: false,
+    supportsReasoning: true,
+    reasoningLevels: ['low', 'medium', 'high'],
+    defaultReasoningEffort: 'high'
   }
 ] as const
+
+export function defaultModelCatalogForCurrency(currency: AiBillingCurrency): AiCloudModelOption[] {
+  return DEFAULT_AI_MODEL_CATALOG.map(model => ({
+    ...model, ...OFFICIAL_MODEL_PRICING[model.id]![currency], reasoningLevels: model.reasoningLevels?.slice()
+  }))
+}
 
 export const syncEntityTypes = [
   'document',

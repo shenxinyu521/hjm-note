@@ -11,7 +11,9 @@ import type { Services } from '../services.js'
 import type { CloudEnv } from '../types.js'
 import { UsageLedger } from './ledger.js'
 import { measureUsage, TextTokenCounter, type ReportedUsage } from './tokens.js'
-import { buildUpstreamRequestBody, deltas } from './upstream.js'
+import {
+  buildResponsesRequestBody, buildUpstreamRequestBody, deltas, responsesDeltas, usesResponsesApi
+} from './upstream.js'
 
 function plainChat(input: CloudAiStreamRequest): boolean {
   return !input.runId && input.stepIndex === undefined && !input.tools && !input.tool_choice &&
@@ -70,7 +72,8 @@ const diagnosticTokens = new Set([
   'context_length_exceeded', 'model_not_found', 'invalid_model', 'not_found_error', 'invalid_api_key',
   'authentication_error', 'permission_denied', 'permission_error', 'rate_limit_exceeded', 'rate_limit_error',
   'insufficient_quota', 'server_error', 'api_error', 'model', 'messages', 'tools', 'tool_choice',
-  'stream_options', 'max_tokens', 'max_completion_tokens', 'temperature', 'reasoning_effort'
+  'stream_options', 'max_tokens', 'max_completion_tokens', 'temperature', 'reasoning_effort',
+  'reasoning', 'max_output_tokens', 'input', 'instructions'
 ])
 
 function diagnosticToken(value: string) {
@@ -128,11 +131,14 @@ export function aiRoutes(api: Hono<CloudEnv>, s: Services): void {
     const controller = new AbortController()
     const signal = AbortSignal.any([c.req.raw.signal, controller.signal, AbortSignal.timeout(175_000)])
     const context = { provider: resolved.provider.id, model: diagnosticModel(resolved.model.id, resolved.apiKey) }
+    const useResponses = usesResponsesApi(resolved.provider)
     let response: Response | undefined
     let transportFailure: 'timeout' | 'network_error' | undefined
     try {
-      const endpoint = resolved.provider.baseUrl.replace(/\/+$/, '') + '/chat/completions'
-      const upstreamBody = buildUpstreamRequestBody(input, resolved.model, resolved.provider.id, resolved.provider.baseUrl, legacy)
+      const endpoint = resolved.provider.baseUrl.replace(/\/+$/, '') + (useResponses ? '/responses' : '/chat/completions')
+      const upstreamBody = useResponses
+        ? buildResponsesRequestBody(input, resolved.model, resolved.provider.id, resolved.provider.baseUrl)
+        : buildUpstreamRequestBody(input, resolved.model, resolved.provider.id, resolved.provider.baseUrl, legacy)
       response = await s.fetchImpl(endpoint, {
         method: 'POST', signal, redirect: 'error',
         headers: { Authorization: 'Bearer ' + resolved.apiKey, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -148,10 +154,10 @@ export function aiRoutes(api: Hono<CloudEnv>, s: Services): void {
       const text = await readErrorText(response?.body ?? null, signal)
       controller.abort()
       const { code, type, param, message } = upstreamFields(text)
-      console.error('[cloud-ai] upstream error', {
+      console.error('[cloud-ai] upstream error', JSON.stringify({
         ...context, httpStatus, code: diagnosticToken(code),
         type: transportFailure ?? diagnosticToken(type), param: diagnosticToken(param)
-      })
+      }))
       throw new ApiError(502, upstreamMessage(httpStatus, [code, type, param, message].join(' ')))
     }
     const body = response.body
@@ -168,7 +174,8 @@ export function aiRoutes(api: Hono<CloudEnv>, s: Services): void {
       const requestTime = now()
       try {
         try {
-          for await (const event of deltas(body, signal)) {
+          const streamEvents = useResponses ? responsesDeltas(body, signal) : deltas(body, signal)
+          for await (const event of streamEvents) {
             signal.throwIfAborted()
             if ('usage' in event) {
               reported = event.usage
@@ -207,7 +214,9 @@ export function aiRoutes(api: Hono<CloudEnv>, s: Services): void {
         }
       } catch (error) {
         // Parser exceptions may include a fragment of the response in their message.
-        console.error('[cloud-ai] stream error', { ...context, httpStatus: response.status, type: streamErrorType(error, signal) })
+        console.error('[cloud-ai] stream error', JSON.stringify({
+          ...context, httpStatus: response.status, type: streamErrorType(error, signal)
+        }))
         if (!settled) ledger.refund(hold, now())
         if (!stream.aborted) await send({ error: 'AI 响应中断，请稍后重试' })
       } finally {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { motion, useReducedMotion } from 'motion/react'
-import { Check, ChevronDown, CircleAlert, CircleCheck, Cloud, KeyRound, ShieldCheck, ShieldHalf } from 'lucide-react'
+import { Check, ChevronDown, CircleAlert, CircleCheck, Cloud, Eye, EyeOff, KeyRound, ShieldCheck, ShieldHalf } from 'lucide-react'
 import {
   byokPresetDefaults, byokPresets, defaultAgentAiPreferences, type AiApi, type AiLocalUsageStats,
   type AiSettings, type AiStreamEvent, type UpdateAiSettingsInput
@@ -100,12 +100,15 @@ function ByokPane({ settings, save, saveKey, busy }: {
   settings: AiSettings; save: Save; saveKey: (key: string) => void; busy: boolean
 }) {
   const keyField = useRef<HTMLInputElement>(null)
+  const [showKey, setShowKey] = useState(false)
+  useEffect(() => { setShowKey(false) }, [settings.byokBaseUrl])
   // No key in React state, defaults, hints or errors. Hand the entry to IPC once and clear the field.
   function submit(clear = false) {
     const field = keyField.current
     if (!field || busy || (!clear && !field.value.trim())) return
     saveKey(clear ? '' : field.value)
     field.value = ''
+    setShowKey(false)
   }
   return <div className="ai-config" data-testid="ai-byok-config">
     <div className="ai-pair">
@@ -124,10 +127,18 @@ function ByokPane({ settings, save, saveKey, busy }: {
     <div className="ai-row ai-key-row">
       <label className="ai-field">
         <span>API Key</span>
-        <input type="password" ref={keyField} key={settings.byokBaseUrl} data-testid="ai-byok-key"
-          autoComplete="off" maxLength={512} spellCheck={false}
-          placeholder={settings.byokApiKeyHint ?? '粘贴密钥后按回车保存'}
-          onKeyDown={event => submitKey(event, submit)} />
+        <span className="ai-secret-wrap">
+          <input type={showKey ? 'text' : 'password'} ref={keyField} key={settings.byokBaseUrl} data-testid="ai-byok-key"
+            autoComplete="off" maxLength={512} spellCheck={false}
+            placeholder={settings.byokApiKeyHint ?? '粘贴密钥后按回车保存'}
+            onKeyDown={event => submitKey(event, submit)} />
+          <button type="button" className="ai-secret-toggle"
+            aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
+            aria-pressed={showKey}
+            onClick={() => setShowKey(v => !v)}>
+            {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
+          </button>
+        </span>
       </label>
       <button className="ai-secondary" type="button" data-testid="ai-key-save" disabled={busy}
         onClick={() => submit()}>保存密钥</button>

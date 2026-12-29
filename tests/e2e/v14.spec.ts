@@ -39,15 +39,22 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
     }
     const raw = await readBody(req)
     const parsed = JSON.parse(raw || '{}') as {
+      input?: Array<{ type?: string; output?: string }>
       messages?: Array<{ role: string; content?: unknown; name?: string }>
-      tools?: Array<{ function?: { name?: string } }>
+      tools?: Array<{ name?: string; function?: { name?: string } }>
     }
-    const msgs = parsed.messages ?? []
-    const toolNames = new Set((parsed.tools ?? []).map(t => t.function?.name).filter(Boolean))
+    const isResponses = Boolean(req.url?.endsWith('/responses'))
+    const toolNames = new Set((parsed.tools ?? []).map(t => t.name ?? t.function?.name).filter(Boolean))
     const hasTools = toolNames.size > 0
 
     // Extract a real docId from earlier tool responses if present
-    for (const msg of msgs) {
+    for (const item of parsed.input ?? []) {
+      if (item.type === 'function_call_output' && typeof item.output === 'string') {
+        const match = item.output.match(/"(?:docId|id)"\s*:\s*"([0-9a-f-]{36})"/)
+        if (match) discoveredDocId = match[1]!
+      }
+    }
+    for (const msg of parsed.messages ?? []) {
       if (msg.role === 'tool' && typeof msg.content === 'string') {
         const match = msg.content.match(/"(?:docId|id)"\s*:\s*"([0-9a-f-]{36})"/)
         if (match) discoveredDocId = match[1]!
@@ -56,15 +63,75 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
 
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' })
 
+    const emitTurn = (opts: {
+      reasoning?: string
+      text?: string
+      calls?: Array<{ id: string; name: string; arguments: string }>
+      usage: { input: number; cached?: number; output: number }
+    }) => {
+      const total = opts.usage.input + opts.usage.output
+      if (isResponses) {
+        if (opts.reasoning) writeFrame(res, { type: 'response.reasoning_text.delta', delta: opts.reasoning })
+        if (opts.text) {
+          writeFrame(res, { type: 'response.output_text.delta', delta: opts.text.slice(0, 22) })
+          if (opts.text.length > 22) writeFrame(res, { type: 'response.output_text.delta', delta: opts.text.slice(22) })
+        }
+        for (const [idx, call] of (opts.calls ?? []).entries()) {
+          writeFrame(res, {
+            type: 'response.output_item.added', output_index: idx,
+            item: { type: 'function_call', id: `fc_${call.id}`, call_id: call.id, name: call.name, arguments: '' }
+          })
+          writeFrame(res, {
+            type: 'response.function_call_arguments.delta', item_id: `fc_${call.id}`, output_index: idx, delta: call.arguments
+          })
+        }
+        writeFrame(res, {
+          type: 'response.completed',
+          response: {
+            usage: {
+              input_tokens: opts.usage.input,
+              output_tokens: opts.usage.output,
+              total_tokens: total,
+              ...(opts.usage.cached ? { input_tokens_details: { cached_tokens: opts.usage.cached } } : {})
+            }
+          }
+        })
+      } else {
+        if (opts.reasoning) writeFrame(res, { choices: [{ delta: { reasoning_content: opts.reasoning }, finish_reason: null }] })
+        if (opts.text) {
+          writeFrame(res, { choices: [{ delta: { content: opts.text.slice(0, 22) }, finish_reason: null }] })
+          if (opts.text.length > 22) writeFrame(res, { choices: [{ delta: { content: opts.text.slice(22) }, finish_reason: null }] })
+        }
+        if (opts.calls?.length) {
+          writeFrame(res, {
+            choices: [{
+              delta: {
+                role: 'assistant',
+                tool_calls: opts.calls.map((c, index) => ({ index, id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } }))
+              },
+              finish_reason: null
+            }]
+          })
+        }
+        writeFrame(res, { choices: [{ delta: {}, finish_reason: opts.calls?.length ? 'tool_calls' : 'stop' }] })
+        writeFrame(res, {
+          choices: [],
+          usage: {
+            prompt_tokens: opts.usage.input, completion_tokens: opts.usage.output, total_tokens: total,
+            ...(opts.usage.cached ? { prompt_tokens_details: { cached_tokens: opts.usage.cached } } : {})
+          }
+        })
+        res.write('data: [DONE]\n\n')
+      }
+      res.end()
+    }
+
     if (!hasTools) {
       // Inline ⌘J rewrite
-      const reply = 'HJM·NOTE 是一款面向深度创作者的本地优先知识工作室，融合 LangGraph 智能体与精准 Token 计量。'
-      writeFrame(res, { choices: [{ delta: { content: reply.slice(0, 22) }, finish_reason: null }] })
-      writeFrame(res, { choices: [{ delta: { content: reply.slice(22) }, finish_reason: null }] })
-      writeFrame(res, { choices: [{ delta: {}, finish_reason: 'stop' }] })
-      writeFrame(res, { choices: [], usage: { prompt_tokens: 340, completion_tokens: 95, total_tokens: 435 } })
-      res.write('data: [DONE]\n\n')
-      res.end()
+      emitTurn({
+        text: 'HJM·NOTE 是一款面向深度创作者的本地优先知识工作室，融合 LangGraph 智能体与精准 Token 计量。',
+        usage: { input: 340, output: 95 }
+      })
       return
     }
 
@@ -75,17 +142,11 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
     // 3+ -> final grounded response with [1] citation
     const step = agentPhase++
     if (step === 0) {
-      const tc = {
-        index: 0, id: 'call_e2e_overview', type: 'function',
-        function: { name: 'get_vault_overview', arguments: '{}' }
-      }
-      writeFrame(res, { choices: [{ delta: { reasoning_content: '先扫描知识库目录结构，确认现有主文档和标签分布。' }, finish_reason: null }] })
-      writeFrame(res, { choices: [{ delta: { role: 'assistant', tool_calls: [tc] }, finish_reason: null }] })
-      writeFrame(res, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] })
-      writeFrame(res, { choices: [], usage: {
-        prompt_tokens: 950, completion_tokens: 45, total_tokens: 995,
-        prompt_tokens_details: { cached_tokens: 550 }
-      } })
+      emitTurn({
+        reasoning: '先扫描知识库目录结构，确认现有主文档和标签分布。',
+        calls: [{ id: 'call_e2e_overview', name: 'get_vault_overview', arguments: '{}' }],
+        usage: { input: 950, cached: 550, output: 45 }
+      })
     } else if (step === 1 && toolNames.has('submit_plan')) {
       const planArgs = JSON.stringify({
         summary: '补充知识库架构说明并生成一份 v1.4 演进备忘文档',
@@ -94,69 +155,41 @@ async function startSmartUpstream(): Promise<{ url: string; close: () => Promise
           { title: '新建《v1.4 Agent 实践指南》', detail: '整理工作流与快捷技能并打上 #Agent 标签', toolHint: 'propose_create_document' }
         ]
       })
-      writeFrame(res, {
-        choices: [{
-          delta: {
-            role: 'assistant',
-            tool_calls: [{ index: 0, id: 'call_e2e_plan', type: 'function', function: { name: 'submit_plan', arguments: planArgs } }]
-          },
-          finish_reason: null
-        }]
+      emitTurn({
+        calls: [{ id: 'call_e2e_plan', name: 'submit_plan', arguments: planArgs }],
+        usage: { input: 1450, cached: 950, output: 180 }
       })
-      writeFrame(res, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] })
-      writeFrame(res, { choices: [], usage: {
-        prompt_tokens: 1450, completion_tokens: 180, total_tokens: 1630,
-        prompt_cache_hit_tokens: 950
-      } })
     } else if (step <= 2 && toolNames.has('propose_create_document')) {
-      const calls = []
+      const calls: Array<{ id: string; name: string; arguments: string }> = []
       if (discoveredDocId && toolNames.has('propose_edit_document')) {
         calls.push({
-          index: calls.length,
           id: 'call_e2e_edit',
-          type: 'function',
-          function: {
-            name: 'propose_edit_document',
-            arguments: JSON.stringify({
-              docId: discoveredDocId,
-              editMode: 'append_section',
-              sectionHeading: 'v1.4 Agent 能力升级',
-              markdown: '现已全面接入 LangGraph v1 知识代理、Plan 规划审批、红绿 Diff 快照回滚与精准 Token 账本。',
-              summary: '追加 v1.4 Agent 升级说明'
-            })
-          }
+          name: 'propose_edit_document',
+          arguments: JSON.stringify({
+            docId: discoveredDocId,
+            editMode: 'append_section',
+            sectionHeading: 'v1.4 Agent 能力升级',
+            markdown: '现已全面接入 LangGraph v1 知识代理、Plan 规划审批、红绿 Diff 快照回滚与精准 Token 账本。',
+            summary: '追加 v1.4 Agent 升级说明'
+          })
         })
       }
       calls.push({
-        index: calls.length,
         id: 'call_e2e_create',
-        type: 'function',
-        function: {
-          name: 'propose_create_document',
-          arguments: JSON.stringify({
-            title: 'v1.4 Agent 实践指南',
-            markdown: '# v1.4 Agent 实践指南\n\n- 支持 `@` 挂载任意文档、文件夹、多维表与标签\n- 支持 `/` 快捷技能与 Plan 模式先规划后执行',
-            tags: ['Agent']
-          })
-        }
+        name: 'propose_create_document',
+        arguments: JSON.stringify({
+          title: 'v1.4 Agent 实践指南',
+          markdown: '# v1.4 Agent 实践指南\n\n- 支持 `@` 挂载任意文档、文件夹、多维表与标签\n- 支持 `/` 快捷技能与 Plan 模式先规划后执行',
+          tags: ['Agent']
+        })
       })
-      writeFrame(res, { choices: [{ delta: { role: 'assistant', tool_calls: calls }, finish_reason: null }] })
-      writeFrame(res, { choices: [{ delta: {}, finish_reason: 'tool_calls' }] })
-      writeFrame(res, { choices: [], usage: {
-        prompt_tokens: 1820, completion_tokens: 240, total_tokens: 2060,
-        prompt_cache_hit_tokens: 1200
-      } })
+      emitTurn({ calls, usage: { input: 1820, cached: 1200, output: 240 } })
     } else {
-      const answer = '已按你的批准完成全部更新，并新建了《v1.4 Agent 实践指南》。你可以直接点击下方链接跳转核对，或随时点击「一键撤回」恢复原状。'
-      writeFrame(res, { choices: [{ delta: { content: answer }, finish_reason: null }] })
-      writeFrame(res, { choices: [{ delta: {}, finish_reason: 'stop' }] })
-      writeFrame(res, { choices: [], usage: {
-        prompt_tokens: 1600, completion_tokens: 110, total_tokens: 1710,
-        prompt_tokens_details: { cached_tokens: 1100 }
-      } })
+      emitTurn({
+        text: '已按你的批准完成全部更新，并新建了《v1.4 Agent 实践指南》。你可以直接点击下方链接跳转核对，或随时点击「一键撤回」恢复原状。',
+        usage: { input: 1600, cached: 1100, output: 110 }
+      })
     }
-    res.write('data: [DONE]\n\n')
-    res.end()
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   const port = (server.address() as AddressInfo).port

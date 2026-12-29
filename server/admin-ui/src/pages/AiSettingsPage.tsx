@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react'
 import {
-  Bot, Check, ChevronDown, ChevronUp, Plus, RefreshCw, Sparkles, Star, Trash2
+  Bot, Check, ChevronDown, ChevronUp, Eye, EyeOff, Plus, RefreshCw, Sparkles, Star, Trash2
 } from 'lucide-react'
 import {
   OFFICIAL_MODEL_PRICING, aiReasoningEfforts,
-  type AdminRuntimeConfig, type AiBillingCurrency,
+  type AdminRuntimeConfig, type AiApiMode, type AiBillingCurrency,
   type AiCloudProviderId, type AiReasoningEffort
 } from '../../../../src/shared/contracts/sync'
 import type { AdminClient } from '../api/adminClient'
 import { SaveBar, useDraft } from '../components/settingsForm'
 import {
-  Badge, Button, FormError, LoadNotice, NumberField, PageTitle, Segments, Switch, useNotice
+  Badge, Button, FormError, IconButton, LoadNotice, NumberField, PageTitle, Segments, Switch, useNotice
 } from '../components/ui'
 import { useAction, useResource } from '../components/useRequest'
 import { currencySymbol, formatMoney, formatTokens } from '../utils/format'
 import {
-  applyOfficialPricing, billingExample, createBlankModel, ensureValidDefault, getLiveModels,
+  applyOfficialPricing, billingExample, changeModelId, createBlankModel, ensureValidDefault, getLiveModels,
   isProviderReady, proxyFields, proxyPatch, reasoningLevelLabels,
   type ModelDraft, type ProviderDraft
 } from '../utils/runtime'
@@ -23,6 +23,10 @@ import {
 const currencies: readonly { value: AiBillingCurrency; label: string }[] = [
   { value: 'CNY', label: '人民币 (¥)' },
   { value: 'USD', label: '美元 ($)' }
+]
+const protocols: readonly { value: AiApiMode; label: string }[] = [
+  { value: 'responses', label: 'Responses API（推荐）' },
+  { value: 'chat', label: 'Chat Completions（兼容）' }
 ]
 const creditPresets = [1, 5, 10, 20] as const
 
@@ -48,6 +52,7 @@ function ModelRow({ model, index, symbol, providerReady, expanded, disabled,
 }) {
   const displayName = model.label.trim() || model.id.trim() || `新模型 ${index + 1}`
   const isLive = model.enabled && providerReady
+  const hasPrices = model.inputPrice.trim() && model.cacheHitPrice.trim() && model.outputPrice.trim()
 
   function toggleLevel(level: AiReasoningEffort) {
     const exists = model.reasoningLevels.includes(level)
@@ -73,7 +78,9 @@ function ModelRow({ model, index, symbol, providerReady, expanded, disabled,
           {model.provider === 'deepseek' && model.offPeakDiscount && <span className="model-tag muted">空闲 5 折</span>}
         </div>
         <div className="model-row-meta">
-          <span>输入 {symbol}{model.inputPrice || '0'} · 缓存 {symbol}{model.cacheHitPrice || '0'} · 输出 {symbol}{model.outputPrice || '0'} /1M</span>
+          {hasPrices
+            ? <span>输入 {symbol}{model.inputPrice} · 缓存 {symbol}{model.cacheHitPrice} · 输出 {symbol}{model.outputPrice} /1M</span>
+            : <span>请填写单价</span>}
           <span className="meta-dot">·</span>
           <span>{formatReasoningSummary(model)}</span>
         </div>
@@ -113,17 +120,17 @@ function ModelRow({ model, index, symbol, providerReady, expanded, disabled,
         <label className="mini-field">
           <span>未命中输入 ({symbol}/1M)</span>
           <input type="number" inputMode="decimal" min={0} max={10000} step={0.001} value={model.inputPrice}
-            disabled={disabled} onChange={e => onChange({ ...model, inputPrice: e.target.value })} />
+            placeholder="请填写单价" disabled={disabled} onChange={e => onChange({ ...model, inputPrice: e.target.value })} />
         </label>
         <label className="mini-field">
           <span>缓存命中 ({symbol}/1M)</span>
           <input type="number" inputMode="decimal" min={0} max={10000} step={0.001} value={model.cacheHitPrice}
-            disabled={disabled} onChange={e => onChange({ ...model, cacheHitPrice: e.target.value })} />
+            placeholder="请填写单价" disabled={disabled} onChange={e => onChange({ ...model, cacheHitPrice: e.target.value })} />
         </label>
         <label className="mini-field">
           <span>输出 ({symbol}/1M)</span>
           <input type="number" inputMode="decimal" min={0} max={10000} step={0.001} value={model.outputPrice}
-            disabled={disabled} onChange={e => onChange({ ...model, outputPrice: e.target.value })} />
+            placeholder="请填写单价" disabled={disabled} onChange={e => onChange({ ...model, outputPrice: e.target.value })} />
         </label>
       </div>
 
@@ -182,6 +189,7 @@ function AiSettingsForm({ client, config, update, onDirty }: {
   })
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null)
   const [probedModels, setProbedModels] = useState<string[]>([])
+  const [showApiKey, setShowApiKey] = useState(false)
   const saving = ai.pending
   const symbol = currencySymbol(proxy.draft.aiBillingCurrency)
   const activeProvider = proxy.draft.providers.find(p => p.id === activeProviderId) ?? proxy.draft.providers[0]!
@@ -193,7 +201,7 @@ function AiSettingsForm({ client, config, update, onDirty }: {
   const channelEntries = proxy.draft.models
     .map((model, index) => ({ model, index }))
     .filter(entry => entry.model.provider === activeProviderId)
-  const channelHasBuiltIn = channelEntries.some(e => Boolean(OFFICIAL_MODEL_PRICING[e.model.id]))
+  const channelHasBuiltIn = channelEntries.some(e => Object.hasOwn(OFFICIAL_MODEL_PRICING, e.model.id.trim()))
 
   useEffect(() => { onDirty(proxy.dirty) }, [proxy.dirty, onDirty])
   useEffect(() => () => onDirty(false), [onDirty])
@@ -202,6 +210,7 @@ function AiSettingsForm({ client, config, update, onDirty }: {
     setActiveProviderId(id)
     setExpandedIndex(null)
     setProbedModels([])
+    setShowApiKey(false)
     modelLookup.setError('')
   }
 
@@ -212,7 +221,10 @@ function AiSettingsForm({ client, config, update, onDirty }: {
   }
 
   function updateModel(index: number, next: ModelDraft) {
-    proxy.edit('models', proxy.draft.models.map((m, i) => i === index ? next : m))
+    proxy.edit('models', proxy.draft.models.map((model, i) => {
+      if (i !== index) return model
+      return model.id === next.id ? next : changeModelId(model, next.id, proxy.draft.aiBillingCurrency)
+    }))
   }
 
   function toggleModelEnabled(index: number, enabled: boolean) {
@@ -272,6 +284,7 @@ function AiSettingsForm({ client, config, update, onDirty }: {
     modelLookup.setError('')
     setProbedModels([])
     setExpandedIndex(null)
+    setShowApiKey(false)
     proxy.reset()
   }
 
@@ -285,6 +298,7 @@ function AiSettingsForm({ client, config, update, onDirty }: {
         notify('AI 渠道与模型目录已生效')
       }
       setExpandedIndex(null)
+      setShowApiKey(false)
       proxy.reset()
     })
   }}>
@@ -316,9 +330,8 @@ function AiSettingsForm({ client, config, update, onDirty }: {
                 className={`live-pill${isDef ? ' is-default' : ''}`}
                 title={`点击定位到 ${prov} 下的 ${m.label || m.id}`}
                 onClick={() => {
-                  setActiveProviderId(m.provider)
+                  switchProviderTab(m.provider)
                   setExpandedIndex(idx >= 0 ? idx : null)
-                  setProbedModels([])
                 }}>
                 {isDef && <Star size={10} fill="currentColor" />}
                 <span>{m.label || m.id}</span>
@@ -383,12 +396,24 @@ function AiSettingsForm({ client, config, update, onDirty }: {
                     {activeProvider.apiKey.trim() ? '待保存新密钥' : activeProvider.apiKeyConfigured ? '已配置' : '未配置'}
                   </Badge>
                 </span>
-                <input type="password" value={activeProvider.apiKey}
-                  onChange={e => updateProvider(activeProviderId, { apiKey: e.target.value })}
-                  autoComplete="new-password" maxLength={512}
-                  placeholder="仅输入新密钥时覆盖，留空保留原值" />
+                <span className="input-shell">
+                  <input type={showApiKey ? 'text' : 'password'} value={activeProvider.apiKey}
+                    onChange={e => updateProvider(activeProviderId, { apiKey: e.target.value })}
+                    autoComplete="new-password" spellCheck={false} maxLength={512}
+                    placeholder="仅输入新密钥时覆盖，留空保留原值" />
+                  <IconButton label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+                    onClick={() => setShowApiKey(v => !v)}>
+                    {showApiKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </IconButton>
+                </span>
               </label>
             </div>
+
+            {activeProvider.id === 'custom' && <div className="provider-toggle-group [&_.segments]:max-w-full [&_.segments]:flex-wrap">
+              <span className="field-label">接口协议</span>
+              <Segments label="接口协议" value={activeProvider.apiMode} options={protocols} disabled={saving}
+                onChange={apiMode => updateProvider(activeProvider.id, { apiMode })} />
+            </div>}
 
             {(probedModels.length > 0 || modelLookup.error) && <div className="model-picker">
               <FormError message={modelLookup.error} />
@@ -420,7 +445,7 @@ function AiSettingsForm({ client, config, update, onDirty }: {
                   <Button className="secondary small" disabled={saving}
                     title="将该渠道内置模型的单价恢复为当前币种官方参考价"
                     onClick={() => {
-                      proxy.edit('models', applyOfficialPricing(proxy.draft.models, proxy.draft.aiBillingCurrency))
+                      proxy.edit('models', applyOfficialPricing(proxy.draft.models, proxy.draft.aiBillingCurrency, activeProviderId))
                       notify(`已按 ${proxy.draft.aiBillingCurrency === 'USD' ? '美元 ($)' : '人民币 (¥)'} 官方参考价填充内置模型`)
                     }}>
                     <Sparkles size={13} />套用官方参考价

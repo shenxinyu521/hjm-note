@@ -481,6 +481,7 @@ describe('AI experience proxy', () => {
     })
     expect(settings.aiUpstreamApiKeyConfigured).toBe(true)
     expect(settings).not.toHaveProperty('aiUpstreamApiKey')
+    await change(admin, { aiProviders: [{ id: 'custom', apiMode: 'chat' }] })
     expect(JSON.stringify(cloud.db.prepare('SELECT * FROM runtime_config').get())).not.toContain('provider-secret')
     start({ fetchImpl })
     expect(await quota(user)).toEqual({ enabled: true, usedToday: 0, dailyLimit: 1, model: 'test-chat' })
@@ -513,7 +514,7 @@ describe('AI experience proxy', () => {
     const aborted = Promise.withResolvers<void>()
     const fetchImpl: typeof fetch = async (_, init) => new Response(new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(Buffer.from('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'))
+        controller.enqueue(Buffer.from('data: {"type":"response.output_text.delta","delta":"partial"}\n\n'))
         init?.signal?.addEventListener('abort', () => {
           controller.error(new Error('cancelled'))
           aborted.resolve()
@@ -542,7 +543,7 @@ describe('AI experience proxy', () => {
     pending.resolve(new Response('provider-secret', { status: 401 }))
     expect(await read(first, 502)).toMatchObject({ error: expect.not.stringContaining('provider-secret') })
     expect((await quota(user)).usedToday).toBe(0)
-    fetchImpl.mockResolvedValueOnce(new Response('data: {"error":"provider-secret"}\n\n'))
+    fetchImpl.mockResolvedValueOnce(new Response('data: {"type":"error","message":"provider-secret"}\n\n'))
     const failed = await (await stream(user)).text()
     expect(failed).toContain('响应中断')
     expect(failed).not.toContain('provider-secret')
@@ -642,7 +643,7 @@ describe('Admin governance and operations', () => {
     const data = Buffer.from('归档内的原始附件')
     await read(upload(admin, data))
     await push(admin, [mutation('original', { payload: { sha256: sha(data) } })])
-    await change(admin, { registrationMode: 'closed' })
+    await change(admin, { registrationMode: 'closed', aiProviders: [{ id: 'custom', apiMode: 'chat' }] })
     const { filename } = await read<AdminBackupResult>(request('/admin/ops/backup', admin, {}))
     const restoredDir = join(dir, 'restore')
     mkdirSync(restoredDir)
@@ -703,9 +704,9 @@ describe('Node HTTP adapter', () => {
     const end = Promise.withResolvers<void>()
     const fetchImpl: typeof fetch = async () => new Response(new ReadableStream<Uint8Array>({
       async start(controller) {
-        controller.enqueue(Buffer.from('data: {"choices":[{"delta":{"content":"首段"}}]}\n\n'))
+        controller.enqueue(Buffer.from('data: {"type":"response.output_text.delta","delta":"首段"}\n\n'))
         await end.promise
-        controller.enqueue(Buffer.from('data: [DONE]\n\n'))
+        controller.enqueue(Buffer.from('data: {"type":"response.completed"}\n\n'))
         controller.close()
       }
     }))

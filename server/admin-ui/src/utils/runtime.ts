@@ -3,8 +3,9 @@ import {
   DEFAULT_AI_DAILY_TOKEN_QUOTA, DEFAULT_AI_DEFAULT_CREDIT_BALANCE, DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY,
   DEFAULT_AI_MAX_STEPS_PER_RUN, DEFAULT_AI_MODEL_CATALOG, DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY,
   DEFAULT_AI_OUTPUT_TOKEN_WEIGHT, DEFAULT_AI_PROVIDERS, OFFICIAL_MODEL_PRICING,
+  defaultModelCatalogForCurrency, providerApiMode,
   type AdminAiProviderConfig, type AdminAiProviderUpdate, type AdminRuntimeConfig,
-  type AdminUpdateRuntimeConfigInput, type AiBillingCurrency, type AiCloudModelOption,
+  type AdminUpdateRuntimeConfigInput, type AiApiMode, type AiBillingCurrency, type AiCloudModelOption,
   type AiCloudProviderId, type AiReasoningEffort
 } from '../../../../src/shared/contracts/sync'
 import { AdminError } from '../api/adminClient'
@@ -57,6 +58,7 @@ export interface ProviderDraft {
   label: string
   enabled: boolean
   baseUrl: string
+  apiMode: AiApiMode
   apiKeyConfigured: boolean
   apiKey: string
 }
@@ -86,6 +88,7 @@ function initialProviders(config: AdminRuntimeConfig): ProviderDraft[] {
         label: existing?.label ?? def.label,
         enabled: existing?.enabled ?? def.enabled,
         baseUrl: existing?.baseUrl ?? def.baseUrl,
+        apiMode: providerApiMode(def.id, existing?.apiMode),
         apiKeyConfigured: existing?.apiKeyConfigured ?? false,
         apiKey: ''
       }
@@ -97,6 +100,7 @@ function initialProviders(config: AdminRuntimeConfig): ProviderDraft[] {
     label: def.label,
     enabled: def.id === detected,
     baseUrl: def.id === detected ? config.aiUpstreamBaseUrl : def.baseUrl,
+    apiMode: providerApiMode(def.id, def.apiMode),
     apiKeyConfigured: def.id === detected ? config.aiUpstreamApiKeyConfigured : false,
     apiKey: ''
   }))
@@ -127,20 +131,35 @@ function initialModels(config: AdminRuntimeConfig): ModelDraft[] {
   if (config.aiModels?.length) {
     return config.aiModels.map(toModelDraft)
   }
-  return DEFAULT_AI_MODEL_CATALOG.map(toModelDraft)
+  return defaultModelCatalogForCurrency(config.aiBillingCurrency ?? DEFAULT_AI_BILLING_CURRENCY).map(toModelDraft)
 }
 
-export function applyOfficialPricing(models: ModelDraft[], currency: AiBillingCurrency): ModelDraft[] {
+const emptyPrices = { inputPrice: '', cacheHitPrice: '', outputPrice: '' }
+
+function officialPrices(modelId: string, currency: AiBillingCurrency) {
+  const rates = OFFICIAL_MODEL_PRICING[modelId.trim()]?.[currency]
+  if (!rates) return
+  return {
+    inputPrice: String(rates.inputPricePerMillion),
+    cacheHitPrice: String(rates.cacheHitPricePerMillion),
+    outputPrice: String(rates.outputPricePerMillion)
+  }
+}
+
+export function applyOfficialPricing(models: ModelDraft[], currency: AiBillingCurrency, provider?: AiCloudProviderId): ModelDraft[] {
   return models.map(model => {
-    const official = OFFICIAL_MODEL_PRICING[model.id]?.[currency]
-    if (!official) return model
-    return {
-      ...model,
-      inputPrice: String(official.inputPricePerMillion),
-      cacheHitPrice: String(official.cacheHitPricePerMillion),
-      outputPrice: String(official.outputPricePerMillion)
-    }
+    if (provider && model.provider !== provider) return model
+    const prices = officialPrices(model.id, currency)
+    return prices ? { ...model, ...prices } : model
   })
+}
+
+// Typing a model ID should behave like selecting it from the probe results, without erasing manual prices.
+export function changeModelId(model: ModelDraft, id: string, currency: AiBillingCurrency): ModelDraft {
+  const previous = officialPrices(model.id, currency) ?? emptyPrices
+  const automatic = model.inputPrice === previous.inputPrice && model.cacheHitPrice === previous.cacheHitPrice &&
+    model.outputPrice === previous.outputPrice
+  return automatic ? { ...model, id, ...(officialPrices(id, currency) ?? emptyPrices) } : { ...model, id }
 }
 
 export function isProviderReady(provider: ProviderDraft | undefined): boolean {
@@ -183,13 +202,9 @@ export function createBlankModel(
   currency: AiBillingCurrency = 'CNY'
 ): ModelDraft {
   const trimmed = modelId.trim()
-  const official = trimmed ? OFFICIAL_MODEL_PRICING[trimmed]?.[currency] : undefined
-  const levels: AiReasoningEffort[] = provider === 'deepseek'
-    ? ['none', 'low', 'high', 'max']
-    : ['none', 'low', 'medium', 'high']
-  const fallbackPrices = currency === 'USD'
-    ? { in: '1', cache: '0.05', out: '5' }
-    : { in: '2', cache: '0.04', out: '8' }
+  const preset = DEFAULT_AI_MODEL_CATALOG.find(model => model.id === trimmed)
+  const levels: AiReasoningEffort[] = preset?.reasoningLevels?.slice() ??
+    (provider === 'deepseek' ? ['none', 'low', 'high', 'max'] : ['none', 'low', 'medium', 'high'])
   return {
     id: trimmed,
     label: trimmed || '新模型',
@@ -197,13 +212,11 @@ export function createBlankModel(
     provider,
     enabled: true,
     isDefault: false,
-    inputPrice: official ? String(official.inputPricePerMillion) : fallbackPrices.in,
-    cacheHitPrice: official ? String(official.cacheHitPricePerMillion) : fallbackPrices.cache,
-    outputPrice: official ? String(official.outputPricePerMillion) : fallbackPrices.out,
+    ...(officialPrices(trimmed, currency) ?? emptyPrices),
     offPeakDiscount: provider === 'deepseek',
     supportsReasoning: true,
     reasoningLevels: levels,
-    defaultReasoningEffort: 'low'
+    defaultReasoningEffort: preset?.defaultReasoningEffort ?? 'low'
   }
 }
 
@@ -254,6 +267,7 @@ function validPrice(value: string): boolean {
 export function billingExample(draft: ProxyDraft, model?: ModelDraft) {
   if (billingError(draft)) return null
   const target = model ?? draft.models.find(m => m.enabled && m.isDefault) ?? draft.models.find(m => m.enabled)
+  if (target && ![target.inputPrice, target.cacheHitPrice, target.outputPrice].every(validPrice)) return null
   const inPrice = target ? Number(target.inputPrice) : Number(draft.aiInputPricePerMillionCny)
   const cachePrice = target ? Number(target.cacheHitPrice) : Number(draft.aiCacheHitPricePerMillion)
   const outPrice = target ? Number(target.outputPrice) : Number(draft.aiOutputPricePerMillionCny)
@@ -341,13 +355,15 @@ export function proxyPatch(config: AdminRuntimeConfig, draft: ProxyDraft) {
     const key = p.apiKey.trim()
     validateUrl(url, p.label)
     const orig = initial.providers.find(item => item.id === p.id)
-    const changed = !orig || orig.enabled !== p.enabled || orig.baseUrl !== url || Boolean(key)
+    const apiMode = providerApiMode(p.id, p.apiMode)
+    const changed = !orig || orig.enabled !== p.enabled || orig.baseUrl !== url || orig.apiMode !== apiMode || Boolean(key)
     if (changed) {
       providerUpdates.push({
         id: p.id,
         label: p.label,
         enabled: p.enabled,
         baseUrl: url,
+        apiMode,
         ...(key ? { apiKey: key } : {})
       })
     }

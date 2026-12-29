@@ -30,8 +30,18 @@ const tools: AiToolDefinition[] = [{
 }]
 const frame = (value: object) => 'data: ' + JSON.stringify(value) + '\r\n\r\n'
 const delta = (content: string) => frame({ choices: [{ delta: { content } }] })
+const responseText = (delta: string) => frame({ type: 'response.output_text.delta', delta })
+const responseCompleted = (usage?: object) => frame({ type: 'response.completed', response: { usage } })
 const done = 'data: [DONE]\r\n\r\n'
-const completion = (inputTokens = 4, outputTokens = 2) => new Response(delta('回答') +
+const fragmentedResponse = (payload: string) => new Response(new ReadableStream<Uint8Array>({
+  start(controller) {
+    for (const byte of Buffer.from(payload)) controller.enqueue(Uint8Array.of(byte))
+    controller.close()
+  }
+}))
+const completion = (inputTokens = 4, outputTokens = 2) => new Response(responseText('回答') +
+  responseCompleted({ input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: inputTokens + outputTokens }))
+const chatCompletion = (inputTokens = 4, outputTokens = 2) => new Response(delta('回答') +
   frame({ choices: [{ delta: {}, finish_reason: 'stop' }] }) +
   frame({ choices: [], usage: {
     prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens: inputTokens + outputTokens
@@ -90,11 +100,23 @@ const configure = (admin: AuthSessionResponse, patch: AdminUpdateRuntimeConfigIn
 const chat = (user: AuthSessionResponse, options: Partial<CloudAiStreamRequest> = {}) =>
   request('/ai/chat/stream', user, { messages: question, ...options })
 
+async function registerChatRelay() {
+  const admin = await register()
+  await configure(admin, { aiProviders: [{ id: 'custom', apiMode: 'chat' }] })
+  return admin
+}
+
 async function frames(response: Response | Promise<Response>): Promise<unknown[]> {
   const res = await response
   expect(res.status).toBe(200)
   expect(res.headers.get('content-type')).toContain('text/event-stream')
   return (await res.text()).trim().split('\n\n').map(line => JSON.parse(line.slice(6)) as unknown)
+}
+
+function diagnostic(call: unknown[] | undefined, source: 'upstream' | 'stream'): unknown {
+  expect(call?.[0]).toBe('[cloud-ai] ' + source + ' error')
+  expect(call?.[1]).toMatch(/^\{[^\r\n]*\}$/)
+  return JSON.parse(String(call?.[1])) as unknown
 }
 
 async function generate(user: AuthSessionResponse, options: Partial<CloudAiStreamRequest> = {}) {
@@ -104,6 +126,59 @@ async function generate(user: AuthSessionResponse, options: Partial<CloudAiStrea
 }
 
 describe('cloud.db v2 migration and configuration', () => {
+  it('defaults missing protocols to Responses, persists custom Chat across restarts and locks official providers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(completion()).mockResolvedValueOnce(chatCompletion()).mockResolvedValueOnce(completion())
+    const db = start({ fetchImpl })
+    const user = await register()
+    const settings = () => read<AdminRuntimeConfig>(request('/admin/config', user))
+    const modes = (config: AdminRuntimeConfig) => config.aiProviders?.map(p => [p.id, p.apiMode])
+    const defaults = [['deepseek', 'responses'], ['openai', 'responses'], ['custom', 'responses']]
+    expect(modes(await settings())).toEqual(defaults)
+    db.exec(`UPDATE runtime_config SET ai_providers_json = json_remove(
+      json_set(ai_providers_json, '$[0].apiMode', 'chat', '$[1].apiMode', 'chat'), '$[2].apiMode')`)
+    expect(modes(await settings())).toEqual(defaults)
+    await generate(user)
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://upstream.example/v1/responses')
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toMatchObject({ store: false })
+    expect((await request('/admin/config', user, { aiProviders: [{ id: 'custom', apiMode: 'invalid' }] }, 'PATCH')).status).toBe(400)
+    const saved = await configure(user, {
+      aiProviders: [{ id: 'deepseek', apiMode: 'chat' }, { id: 'openai', apiMode: 'chat' }, { id: 'custom', apiMode: 'chat' }]
+    })
+    expect(modes(saved)).toEqual([['deepseek', 'responses'], ['openai', 'responses'], ['custom', 'chat']])
+    await configure(user, { aiProviders: [{ id: 'custom', label: '兼容渠道' }] })
+    start({ fetchImpl })
+    expect(modes(await settings())).toEqual(modes(saved))
+    await generate(user)
+    expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://upstream.example/v1/chat/completions')
+    expect(new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).get('authorization')).toBe('Bearer private-key')
+    expect(modes(await configure(user, { aiProviders: [{ id: 'custom', apiMode: 'responses' }] }))).toEqual(defaults)
+    await generate(user)
+    expect(fetchImpl.mock.calls[2]?.[0]).toBe('https://upstream.example/v1/responses')
+  })
+
+  it('initializes and backfills the catalog using the stored currency without repricing saved models', async () => {
+    const db = start({ env: {
+      AI_BILLING_CURRENCY: 'USD', AI_UPSTREAM_BASE_URL: 'https://api.deepseek.com/v1', AI_UPSTREAM_MODEL: 'deepseek-flash'
+    } })
+    const user = await register()
+    const settings = () => read<AdminRuntimeConfig>(request('/admin/config', user))
+    const initial = await settings()
+    expect(initial).toMatchObject({
+      aiBillingCurrency: 'USD', aiInputPricePerMillionCny: 0.3, aiCacheHitPricePerMillion: 0.006, aiOutputPricePerMillionCny: 1.2
+    })
+    expect(initial.aiModels?.map(m => [m.id, m.inputPricePerMillion, m.cacheHitPricePerMillion, m.outputPricePerMillion])).toEqual([
+      ['deepseek-flash', 0.3, 0.006, 1.2], ['deepseek-v4-pro', 1.32, 0.044, 3.96],
+      ['gpt-6-luna', 0.1, 0.01, 0.5], ['gpt-6.1-terra', 1, 0.05, 5], ['gpt-6.2-sol', 2, 0.1, 10], ['gpt-6.3-astra', 8, 0.4, 40]
+    ])
+    db.exec("UPDATE runtime_config SET ai_models_json = '[]'")
+    start({ env: { AI_BILLING_CURRENCY: 'CNY' } })
+    expect((await settings()).aiModels).toEqual(initial.aiModels)
+    await configure(user, { aiModels: initial.aiModels?.map(m => m.id === 'gpt-6.3-astra' ? { ...m, outputPricePerMillion: 37 } : m) })
+    start()
+    expect((await settings()).aiModels?.find(m => m.id === 'gpt-6.3-astra')?.outputPricePerMillion).toBe(37)
+  })
+
   it('upgrades populated v1 tables, preserves accounts, secrets, counts and sync data, and restarts idempotently', async () => {
     const db = start()
     const admin = await register()
@@ -227,25 +302,264 @@ describe('cloud.db v2 migration and configuration', () => {
   })
 })
 
-describe('OpenAI-compatible stream and metering', () => {
-  it.each(['https://api.openai.com/v1', 'https://relay.example/v1'])(
-    'budgets for gpt-6.3-astra reasoning at %s and meters a null-choices usage trailer', async baseUrl => {
-      const model = 'gpt-6.3-astra'
-      const fetchImpl = vi.fn<typeof fetch>(async () => new Response(delta('回答') +
-        frame({ choices: null, usage: { prompt_tokens: 13, completion_tokens: 51 } }) + done))
-      start({ fetchImpl, env: { AI_UPSTREAM_BASE_URL: baseUrl, AI_UPSTREAM_MODEL: model } })
-      const user = await register()
-      const result = await generate(user, { model, reasoningEffort: 'high', temperature: 0.4 })
-      expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
-        model, messages: question, stream: true, stream_options: { include_usage: true },
-        max_completion_tokens: 16_384, reasoning_effort: 'high'
+describe('Responses API', () => {
+  it.each([
+    ['https://relay.example/v1', 'vendor/DeepSeek-V4-Pro', 'max', 'max'],
+    ['https://deepseek.relay.example/v1', 'private-alias', 'medium', 'high']
+  ] as const)('recognizes DeepSeek through a custom relay by URL or model (%s, %s)', async (baseUrl, model, reasoningEffort, effort) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+      frame({ type: 'response.reasoning_text.delta', delta: '继续检索' }) + responseText('回答') + responseCompleted()
+    ))
+    start({ fetchImpl, env: { AI_UPSTREAM_BASE_URL: baseUrl, AI_UPSTREAM_MODEL: model } })
+    const user = await register()
+    const events = await frames(chat(user, { reasoningEffort, model, temperature: 0.6, messages: [
+      { role: 'user', content: '查找' },
+      { role: 'assistant', content: '已找到', reasoning_content: '已有推理' },
+      { role: 'user', content: '继续' }
+    ] }))
+    expect(events.slice(0, 2)).toEqual([{ reasoningDelta: '继续检索' }, { delta: '回答' }])
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(baseUrl + '/responses')
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+      model, stream: true, max_output_tokens: 16_384, reasoning: { effort },
+      input: [
+        { type: 'message', role: 'user', content: '查找' },
+        { type: 'reasoning', content: [{ type: 'reasoning_text', text: '已有推理' }] },
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '已找到' }] },
+        { type: 'message', role: 'user', content: '继续' }
+      ]
+    })
+  })
+
+  it('streams gpt-6.3-astra reasoning and interleaved tools with dense indexes and settles all three USD rates', async () => {
+    const model = 'gpt-6.3-astra'
+    const payload = ': ping\r\n\r\n' + frame({ type: 'response.created' }) +
+      frame({ type: 'response.in_progress' }) +
+      frame({ type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning' } }) +
+      frame({ type: 'response.reasoning_summary_text.delta', delta: '先搜索' }) +
+      frame({ type: 'response.output_item.added', output_index: 1, item: { type: 'message' } }) +
+      frame({ type: 'response.content_part.added' }) +
+      'event: response.output_text.delta\r\n' + responseText('查询🌙') +
+      frame({ type: 'response.output_text.done', text: '查询🌙' }) +
+      frame({ type: 'response.output_item.added', output_index: 2, item: {
+        type: 'function_call', id: 'fc-1', call_id: 'call-1', name: 'search', arguments: '{"term":'
+      } }) +
+      frame({ type: 'response.output_item.added', output_index: 4, item: {
+        type: 'function_call', id: 'fc-2', call_id: 'call-2', name: 'search', arguments: ''
+      } }) +
+      frame({ type: 'response.function_call_arguments.delta', output_index: 4, delta: '{"term":"乙"}' }) +
+      frame({ type: 'response.function_call_arguments.delta', item_id: 'fc-1', delta: '"甲"}' }) +
+      frame({ type: 'response.function_call_arguments.done', item_id: 'fc-1', arguments: '{"term":"甲"}' }) +
+      frame({ type: 'response.output_item.done', item: { type: 'function_call', id: 'fc-2' } }) +
+      responseCompleted({
+        input_tokens: 10_000, input_tokens_details: { cached_tokens: 6_000 }, output_tokens: 2_000, total_tokens: 12_000
       })
-      expect(result.usage).toMatchObject({ inputTokens: 13, outputTokens: 51, billedTokens: 64, estimated: false })
+    const fetchImpl = vi.fn<typeof fetch>(async () => fragmentedResponse(payload))
+    const db = start({ fetchImpl, env: {
+      AI_UPSTREAM_BASE_URL: 'https://api.openai.com/v1///', AI_UPSTREAM_MODEL: model,
+      AI_BILLING_CURRENCY: 'USD'
+    } })
+    const user = await register()
+    const events = await frames(chat(user, {
+      model, tools, tool_choice: 'auto', reasoningEffort: 'high', temperature: 0.4, runId: 'astra-run', stepIndex: 0
+    }))
+    const [url, init] = fetchImpl.mock.calls[0]!
+    expect(url).toBe('https://api.openai.com/v1/responses')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model, stream: true, store: false, max_output_tokens: 16_384, reasoning: { effort: 'high' },
+      input: [{ type: 'message', role: 'user', content: '你好' }],
+      tools: [{ type: 'function', name: 'search', description: '搜索', parameters: tools[0]!.function.parameters }],
+      tool_choice: 'auto'
+    })
+    // (4,000 uncached × 8 + 6,000 cached × 0.4 + 2,000 output × 40) / 1,000,000
+    const current = await quota(user)
+    expect(current).toMatchObject({
+      currency: 'USD', creditBalance: 4.8856, creditSpentToday: 0.1144, creditSpentTotal: 0.1144,
+      cachedInputTokensToday: 6_000, usedTokensToday: 12_000, usedToday: 1
+    })
+    expect(events).toEqual([
+      { reasoningDelta: '先搜索' }, { delta: '查询🌙' },
+      { toolCallDelta: { index: 0, id: 'call-1', name: 'search', argumentsDelta: '{"term":' } },
+      { toolCallDelta: { index: 1, id: 'call-2', name: 'search' } },
+      { toolCallDelta: { index: 1, argumentsDelta: '{"term":"乙"}' } },
+      { toolCallDelta: { index: 0, argumentsDelta: '"甲"}' } },
+      { done: true, finishReason: 'tool_calls', quota: current, usage: {
+        inputTokens: 10_000, cachedInputTokens: 6_000, outputTokens: 2_000, totalTokens: 12_000,
+        billedTokens: 12_000, cost: 0.1144, currency: 'USD', estimated: false
+      } }
+    ])
+    expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toMatchObject([{
+      model, run_id: 'astra-run', cached_input_tokens: 6_000, estimated_cost_cny: 0.1144, estimated: 0
+    }])
+  })
+
+  it('converts gpt-6-luna multimodal history, assistant text, tool calls and results in order', async () => {
+    const model = 'gpt-6-luna'
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(responseText('结果') + responseCompleted() + done))
+    start({ fetchImpl, env: { AI_UPSTREAM_BASE_URL: 'https://api.openai.com/v1', AI_UPSTREAM_MODEL: model } })
+    const user = await register()
+    const result = await generate(user, {
+      model, tools, tool_choice: { type: 'function', function: { name: 'search' } },
+      reasoningEffort: 'high', temperature: 0.5, messages: [
+        { role: 'system', content: '查找资料' },
+        { role: 'user', content: [{ type: 'text', text: '图' }, { type: 'image_url', image_url: { url: image, detail: 'high' } }] },
+        { role: 'system', content: '注明出处' },
+        { role: 'assistant', content: '检索中', reasoning_content: 'private', tool_calls: [
+          { id: 'a', type: 'function', function: { name: 'search', arguments: '{"term":"甲"}' } },
+          { id: 'b', type: 'function', function: { name: 'search', arguments: '{"term":"乙"}' } }
+        ] },
+        { role: 'tool', tool_call_id: 'a', name: 'search', content: '甲结果' },
+        { role: 'tool', tool_call_id: 'b', content: '乙结果' },
+        { role: 'assistant', content: null, tool_calls: [
+          { id: 'c', type: 'function', function: { name: 'search', arguments: '{}' } }
+        ] },
+        { role: 'tool', tool_call_id: 'c', content: '补充' },
+        { role: 'user', content: '总结' }
+      ]
+    })
+    expect(result).toMatchObject({ finishReason: 'stop', usage: { estimated: true } })
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://api.openai.com/v1/responses')
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+      model, stream: true, store: false, max_output_tokens: 16_384, reasoning: { effort: 'high' },
+      instructions: '查找资料\n\n注明出处',
+      input: [
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: '图' }, { type: 'input_image', image_url: image }] },
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '检索中' }] },
+        { type: 'function_call', call_id: 'a', name: 'search', arguments: '{"term":"甲"}' },
+        { type: 'function_call', call_id: 'b', name: 'search', arguments: '{"term":"乙"}' },
+        { type: 'function_call_output', call_id: 'a', output: '甲结果' },
+        { type: 'function_call_output', call_id: 'b', output: '乙结果' },
+        { type: 'function_call', call_id: 'c', name: 'search', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'c', output: '补充' },
+        { type: 'message', role: 'user', content: '总结' }
+      ],
+      tools: [{ type: 'function', name: 'search', description: '搜索', parameters: tools[0]!.function.parameters }],
+      tool_choice: { type: 'function', name: 'search' }
+    })
+  })
+
+  it('respects reasoning capabilities, tool choices and explicit budgets across Responses providers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(responseText('结果') + responseCompleted()))
+    start({ fetchImpl })
+    const admin = await register()
+    const endpoints = { openai: 'https://relay.example/v1', custom: 'https://API.OPENAI.COM/v1' }
+    const cases = [
+      ['openai', 'alias', undefined, 'none', { temperature: 0.5 }],
+      ['custom', 'alias-low', 'low', 'required', { reasoning: { effort: 'low' } }],
+      ['openai', 'alias-disabled', 'high', 'auto', { temperature: 0.5 }],
+      ['openai', 'alias-limited', 'none', 'auto', { temperature: 0.5 }],
+      ['openai', 'alias-none', 'none', 'auto', { temperature: 0.5, reasoning: { effort: 'none' } }],
+      ['openai', 'gpt-6-luna', 'none', 'auto', { reasoning: { effort: 'none' } }],
+      ['openai', 'gpt-6.3-astra', 'none', 'auto', {}],
+      ['openai', 'GPT-6.2-sol', 'none', 'auto', {}],
+      ['custom', 'gpt-5-mini', undefined, 'auto', {}],
+      ['openai', 'o1', 'none', 'auto', {}],
+      ['custom', 'O3-mini', 'max', 'auto', { reasoning: { effort: 'high' } }],
+      ['openai', 'o4.preview', undefined, 'auto', {}]
+    ] as const
+    await configure(admin, {
+      aiProviders: [
+        { id: 'openai', enabled: true, baseUrl: endpoints.openai, apiKey: 'private-key' },
+        { id: 'custom', enabled: true, baseUrl: endpoints.custom, apiKey: 'private-key' }
+      ],
+      aiModels: cases.map(([provider, id]) => ({
+        id, label: id, provider, enabled: true,
+        inputPricePerMillion: 1, cacheHitPricePerMillion: 0, outputPricePerMillion: 1,
+        supportsReasoning: id !== 'alias-disabled', reasoningLevels: id === 'alias-limited' ? ['high'] : ['none', 'high']
+      }))
+    })
+    for (const [provider, model, reasoningEffort, tool_choice, expected] of cases) {
+      await generate(admin, {
+        model, reasoningEffort, maxTokens: 512, temperature: 0.5, tool_choice,
+        tools: [{ type: 'function', function: { name: 'list', description: '', parameters: {} } }]
+      })
+      const [url, init] = fetchImpl.mock.calls.at(-1)!
+      expect(url).toBe(endpoints[provider] + '/responses')
+      expect(JSON.parse(String(init?.body)), model).toEqual({
+        model, stream: true, store: false, max_output_tokens: 512, input: [{ type: 'message', role: 'user', content: '你好' }],
+        tools: [{ type: 'function', name: 'list', parameters: {} }], tool_choice, ...expected
+      })
     }
-  )
+  })
+
+  it('recovers missing tool headers, prioritizes item IDs, and treats an incomplete tool turn as length', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+      responseText('') + frame({ type: 'response.reasoning_summary_text.delta', delta: '' }) +
+      frame({ type: 'response.function_call_arguments.delta', output_index: 1, delta: '' }) +
+      frame({ type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', id: 'fc', name: 'search' } }) +
+      frame({ type: 'response.function_call_arguments.delta', item_id: 'other', output_index: 5, delta: '{' }) +
+      frame({ type: 'response.function_call_arguments.delta', item_id: 'fc', output_index: 5, delta: '{}' }) +
+      frame({ type: 'response.function_call_arguments.delta', output_index: 5, delta: '}' }) +
+      frame({ type: 'response.incomplete', response: { usage: { input_tokens: 12, output_tokens: 64 } } }).trim()
+    ))
+    start({ fetchImpl, env: { AI_UPSTREAM_BASE_URL: 'https://api.openai.com/v1' } })
+    expect(await frames(chat(await register(), { tools, maxTokens: 64 }))).toEqual([
+      { toolCallDelta: { index: 0, id: 'fc', name: 'search' } },
+      { toolCallDelta: { index: 1, argumentsDelta: '{' } },
+      { toolCallDelta: { index: 0, argumentsDelta: '{}' } },
+      { toolCallDelta: { index: 1, argumentsDelta: '}' } },
+      expect.objectContaining({ done: true, finishReason: 'length', usage: expect.objectContaining({
+        inputTokens: 12, outputTokens: 64, estimated: false
+      }) })
+    ])
+  })
+
+  it('meters usage without visible text and discards unsafe counters independently', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(frame({ type: 'response.incomplete', response: { usage: {
+        input_tokens: 32, input_tokens_details: { cached_tokens: 8 }, output_tokens: 0, total_tokens: 32
+      } } })))
+      .mockResolvedValueOnce(new Response(responseText('回答') + responseCompleted({
+        input_tokens: 21, input_tokens_details: { cached_tokens: -1 }, output_tokens: 2 ** 32, total_tokens: 1.5
+      })))
+    start({ fetchImpl, env: { AI_UPSTREAM_BASE_URL: 'https://api.openai.com/v1' } })
+    const user = await register()
+    expect(await generate(user)).toMatchObject({
+      finishReason: 'length', usage: { inputTokens: 32, cachedInputTokens: 8, outputTokens: 0, totalTokens: 32, estimated: false }
+    })
+    expect(await generate(user)).toMatchObject({
+      finishReason: 'stop', usage: { inputTokens: 21, cachedInputTokens: 0, outputTokens: 3, totalTokens: 24, estimated: true }
+    })
+  })
+
+  it('refunds failed Responses, redacts errors and bills partial text only once on premature EOF', async () => {
+    using log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(frame({ type: 'response.failed', response: { error: { message: 'private-key' } } }) + done))
+      .mockResolvedValueOnce(new Response(frame({ type: 'error', message: 'private-key' }) + done))
+      .mockResolvedValueOnce(new Response(responseText('回答')))
+    const db = start({ fetchImpl, env: { AI_UPSTREAM_BASE_URL: 'https://api.openai.com/v1' } })
+    const user = await register()
+    const failure = { error: 'AI 响应中断，请稍后重试' }
+    expect(await frames(chat(user))).toEqual([failure])
+    expect(await frames(chat(user))).toEqual([failure])
+    expect(await quota(user)).toMatchObject({ usedToday: 0, creditSpentTotal: 0 })
+    expect(await frames(chat(user))).toEqual([{ delta: '回答' }, failure])
+    expect(db.prepare('SELECT estimated, output_tokens FROM ai_usage_ledger').all()).toEqual([{ estimated: 1, output_tokens: 3 }])
+    expect(log).toHaveBeenCalledTimes(3)
+    for (const call of log.mock.calls) {
+      expect(diagnostic(call, 'stream')).toEqual({ provider: 'openai', model: 'cloud-model', httpStatus: 200, type: 'stream_error' })
+    }
+  })
+})
+
+describe('Custom relay Chat Completions and metering', () => {
+  it('opts a relay into Chat Completions for gpt-6.3-astra and meters a null-choices usage trailer', async () => {
+    const model = 'gpt-6.3-astra'
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(delta('回答') +
+      frame({ choices: null, usage: { prompt_tokens: 13, completion_tokens: 51 } }) + done))
+    start({ fetchImpl, env: { AI_UPSTREAM_BASE_URL: 'https://relay.example/v1', AI_UPSTREAM_MODEL: model } })
+    const user = await registerChatRelay()
+    const result = await generate(user, { model, tools, reasoningEffort: 'high', temperature: 0.4 })
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://relay.example/v1/chat/completions')
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+      model, messages: question, tools, stream: true, stream_options: { include_usage: true },
+      max_completion_tokens: 16_384, reasoning_effort: 'high'
+    })
+    expect(result.usage).toMatchObject({ inputTokens: 13, outputTokens: 51, billedTokens: 64, estimated: false })
+  })
 
   it('respects model boundaries, forced reasoning and explicit token budgets on a relay', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+    const fetchImpl = vi.fn<typeof fetch>(async () => chatCompletion())
     start({ fetchImpl })
     const admin = await register()
     const cases = [
@@ -258,14 +572,10 @@ describe('OpenAI-compatible stream and metering', () => {
       ['custom', 'o4.preview', undefined, { max_completion_tokens: 512 }],
       ['custom', 'gpt-60', 'none', { max_tokens: 512, temperature: 0.5 }],
       ['custom', 'o10', undefined, { max_tokens: 512, temperature: 0.5 }],
-      ['openai', 'alias', undefined, { max_completion_tokens: 512, temperature: 0.5 }],
-      ['deepseek', 'gpt-5-alias', 'medium', { max_tokens: 512, thinking: { type: 'enabled' }, reasoning_effort: 'high' }]
+      ['custom', 'deepseek-flash', 'medium', { max_tokens: 512, thinking: { type: 'enabled' }, reasoning_effort: 'high' }]
     ] as const
     await configure(admin, {
-      aiProviders: [
-        { id: 'openai', enabled: true, baseUrl: 'https://relay.example/v1', apiKey: 'private-key' },
-        { id: 'deepseek', enabled: true, baseUrl: 'https://relay.example/v1', apiKey: 'private-key' }
-      ],
+      aiProviders: [{ id: 'custom', apiMode: 'chat' }],
       aiModels: cases.map(([provider, id]) => ({
         id, label: id, provider, enabled: true,
         inputPricePerMillion: 1, cacheHitPricePerMillion: 0, outputPricePerMillion: 1,
@@ -289,17 +599,12 @@ describe('OpenAI-compatible stream and metering', () => {
         { index: 1, function: { arguments: '{"term":"乙"}' } }, { index: 0, function: { arguments: '"甲"}' } }
       ] }, finish_reason: 'tool_calls' }] }) +
       frame({ choices: [], usage: { prompt_tokens: 1001, completion_tokens: 101, total_tokens: 1102 } }) + done
-    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const byte of Buffer.from(payload)) controller.enqueue(Uint8Array.of(byte))
-        controller.close()
-      }
-    })))
+    const fetchImpl = vi.fn<typeof fetch>(async () => fragmentedResponse(payload))
     const db = start({ fetchImpl, env: {
       AI_DEFAULT_DAILY_TOKEN_QUOTA: '2000', AI_OUTPUT_TOKEN_WEIGHT: '2.5', AI_MAX_STEPS_PER_RUN: '4',
       AI_INPUT_PRICE_PER_MILLION_CNY: '2.25', AI_OUTPUT_PRICE_PER_MILLION_CNY: '8.5'
     } })
-    const user = await register()
+    const user = await registerChatRelay()
     const messages: CloudAiMessage[] = [
       { role: 'system', content: '使用工具' },
       { role: 'user', content: [{ type: 'text', text: '图' }, { type: 'image_url', image_url: { url: image, detail: 'high' } }] },
@@ -362,7 +667,7 @@ describe('OpenAI-compatible stream and metering', () => {
       .mockResolvedValueOnce(new Response(toolOutput('{"term":', 'search') + toolOutput('"中"}') +
         frame({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }).trim()))
     const db = start({ fetchImpl })
-    const user = await register()
+    const user = await registerChatRelay()
     const text = await generate(user, { messages, tools, tool_choice: 'auto', maxTokens: 300 })
     expect(text.usage).toEqual({
       inputTokens: expected, cachedInputTokens: 0, outputTokens: 5, totalTokens: expected + 5,
@@ -386,7 +691,7 @@ describe('OpenAI-compatible stream and metering', () => {
       fetchImpl.mockResolvedValueOnce(new Response(delta('回答') + frame({ choices: [], usage }) + done))
     }
     start({ fetchImpl })
-    const user = await register()
+    const user = await registerChatRelay()
     expect((await generate(user)).usage).toEqual({
       inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0,
       billedTokens: 1, cost: 0, currency: 'CNY', estimated: false
@@ -429,7 +734,7 @@ describe('OpenAI-compatible stream and metering', () => {
       .mockResolvedValueOnce(new Response(frame({ choices: [{ delta: { content: '你好' } }], usage: { input_tokens: 20 } }) +
         frame({ choices: [], usage: { output_tokens: 30, total_tokens: 50 } })))
     start({ fetchImpl })
-    const user = await register()
+    const user = await registerChatRelay()
     expect(await generate(user)).toMatchObject({
       finishReason: 'length', usage: { inputTokens: 90, outputTokens: 10, billedTokens: 100, estimated: false }
     })
@@ -476,7 +781,7 @@ describe('Atomic quota and run accounting', () => {
         cache_read_input_tokens: 12_000
       } }) + done))
     const db = start({ fetchImpl })
-    const admin = await register()
+    const admin = await registerChatRelay()
     const user = await register('cache@example.com')
     // Default CNY prices: input 2, cache-hit 0.04, output 8 -> (4K*2 + 6K*0.04 + 2K*8)/1e6 = 0.02424
     const first = await generate(user)
@@ -516,21 +821,21 @@ describe('Atomic quota and run accounting', () => {
 
   it('routes multi-provider curated models with per-model pricing, DeepSeek off-peak discount, and reasoning effort + trace', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-      // 1. DeepSeek Flash (peak hour) with reasoningEffort: 'high' + reasoning_content stream
+      // 1. DeepSeek Flash (peak hour) with reasoningEffort: 'high' + reasoning_text stream
       .mockResolvedValueOnce(new Response(
-        frame({ choices: [{ delta: { reasoning_content: '先分析知识库结构' } }] }) +
-        delta('Flash 结论') +
-        frame({ choices: [], usage: { prompt_tokens: 10_000, completion_tokens: 2_000, prompt_cache_hit_tokens: 5_000 } }) + done
+        frame({ type: 'response.reasoning_text.delta', delta: '先分析知识库结构' }) +
+        responseText('Flash 结论') +
+        responseCompleted({ input_tokens: 10_000, output_tokens: 2_000, input_tokens_details: { cached_tokens: 5_000 } })
       ))
       // 2. DeepSeek V4 Pro (off-peak 50% discount) with reasoningEffort: 'none'
       .mockResolvedValueOnce(new Response(
-        delta('Pro 结论') +
-        frame({ choices: [], usage: { prompt_tokens: 10_000, completion_tokens: 2_000, prompt_cache_hit_tokens: 5_000 } }) + done
+        responseText('Pro 结论') +
+        responseCompleted({ input_tokens: 10_000, output_tokens: 2_000, input_tokens_details: { cached_tokens: 5_000 } })
       ))
       // 3. OpenAI GPT-6.1 Terra (no off-peak discount) with reasoningEffort: 'medium'
       .mockResolvedValueOnce(new Response(
-        delta('OpenAI 结论') +
-        frame({ choices: [], usage: { prompt_tokens: 10_000, completion_tokens: 2_000, prompt_tokens_details: { cached_tokens: 5_000 } } }) + done
+        responseText('OpenAI 结论') +
+        responseCompleted({ input_tokens: 10_000, output_tokens: 2_000, input_tokens_details: { cached_tokens: 5_000 } })
       ))
     // Monday 2026-12-28 11:59 Beijing time (03:59 UTC) -> DeepSeek PEAK hour
     time = Date.parse('2026-12-28T03:59:00Z')
@@ -539,8 +844,8 @@ describe('Atomic quota and run accounting', () => {
     const user = await register('multi@example.com')
     await configure(admin, {
       aiProviders: [
-        { id: 'deepseek', enabled: true, baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-ds-live' },
-        { id: 'openai', enabled: true, baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-oai-live' },
+        { id: 'deepseek', enabled: true, apiMode: 'chat', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-ds-live' },
+        { id: 'openai', enabled: true, apiMode: 'chat', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-oai-live' },
         { id: 'custom', enabled: false, baseUrl: '' }
       ],
       aiModels: [
@@ -582,15 +887,18 @@ describe('Atomic quota and run accounting', () => {
     }))
     expect(dsFrames[0]).toEqual({ reasoningDelta: '先分析知识库结构' })
     expect(dsFrames.at(-1)).toMatchObject({ done: true, usage: { cost: 0.0262 } })
-    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://api.deepseek.com/v1/chat/completions')
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://api.deepseek.com/v1/responses')
     expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get('authorization')).toBe('Bearer sk-ds-live')
     const dsBody = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))
-    expect(dsBody.max_tokens).toBe(4096)
-    expect(dsBody).not.toHaveProperty('max_completion_tokens')
-    expect(dsBody.thinking).toEqual({ type: 'enabled' })
-    expect(dsBody.reasoning_effort).toBe('high')
-    expect(dsBody.temperature).toBeUndefined()
-    expect(dsBody.messages[1].reasoning_content).toBe('上一步思考')
+    expect(dsBody).toEqual({
+      model: 'deepseek-flash', stream: true, max_output_tokens: 16_384, reasoning: { effort: 'high' },
+      input: [
+        { type: 'message', role: 'user', content: '查文档' },
+        { type: 'reasoning', content: [{ type: 'reasoning_text', text: '上一步思考' }] },
+        { type: 'function_call', call_id: 'c1', name: 'search', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'c1', output: 'ok' }
+      ]
+    })
 
     // 2. Move clock 2 minutes to 12:01 Beijing time (04:01 UTC) -> DeepSeek OFF-PEAK (50% off!)
     // Pro full: (5K*9 + 5K*0.3 + 2K*27)/1e6 = 0.1005 -> 50% off = 0.05025
@@ -598,17 +906,21 @@ describe('Atomic quota and run accounting', () => {
     const proRes = await generate(user, { model: 'deepseek-v4-pro', reasoningEffort: 'none', temperature: 0.5 })
     expect(proRes.usage.cost).toBe(0.05025)
     const proBody = JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body))
-    expect(proBody.thinking).toEqual({ type: 'disabled' })
+    expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://api.deepseek.com/v1/responses')
+    expect(proBody.reasoning).toEqual({ effort: 'none' })
+    expect(proBody).not.toHaveProperty('store')
     expect(proBody.temperature).toBe(0.5)
 
     // 3. OpenAI GPT-6.1 Terra (off-peak flag false -> full price: (5K*7.2 + 5K*0.36 + 2K*36)/1e6 = 0.1098)
     const oaiRes = await generate(user, { model: 'gpt-6.1-terra', reasoningEffort: 'medium', temperature: 0.4 })
     expect(oaiRes.usage.cost).toBe(0.1098)
-    expect(fetchImpl.mock.calls[2]?.[0]).toBe('https://api.openai.com/v1/chat/completions')
+    expect(fetchImpl.mock.calls[2]?.[0]).toBe('https://api.openai.com/v1/responses')
     expect(new Headers(fetchImpl.mock.calls[2]?.[1]?.headers).get('authorization')).toBe('Bearer sk-oai-live')
     const oaiBody = JSON.parse(String(fetchImpl.mock.calls[2]?.[1]?.body))
-    expect(oaiBody.reasoning_effort).toBe('medium')
-    expect(oaiBody.temperature).toBeUndefined()
+    expect(oaiBody).toEqual({
+      model: 'gpt-6.1-terra', stream: true, store: false, max_output_tokens: 16_384,
+      input: [{ type: 'message', role: 'user', content: '你好' }], reasoning: { effort: 'medium' }
+    })
   })
 
   it('spends the daily allowance before bonus in unpriced token mode, clamps overflow, and meters unlimited calls without touching bonus', async () => {
@@ -766,6 +1078,8 @@ describe('Stream failure and cancellation', () => {
     const cases = [
       [400, { code: 'unsupported_parameter', type: 'invalid_request_error', param: 'max_tokens' },
         'AI 上游不支持当前模型参数（400），请调整推理等级或检查模型配置'],
+      ...['reasoning', 'max_output_tokens', 'input', 'instructions'].map(param =>
+        [400, { code: 'unsupported_parameter', param }, 'AI 上游不支持当前模型参数（400），请调整推理等级或检查模型配置'] as const),
       [400, { code: 'model_not_found' }, 'AI 上游未找到该模型（400），请检查模型 ID 是否正确'],
       [400, { message: 'Maximum context length exceeded' }, '发送内容超过模型上下文上限（400），请缩短对话后重试'],
       [422, { message: 'Unsupported value for temperature' },
@@ -784,20 +1098,18 @@ describe('Stream failure and cancellation', () => {
       }
       fetchImpl.mockResolvedValueOnce(Response.json({ error }, { status }))
       await checkFailure(expected)
-      expect(log).toHaveBeenLastCalledWith('[cloud-ai] upstream error', expect.objectContaining({
-        provider: 'custom', model: 'cloud-model', httpStatus: status
-      }))
+      expect(diagnostic(log.mock.calls.at(-1), 'upstream')).toEqual({
+        provider: 'custom', model: 'cloud-model', httpStatus: status,
+        code: 'code' in fields ? fields.code : null, type: 'type' in fields ? fields.type : null,
+        param: 'param' in fields ? fields.param : null
+      })
     }
     fetchImpl.mockRejectedValueOnce(new DOMException(secret, 'TimeoutError'))
     await checkFailure('无法连接 AI 上游服务，请检查服务器网络与 API 地址')
-    expect(log.mock.calls[0]?.[1]).toEqual({
-      provider: 'custom', model: 'cloud-model', httpStatus: 400,
-      code: 'unsupported_parameter', type: 'invalid_request_error', param: 'max_tokens'
-    })
     expect(log).toHaveBeenCalledTimes(cases.length + 1)
-    expect(log).toHaveBeenLastCalledWith('[cloud-ai] upstream error', expect.objectContaining({
+    expect(diagnostic(log.mock.calls.at(-1), 'upstream')).toMatchObject({
       httpStatus: null, type: 'timeout'
-    }))
+    })
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-key|sk-upstream-secret|private_prompt_text|Authorization|Bearer/)
     expect(db.prepare('SELECT * FROM ai_usage_ledger').all()).toEqual([])
   })
@@ -856,7 +1168,7 @@ describe('Stream failure and cancellation', () => {
 
   it('refunds connection failures, empty streams and malformed frames without leaking secrets or erasing prior steps', async () => {
     using log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const fetchImpl = vi.fn<typeof fetch>(async () => completion())
+    const fetchImpl = vi.fn<typeof fetch>(async () => chatCompletion())
       .mockRejectedValueOnce(new Error('private-key'))
       .mockResolvedValueOnce(new Response('private-key', { status: 401 }))
       .mockResolvedValueOnce(new Response(null))
@@ -864,7 +1176,7 @@ describe('Stream failure and cancellation', () => {
       .mockResolvedValueOnce(new Response(frame({ choices: [{ delta: { role: 'assistant' } }] }) + 'data: {private-key\n\n'))
       .mockResolvedValueOnce(new Response(frame({ error: { message: 'private-key' } })))
     const db = start({ fetchImpl, env: { AI_DEFAULT_DAILY_QUOTA: '1', AI_MAX_STEPS_PER_RUN: '2' } })
-    const user = await register()
+    const user = await registerChatRelay()
     const run = { runId: 'retry' }
     for (let i = 0; i < 3; i++) {
       expect(await read(chat(user, run), 502)).toMatchObject({ error: expect.not.stringContaining('private-key') })
@@ -873,7 +1185,7 @@ describe('Stream failure and cancellation', () => {
       expect(await frames(chat(user, run))).toEqual([{ error: 'AI 响应中断，请稍后重试' }])
     }
     expect(log.mock.calls.filter(([tag]) => tag === '[cloud-ai] stream error')).toHaveLength(3)
-    expect(log).toHaveBeenCalledWith('[cloud-ai] stream error', {
+    expect(diagnostic(log.mock.calls.at(-2), 'stream')).toEqual({
       provider: 'custom', model: 'cloud-model', httpStatus: 200, type: 'invalid_json'
     })
     expect(JSON.stringify(log.mock.calls)).not.toContain('private-key')
@@ -919,7 +1231,7 @@ describe('Stream failure and cancellation', () => {
         cancel() { cancelled.resolve() }
       })))
     const db = start({ fetchImpl })
-    const user = await register()
+    const user = await registerChatRelay()
     expect(await frames(chat(user, { tools }))).toEqual([
       { toolCallDelta: { index: 0, id: 'call', name: 'search' } }, { error: 'AI 响应中断，请稍后重试' }
     ])

@@ -46,9 +46,9 @@ function sseResponse(chunks: string[]) {
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       for (const delta of chunks) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`))
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'response.output_text.delta', delta })}\n\n`))
       }
-      controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+      controller.enqueue(encoder.encode('data: {"type":"response.completed"}\n\n'))
       controller.close()
     }
   })
@@ -60,11 +60,11 @@ describe('v1.3 full 5-track live loopback integration (Server + Admin + Client S
     const root = mkdtempSync(join(tmpdir(), 'hjm-v13-int-'))
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))
 
-    let aiCallCount = 0
-    const mockUpstreamFetch: typeof fetch = async (_url, init) => {
-      aiCallCount += 1
-      const parsed = JSON.parse(String(init?.body ?? '{}')) as { messages?: Array<{ content: string }> }
-      const prompt = parsed.messages?.map(m => m.content).join('\n') ?? ''
+    const aiCalls: string[] = []
+    const mockUpstreamFetch: typeof fetch = async (url, init) => {
+      aiCalls.push(String(url))
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { instructions?: string; input: Array<{ content?: string }> }
+      const prompt = [parsed.instructions, ...parsed.input.map(m => m.content)].join('\n')
       if (prompt.includes('suggestedTags')) {
         return sseResponse([JSON.stringify({
           summary: '关于跨机云同步的架构笔记。',
@@ -197,7 +197,7 @@ describe('v1.3 full 5-track live loopback integration (Server + Admin + Client S
     const doneEvent = aiEvents.find(e => e.requestId === 'int_ask_1' && e.type === 'done')
     expect(doneEvent && doneEvent.type === 'done' ? doneEvent.fullText : '').toContain('[1]')
     expect(doneEvent && doneEvent.type === 'done' ? doneEvent.quota?.usedToday : 0).toBe(1)
-    expect(aiCallCount).toBe(1)
+    expect(aiCalls).toEqual(['https://mock-upstream.example/v1/responses'])
 
     // 5. Track 2 AdminClient authenticates against Track 1 and governs users, config, and online backup
     const adminFetch: typeof fetch = (input, init) => {

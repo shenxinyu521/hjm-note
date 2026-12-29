@@ -1,9 +1,10 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  DEFAULT_AI_MODEL_CATALOG, DEFAULT_AI_PROVIDERS, aiCloudModelOptionSchema, aiCloudProviderIds,
+  DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION, DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY, DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY,
+  DEFAULT_AI_PROVIDERS, aiCloudModelOptionSchema, aiCloudProviderIds, defaultModelCatalogForCurrency, providerApiMode,
   type AdminAiProviderConfig, type AdminRuntimeConfig, type AdminUpdateRuntimeConfigInput,
-  type AiCloudModelOption, type AiCloudProviderId
+  type AiApiMode, type AiBillingCurrency, type AiCloudModelOption, type AiCloudProviderId
 } from '../../../src/shared/contracts/sync.js'
 import { validUpstream, type RuntimeSettings, type ServerConfig } from '../config.js'
 import { ApiError } from '../middleware/http.js'
@@ -14,6 +15,7 @@ interface StoredProvider {
   label: string
   enabled: boolean
   baseUrl: string
+  apiMode: AiApiMode
   keyEncrypted: string
 }
 
@@ -37,6 +39,7 @@ function defaultProvidersFromLegacy(baseUrl: string, keyEncrypted: string): Stor
     label: item.label,
     enabled: item.id === detected,
     baseUrl: item.id === detected ? baseUrl : item.baseUrl,
+    apiMode: providerApiMode(item.id, item.apiMode),
     keyEncrypted: item.id === detected ? keyEncrypted : ''
   }))
 }
@@ -44,20 +47,29 @@ function defaultProvidersFromLegacy(baseUrl: string, keyEncrypted: string): Stor
 function defaultModelsFromLegacy(
   baseUrl: string,
   modelId: string,
+  currency: AiBillingCurrency,
   inputPrice: number,
   cacheHitPrice: number,
   outputPrice: number
 ): AiCloudModelOption[] {
   const detected = detectProviderId(baseUrl)
   const trimmed = modelId.trim()
-  const catalog = DEFAULT_AI_MODEL_CATALOG.map(item => ({ ...item, isDefault: false }))
-  const matched = catalog.find(item => item.id === trimmed && item.provider === detected)
+  const catalog = defaultModelCatalogForCurrency(currency)
+  for (const item of catalog) item.isDefault = false
+  // Model IDs are unique even when an official model is served through a relay.
+  const matched = catalog.find(item => item.id === trimmed)
   if (matched) {
+    matched.provider = detected
     matched.enabled = true
     matched.isDefault = true
-    matched.inputPricePerMillion = inputPrice
-    matched.cacheHitPricePerMillion = cacheHitPrice
-    matched.outputPricePerMillion = outputPrice
+    if (detected !== 'deepseek') matched.offPeakDiscount = false
+    // The legacy environment defaults are the CNY Flash rates, not a per-model price override.
+    if (inputPrice !== DEFAULT_AI_INPUT_PRICE_PER_MILLION_CNY ||
+        cacheHitPrice !== DEFAULT_AI_CACHE_HIT_PRICE_PER_MILLION || outputPrice !== DEFAULT_AI_OUTPUT_PRICE_PER_MILLION_CNY) {
+      matched.inputPricePerMillion = inputPrice
+      matched.cacheHitPricePerMillion = cacheHitPrice
+      matched.outputPricePerMillion = outputPrice
+    }
     return catalog
   }
   const result = catalog.map(item => ({
@@ -104,12 +116,13 @@ function parseStoredProviders(raw: unknown, fallbackBaseUrl: string, fallbackKey
               : (DEFAULT_AI_PROVIDERS.find(p => p.id === id)?.label ?? id),
             enabled: Boolean(record.enabled),
             baseUrl: typeof record.baseUrl === 'string' ? record.baseUrl.trim() : '',
+            apiMode: providerApiMode(id, record.apiMode),
             keyEncrypted: typeof record.keyEncrypted === 'string' ? record.keyEncrypted : ''
           })
         }
         if (byId.size > 0) {
           return DEFAULT_AI_PROVIDERS.map(def => byId.get(def.id) ?? {
-            id: def.id, label: def.label, enabled: false, baseUrl: def.baseUrl, keyEncrypted: ''
+            id: def.id, label: def.label, enabled: false, baseUrl: def.baseUrl, apiMode: 'responses', keyEncrypted: ''
           })
         }
       }
@@ -122,6 +135,7 @@ function parseStoredModels(
   raw: unknown,
   fallbackBaseUrl: string,
   fallbackModel: string,
+  currency: AiBillingCurrency,
   inputPrice: number,
   cacheHitPrice: number,
   outputPrice: number
@@ -139,7 +153,7 @@ function parseStoredModels(
       }
     } catch { /* fallback below */ }
   }
-  return defaultModelsFromLegacy(fallbackBaseUrl, fallbackModel, inputPrice, cacheHitPrice, outputPrice)
+  return defaultModelsFromLegacy(fallbackBaseUrl, fallbackModel, currency, inputPrice, cacheHitPrice, outputPrice)
 }
 
 export class RuntimeConfig {
@@ -153,10 +167,12 @@ export class RuntimeConfig {
     const models = defaultModelsFromLegacy(
       initial.aiUpstreamBaseUrl,
       initial.aiUpstreamModel,
+      initial.aiBillingCurrency,
       initial.aiInputPricePerMillionCny,
       initial.aiCacheHitPricePerMillion,
       initial.aiOutputPricePerMillionCny
     )
+    const defaultModel = models.find(model => model.isDefault)
     db.prepare(`INSERT INTO runtime_config (singleton, registration_mode, default_storage_quota_bytes,
       max_asset_size_bytes, ai_proxy_enabled, ai_upstream_base_url, ai_upstream_model,
       ai_key_encrypted, ai_default_daily_quota, ai_billing_currency, ai_default_credit_balance_micros,
@@ -169,12 +185,13 @@ export class RuntimeConfig {
         encryptedKey, initial.aiDefaultDailyQuota,
         initial.aiBillingCurrency, toMicros(initial.aiDefaultCreditBalance),
         initial.aiDefaultDailyTokenQuota, initial.aiOutputTokenWeight,
-        initial.aiInputPricePerMillionCny, initial.aiCacheHitPricePerMillion,
-        initial.aiOutputPricePerMillionCny, initial.aiMaxStepsPerRun,
+        defaultModel?.inputPricePerMillion ?? initial.aiInputPricePerMillionCny,
+        defaultModel?.cacheHitPricePerMillion ?? initial.aiCacheHitPricePerMillion,
+        defaultModel?.outputPricePerMillion ?? initial.aiOutputPricePerMillionCny, initial.aiMaxStepsPerRun,
         JSON.stringify(providers), JSON.stringify(models), now, now)
 
     // Backfill v3 -> v4 migrated databases so their existing provider/model/key stays intact immediately.
-    const existing = db.prepare(`SELECT ai_upstream_base_url, ai_upstream_model, ai_key_encrypted,
+    const existing = db.prepare(`SELECT ai_upstream_base_url, ai_upstream_model, ai_key_encrypted, ai_billing_currency,
       ai_input_price_per_million_cny, ai_cache_hit_price_per_million, ai_output_price_per_million_cny,
       ai_providers_json, ai_models_json FROM runtime_config WHERE singleton = 1`).get()
     if (existing && (String(existing.ai_providers_json) === '[]' || String(existing.ai_models_json) === '[]')) {
@@ -187,6 +204,7 @@ export class RuntimeConfig {
         existing.ai_models_json,
         String(existing.ai_upstream_base_url),
         String(existing.ai_upstream_model),
+        existing.ai_billing_currency === 'USD' ? 'USD' : 'CNY',
         Number(existing.ai_input_price_per_million_cny),
         Number(existing.ai_cache_hit_price_per_million),
         Number(existing.ai_output_price_per_million_cny)
@@ -254,8 +272,10 @@ export class RuntimeConfig {
       ...rest,
       apiKeyConfigured: Boolean(keyEncrypted)
     }))
+    const aiBillingCurrency = row.aiBillingCurrency === 'USD' ? 'USD' : 'CNY'
     const aiModels = parseStoredModels(
       row.aiModelsJson, String(row.aiUpstreamBaseUrl), String(row.aiUpstreamModel),
+      aiBillingCurrency,
       Number(row.aiInputPricePerMillionCny), Number(row.aiCacheHitPricePerMillion),
       Number(row.aiOutputPricePerMillionCny)
     )
@@ -268,7 +288,7 @@ export class RuntimeConfig {
       aiUpstreamModel: String(row.aiUpstreamModel),
       aiUpstreamApiKeyConfigured: Boolean(row.aiUpstreamApiKeyConfigured),
       aiDefaultDailyQuota: Number(row.aiDefaultDailyQuota),
-      aiBillingCurrency: (row.aiBillingCurrency === 'USD' ? 'USD' : 'CNY'),
+      aiBillingCurrency,
       aiDefaultCreditBalance: fromMicros(Number(row.aiDefaultCreditBalanceMicros)),
       aiDefaultDailyTokenQuota: Number(row.aiDefaultDailyTokenQuota),
       aiOutputTokenWeight: Number(row.aiOutputTokenWeight),
@@ -323,6 +343,7 @@ export class RuntimeConfig {
         if (!target) continue
         if (update.label !== undefined) target.label = update.label.trim() || target.label
         if (update.enabled !== undefined) target.enabled = update.enabled
+        target.apiMode = providerApiMode(target.id, update.apiMode ?? target.apiMode)
         const nextUrl = update.baseUrl !== undefined ? update.baseUrl.trim() : target.baseUrl
         if (!validUpstream(nextUrl)) {
           throw new ApiError(400, `渠道 ${target.label} 的上游地址无效，公网接口必须使用 HTTPS`)

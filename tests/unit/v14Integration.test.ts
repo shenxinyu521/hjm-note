@@ -43,7 +43,7 @@ async function startMockUpstream(script: Array<{
   completionTokens: number
 }>) {
   let callIndex = 0
-  const seenRequests: Array<{ model?: string; toolsCount: number; includeUsage: boolean }> = []
+  const seenRequests: Array<{ path?: string; model?: string; toolsCount: number; includeUsage: boolean }> = []
   const server = createServer(async (req, res) => {
     const raw = await readRequestBody(req)
     const body = JSON.parse(raw) as {
@@ -51,7 +51,9 @@ async function startMockUpstream(script: Array<{
       tools?: unknown[]
       stream_options?: { include_usage?: boolean }
     }
+    const responses = req.url === '/v1/responses'
     seenRequests.push({
+      path: req.url,
       model: body.model,
       toolsCount: Array.isArray(body.tools) ? body.tools.length : 0,
       includeUsage: body.stream_options?.include_usage === true
@@ -69,6 +71,17 @@ async function startMockUpstream(script: Array<{
       step.toolCalls.forEach((tc, index) => {
         const serialized = JSON.stringify(tc.args)
         const mid = Math.max(1, Math.floor(serialized.length / 2))
+        if (responses) {
+          const itemId = 'fc_' + tc.id
+          writeSseFrame(res, {
+            type: 'response.output_item.added', output_index: index,
+            item: { type: 'function_call', id: itemId, call_id: tc.id, name: tc.name, arguments: '' }
+          })
+          for (const delta of [serialized.slice(0, mid), serialized.slice(mid)]) {
+            writeSseFrame(res, { type: 'response.function_call_arguments.delta', item_id: itemId, output_index: index, delta })
+          }
+          return
+        }
         writeSseFrame(res, {
           choices: [{
             index: 0,
@@ -89,25 +102,27 @@ async function startMockUpstream(script: Array<{
           }]
         })
       })
-      writeSseFrame(res, { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })
     } else {
       const text = step.content ?? ''
       const mid = Math.max(1, Math.floor(text.length / 2))
-      writeSseFrame(res, { choices: [{ index: 0, delta: { content: text.slice(0, mid) }, finish_reason: null }] })
-      if (text.length > mid) {
-        writeSseFrame(res, { choices: [{ index: 0, delta: { content: text.slice(mid) }, finish_reason: null }] })
+      for (const delta of [text.slice(0, mid), text.slice(mid)]) {
+        if (delta) writeSseFrame(res, responses
+          ? { type: 'response.output_text.delta', delta }
+          : { choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })
       }
-      writeSseFrame(res, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
     }
-    writeSseFrame(res, {
-      choices: [],
-      usage: {
-        prompt_tokens: step.promptTokens,
-        completion_tokens: step.completionTokens,
-        total_tokens: step.promptTokens + step.completionTokens
-      }
-    })
-    res.write('data: [DONE]\n\n')
+    const total = step.promptTokens + step.completionTokens
+    if (responses) {
+      writeSseFrame(res, { type: 'response.completed', response: { usage: {
+        input_tokens: step.promptTokens, output_tokens: step.completionTokens, total_tokens: total
+      } } })
+    } else {
+      writeSseFrame(res, { choices: [{ index: 0, delta: {}, finish_reason: step.toolCalls?.length ? 'tool_calls' : 'stop' }] })
+      writeSseFrame(res, { choices: [], usage: {
+        prompt_tokens: step.promptTokens, completion_tokens: step.completionTokens, total_tokens: total
+      } })
+      res.write('data: [DONE]\n\n')
+    }
     res.end()
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -137,7 +152,7 @@ function waitForEvent(
 }
 
 describe('v1.4 6-track end-to-end integration (HJM·Cloud Token Ledger + LangGraph Agent + 16 Vault Tools + Rollback)', () => {
-  it('runs a full Plan -> Approve -> Research -> Write Diff -> Snapshot Rollback loop over live HJM·Cloud with exact Token accounting', async () => {
+  it.each(['responses', 'chat'] as const)('runs a full Plan -> Approve -> Research -> Write Diff -> Snapshot Rollback loop over live HJM·Cloud (%s) with exact Token accounting', async apiMode => {
     const dir = mkdtempSync(join(tmpdir(), 'hjm-v14-e2e-'))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -257,6 +272,14 @@ describe('v1.4 6-track end-to-end integration (HJM·Cloud Token Ledger + LangGra
     })
     expect(adminRegRes.status).toBe(200)
     const adminAuth = await adminRegRes.json() as { accessToken: string }
+    if (apiMode === 'chat') {
+      const settings = await fetch(`${cloudUrl}/api/v1/admin/config`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${adminAuth.accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ aiProviders: [{ id: 'custom', apiMode }] })
+      })
+      expect(settings.status).toBe(200)
+    }
 
     // 5. Wire real main-process IPC handlers (Sync + AiRuntime + AgentService + 16 Vault Tools + ProposalExecutor)
     const agentEvents: AgentStreamEvent[] = []
@@ -347,7 +370,10 @@ describe('v1.4 6-track end-to-end integration (HJM·Cloud Token Ledger + LangGra
     // Upstream tokens: input = 600 + 900 + 1100 + 1200 = 3800, output = 120 + 160 + 220 + 80 = 580
     // Billed tokens with outputWeight=2: 3800 + 580*2 = 4960
     expect(upstream.seenRequests).toHaveLength(4)
-    expect(upstream.seenRequests.every(r => r.includeUsage)).toBe(true)
+    const path = apiMode === 'chat' ? '/v1/chat/completions' : '/v1/responses'
+    for (const request of upstream.seenRequests) {
+      expect(request).toMatchObject({ path, includeUsage: apiMode === 'chat' })
+    }
 
     const overviewRes = await fetch(`${cloudUrl}/api/v1/admin/overview`, {
       headers: { Authorization: `Bearer ${adminAuth.accessToken}` }

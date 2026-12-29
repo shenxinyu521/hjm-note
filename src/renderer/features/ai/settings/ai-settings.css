@@ -172,7 +172,26 @@
 .ai-option span { flex: 1; }
 .ai-option svg, .ai-privacy svg { color: var(--accent); }
 .ai-key-row { align-items: flex-end; }
-.ai-key-row button { min-height: 32px; }
+.ai-key-row > button { min-height: 32px; }
+.ai-secret-wrap { position: relative; display: flex; align-items: center; }
+.ai-secret-wrap input { padding-right: 34px; }
+.ai-secret-toggle {
+  position: absolute;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ai-secret-toggle:hover { color: var(--text-primary); background: var(--bg-hover); }
 .ai-config .ai-privacy { display: flex; gap: 6px; align-items: center; }
 .ai-range > span { margin-right: auto; font-size: 12px; font-weight: 510; }
 .ai-range input {

@@ -3,9 +3,10 @@ import { createElement, type ComponentType, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { build } from 'vite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_AI_PROVIDERS, defaultModelCatalogForCurrency } from '../../src/shared/contracts/sync'
 import type {
-  AdminAuditEntry, AdminOverviewStats, AdminRuntimeConfig, AdminUpdateRuntimeConfigInput,
-  AdminUpdateUserInput, AdminUserRow, AiBillingCurrency, AuthSessionResponse
+  AdminAiProviderConfig, AdminAuditEntry, AdminOverviewStats, AdminRuntimeConfig, AdminUpdateRuntimeConfigInput,
+  AdminUpdateUserInput, AdminUserRow, AiApiMode, AiBillingCurrency, AiCloudProviderId, AuthSessionResponse
 } from '../../src/shared/contracts/sync'
 
 // Keep the separately compiled DOM project out of the composite Node project.
@@ -23,20 +24,29 @@ const { quotaFields, quotaChanges } = await vi.importActual<{
   }
 }>('../../server/admin-ui/src/utils/quota')
 
+type ModelDraft = {
+  id: string; inputPrice: string; cacheHitPrice: string; outputPrice: string
+}
 type ProxyDraft = {
   enabled: boolean; url: string; model: string; daily: string; key: string
   aiBillingCurrency: AiBillingCurrency; aiDefaultCreditBalance: string
   aiDefaultDailyTokenQuota: string; aiOutputTokenWeight: string
   aiInputPricePerMillionCny: string; aiCacheHitPricePerMillion: string
   aiOutputPricePerMillionCny: string; aiMaxStepsPerRun: string
+  providers: Array<AdminAiProviderConfig & { apiMode: AiApiMode; apiKey: string }>
+  models: ModelDraft[]
 }
-const { aiUpstreamPresets, applyOfficialPricing, detectAiUpstreamPreset, proxyFields, proxyPatch, billingExample } = await vi.importActual<{
+const {
+  aiUpstreamPresets, applyOfficialPricing, changeModelId, createBlankModel, detectAiUpstreamPreset, proxyFields, proxyPatch, billingExample
+} = await vi.importActual<{
   aiUpstreamPresets: ReadonlyArray<{ id: string; label: string; baseUrl: string; currency: AiBillingCurrency | null }>
-  applyOfficialPricing(models: unknown[], currency: AiBillingCurrency): Array<{ id: string; inputPrice: string; cacheHitPrice: string; outputPrice: string }>
+  applyOfficialPricing(models: ModelDraft[], currency: AiBillingCurrency, provider?: AiCloudProviderId): ModelDraft[]
+  changeModelId(model: ModelDraft, id: string, currency: AiBillingCurrency): ModelDraft
+  createBlankModel(provider: AiCloudProviderId, id: string, currency: AiBillingCurrency): ModelDraft
   detectAiUpstreamPreset(url: string): string
-  proxyFields(config: AdminRuntimeConfig): ProxyDraft & { models: Array<{ id: string; inputPrice: string; cacheHitPrice: string; outputPrice: string }> }
+  proxyFields(config: AdminRuntimeConfig): ProxyDraft
   proxyPatch(config: AdminRuntimeConfig, draft: ProxyDraft): AdminUpdateRuntimeConfigInput
-  billingExample(draft: ProxyDraft): {
+  billingExample(draft: ProxyDraft, model?: ModelDraft): {
     input: number; cached: number; output: number; billed: number; cost: number; currency: AiBillingCurrency
   } | null
 }>('../../server/admin-ui/src/utils/runtime')
@@ -117,6 +127,69 @@ describe('User balance edits', () => {
 })
 
 describe('Runtime billing settings and upstream presets', () => {
+  it('prices all six built-ins in both currencies and keeps Astra disabled by default', () => {
+    const rates = [
+      ['deepseek-flash', [2, 0.04, 8], [0.3, 0.006, 1.2]],
+      ['deepseek-v4-pro', [9, 0.3, 27], [1.32, 0.044, 3.96]],
+      ['gpt-6-luna', [0.72, 0.072, 3.6], [0.1, 0.01, 0.5]],
+      ['gpt-6.1-terra', [7.2, 0.36, 36], [1, 0.05, 5]],
+      ['gpt-6.2-sol', [14.4, 0.72, 72], [2, 0.1, 10]],
+      ['gpt-6.3-astra', [57.6, 2.88, 288], [8, 0.4, 40]]
+    ] as const
+    for (const currency of ['CNY', 'USD'] as const) {
+      const catalog = defaultModelCatalogForCurrency(currency)
+      const draft = proxyFields({ ...config, aiBillingCurrency: currency })
+      for (const [id, cny, usd] of rates) {
+        const [input, cached, output] = currency === 'USD' ? usd : cny
+        expect(catalog.find(m => m.id === id)).toMatchObject({
+          inputPricePerMillion: input, cacheHitPricePerMillion: cached, outputPricePerMillion: output
+        })
+        const prices = { inputPrice: String(input), cacheHitPrice: String(cached), outputPrice: String(output) }
+        expect(draft.models.find(m => m.id === id)).toMatchObject(prices)
+        expect(createBlankModel('custom', id, currency)).toMatchObject(prices)
+      }
+      expect(catalog.find(m => m.id === 'gpt-6.3-astra')).toMatchObject({
+        label: 'GPT-6.3 Astra', enabled: false, provider: 'openai', supportsReasoning: true,
+        reasoningLevels: ['low', 'medium', 'high'], defaultReasoningEffort: 'high'
+      })
+    }
+  })
+
+  it('requires actual prices for unknown models, distinguishes a blank from zero and preserves manual rates', () => {
+    const draft = proxyFields(config)
+    for (const id of ['', 'unknown-model']) {
+      for (const currency of ['CNY', 'USD'] as const) {
+        expect(createBlankModel('custom', id, currency)).toMatchObject({ inputPrice: '', cacheHitPrice: '', outputPrice: '' })
+      }
+    }
+    const model = createBlankModel('custom', 'unknown-model', 'CNY')
+    draft.models.push(model)
+    expect(billingExample(draft, model)).toBeNull()
+    expect(() => proxyPatch(config, draft)).toThrow('输入单价')
+    model.inputPrice = '1.25'
+    expect(() => proxyPatch(config, draft)).toThrow('缓存命中单价')
+    model.cacheHitPrice = '0'
+    expect(() => proxyPatch(config, draft)).toThrow('输出单价')
+    model.outputPrice = '6'
+    expect(applyOfficialPricing([model], 'USD')).toEqual([model])
+    expect(proxyPatch(config, draft).aiModels?.at(-1)).toMatchObject({
+      id: 'unknown-model', inputPricePerMillion: 1.25, cacheHitPricePerMillion: 0, outputPricePerMillion: 6
+    })
+  })
+
+  it('updates automatic prices when typing an ID and only resets prices for the selected provider', () => {
+    const blank = createBlankModel('custom', '', 'USD')
+    const astra = changeModelId(blank, 'gpt-6.3-astra', 'USD')
+    expect(astra).toMatchObject({ inputPrice: '8', cacheHitPrice: '0.4', outputPrice: '40' })
+    expect(changeModelId(astra, 'gpt-6.3-astra-custom', 'USD')).toMatchObject({
+      inputPrice: '', cacheHitPrice: '', outputPrice: ''
+    })
+    const manual = { ...astra, inputPrice: '4' }
+    expect(changeModelId(manual, 'my-model', 'USD')).toMatchObject({ inputPrice: '4', cacheHitPrice: '0.4', outputPrice: '40' })
+    const flash = createBlankModel('deepseek', 'deepseek-flash', 'CNY')
+    expect(applyOfficialPricing([manual, flash], 'USD', 'custom')).toEqual([astra, flash])
+  })
+
   it('provides exactly three upstream presets (DeepSeek, OpenAI, 自定义) with zero hardcoded models', () => {
     expect(aiUpstreamPresets.map(p => p.id)).toEqual(['deepseek', 'openai', 'custom'])
     expect(aiUpstreamPresets.map(p => p.label)).toEqual(['DeepSeek', 'OpenAI', '自定义'])
@@ -202,6 +275,30 @@ async function login(...responses: unknown[]) {
 }
 
 describe('Admin API contracts', () => {
+  it('round-trips the custom relay protocol without sending a blank key or retaining server secrets', async () => {
+    const provider = { id: 'custom', label: '自定义中转', baseUrl: 'https://relay.example/v1', enabled: true, apiKeyConfigured: true }
+    const original = { ...config, aiProviders: [provider] }
+    const saved = { ...config, aiProviders: [{ ...provider, apiMode: 'chat', apiKey: 'private', keyEncrypted: 'secret' }] }
+    const { client, calls } = await login(original, saved, saved)
+    const loaded = await client.getConfig()
+    const draft = proxyFields(loaded)
+    expect(draft.providers.map(p => p.apiMode)).toEqual(['responses', 'responses', 'responses'])
+    expect(proxyPatch(loaded, draft)).toEqual({})
+    draft.providers.find(p => p.id === 'custom')!.apiMode = 'chat'
+    const updated = await client.updateConfig(proxyPatch(loaded, draft))
+    expect(calls.at(-1)).toEqual({
+      path: '/api/v1/admin/config', method: 'PATCH', body: { aiProviders: [
+        { id: 'custom', label: provider.label, enabled: true, baseUrl: provider.baseUrl, apiMode: 'chat' }
+      ] }
+    })
+    expect(updated.aiProviders).toEqual([{ ...provider, apiMode: 'chat' }])
+    const reloaded = await client.getConfig()
+    expect(reloaded).toEqual(updated)
+    const again = proxyFields(reloaded)
+    expect(again.providers.find(p => p.id === 'custom')?.apiMode).toBe('chat')
+    expect(proxyPatch(reloaded, again)).toEqual({})
+  })
+
   it('treats null readings like missing values and rejects malformed numeric readings', async () => {
     const { client } = await login(
       { ...stats, aiBilledTokensToday: null, aiEstimatedCostCny7d: null, aiTopConsumers7d: null, aiCachedInputTokens7d: null },
@@ -286,6 +383,31 @@ const { OpsAuditPage } = await vi.importActual<{
 }>('../../server/admin-ui/src/pages/OpsAuditPage')
 
 describe('Admin money-balance and cache-hit console rendering', () => {
+  it('offers a protocol selector only on the custom relay and keeps the API key hidden on every channel', async () => {
+    const { client } = await login()
+    function render(id: AiCloudProviderId, apiMode?: AiApiMode) {
+      resource.mockReturnValueOnce({ data: {
+        ...config, aiProviders: DEFAULT_AI_PROVIDERS.map(p => ({
+          ...p, enabled: p.id === id, apiKeyConfigured: p.id === id, baseUrl: p.baseUrl || 'https://relay.example/v1', apiMode
+        }))
+      } })
+      const html = renderToStaticMarkup(createElement(AiSettingsPage, { client, onDirty: vi.fn() }))
+      expect(html).toContain('type="password"')
+      expect(html).toContain('aria-label="显示 API Key"')
+      return html
+    }
+    for (const id of ['deepseek', 'openai'] as const) {
+      expect(render(id, 'chat')).not.toMatch(/接口协议|Chat Completions|Responses API/)
+    }
+    const html = render('custom')
+    expect(html).toContain('aria-label="接口协议"')
+    expect(html).toContain('Responses API（推荐）')
+    expect(html).toContain('Chat Completions（兼容）')
+    const choices = (markup: string) => markup.split('aria-label="接口协议"')[1]?.split('</div>')[0]
+    expect(choices(html)).toMatch(/aria-pressed="true".*Responses API.*aria-pressed="false".*Chat Completions/)
+    expect(choices(render('custom', 'chat'))).toMatch(/aria-pressed="false".*Responses API.*aria-pressed="true".*Chat Completions/)
+  })
+
   it('shows money spend, cache-hit rates, ranks and escaped identities', () => {
     const render = (data: AdminOverviewStats) => renderToStaticMarkup(createElement(TokenOverview, { stats: data, navigate: vi.fn() }))
     const html = render(overview)

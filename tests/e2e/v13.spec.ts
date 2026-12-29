@@ -14,15 +14,28 @@ async function startMockUpstream(): Promise<{ url: string; close: () => Promise<
     let raw = ''
     req.on('data', chunk => { raw += chunk })
     req.on('end', () => {
-      const parsed = JSON.parse(raw || '{}') as { messages?: Array<{ content?: string }> }
-      const text = parsed.messages?.map(m => m.content ?? '').join('\n') ?? ''
+      const parsed = JSON.parse(raw || '{}') as {
+        instructions?: string
+        input?: Array<{ content?: string | Array<{ text?: string }> }>
+        messages?: Array<{ content?: string }>
+      }
+      const fromInput = (parsed.input ?? []).map(item =>
+        typeof item.content === 'string' ? item.content : (item.content ?? []).map(p => p.text ?? '').join('')
+      ).join('\n')
+      const text = [parsed.instructions ?? '', fromInput, ...(parsed.messages?.map(m => m.content ?? '') ?? [])].join('\n')
       const reply = text.includes('润色') || text.includes('编辑')
         ? 'HJM·NOTE 是一款面向创作者的本地优先桌面知识工作室，兼顾离线极速响应与云端跨机协同。'
         : '根据你的知识库内容，HJM·NOTE 支持本地 SQLite 离线读写、双链图谱以及多维数据库视图 [1]。'
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply.slice(0, 18) } }] })}\n\n`)
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply.slice(18) } }] })}\n\n`)
-      res.write('data: [DONE]\n\n')
+      if (req.url?.endsWith('/responses')) {
+        res.write(`data: ${JSON.stringify({ type: 'response.output_text.delta', delta: reply.slice(0, 18) })}\n\n`)
+        res.write(`data: ${JSON.stringify({ type: 'response.output_text.delta', delta: reply.slice(18) })}\n\n`)
+        res.write(`data: ${JSON.stringify({ type: 'response.completed', response: { usage: { input_tokens: 120, output_tokens: 48, total_tokens: 168 } } })}\n\n`)
+      } else {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply.slice(0, 18) } }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply.slice(18) } }] })}\n\n`)
+        res.write('data: [DONE]\n\n')
+      }
       res.end()
     })
   })
