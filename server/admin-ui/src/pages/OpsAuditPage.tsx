@@ -6,20 +6,12 @@ import type { AdminClient } from '../api/adminClient'
 import { ConfirmDialog } from '../components/Overlay'
 import { Badge, Button, FormError, LoadNotice, PageTitle, RefreshButton } from '../components/ui'
 import { useAction, useResource } from '../components/useRequest'
+import { formatAuditAction } from '../utils/audit'
 import { formatBytes, formatDate } from '../utils/format'
 
-const actions = new Map(Object.entries({
-  'user.update': '更新用户', 'user.reset_password': '重置密码', 'device.revoke': '踢出设备',
-  'user.ai_balance': '调整 AI 余额', 'user.ai_balance_topup': 'AI 余额充值', 'user.ai_balance_deduct': 'AI 余额扣减',
-  'user.ai_token_quota': '调整 Token 额度', 'user.ai_unlimited': '修改无上限设置',
-  'user.ai_bonus_tokens': '调整加油包', 'user.ai_bonus_grant': '发放加油包',
-  'user.ai_bonus_deduct': '扣减加油包', 'user.ai_quota_and_bonus': '调整 Token 额度与加油包',
-  'config.ai_pricing': '修改上游单价', 'config.ai_billing': '修改 Token 计费配置',
-  'config.update': '修改策略', 'invite.create': '生成邀请码', 'invite.revoke': '作废邀请码',
-  'ops.backup': '在线热备份', 'ops.gc': '清理附件'
-}))
 const targets = new Map(Object.entries({
-  user: '用户', device: '设备', config: '运行策略', invite: '邀请码', database: '数据库', storage: '存储'
+  user: '用户', device: '设备', config: '运行策略', invite: '邀请码', database: '数据库', storage: '存储',
+  updates: '版本与更新', feedback: '问题反馈', notification: '消息通知'
 }))
 
 function Timeline({ entries }: { entries: Awaited<ReturnType<AdminClient['getAudit']>> }) {
@@ -28,7 +20,7 @@ function Timeline({ entries }: { entries: Awaited<ReturnType<AdminClient['getAud
     {entries.map(entry => <li key={entry.id}>
       <div className="timeline-head">
         <b>{entry.actorEmail}</b>
-        <Badge tone="accent">{actions.get(entry.billingAction ?? entry.action) ?? entry.action}</Badge>
+        <Badge tone="accent">{formatAuditAction(entry.billingAction ?? entry.action)}</Badge>
         <time>{formatDate(entry.createdAt)}</time>
       </div>
       <div className="timeline-target">

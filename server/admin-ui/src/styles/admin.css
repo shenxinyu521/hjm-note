@@ -229,7 +229,35 @@ textarea { padding: 10px; resize: vertical; min-height: 130px; font-family: var(
   text-align: left;
 }
 .rail .command-trigger:hover { border-color: var(--border-strong); }
-.rail nav { margin-top: 28px; display: flex; flex-direction: column; gap: 4px; }
+.rail nav { margin: 24px -4px 12px; padding: 4px; display: flex; flex-direction: column; gap: 24px; overflow: auto; }
+.rail-group { display: grid; gap: 4px; }
+.rail-heading { padding: 0 12px 4px; color: var(--text-secondary); font-size: 11.5px; }
+.rail-short { display: none; }
+.rail-count {
+  position: relative;
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: var(--radius-chip);
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.rail-link[aria-current='page'] .rail-count { background: var(--bg-elevated); }
+.rail[data-collapsed='true'] .rail-count {
+  position: absolute;
+  top: 5px;
+  right: max(4px, calc(50% - 14px));
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-sidebar);
+}
+.rail[data-collapsed='true'] .rail-count > [aria-hidden] { display: none; }
+.rail[data-collapsed='true'] .rail-group + .rail-group { border-top: 1px solid var(--border-subtle); padding-top: 12px; }
+.rail[data-collapsed='true'] nav { gap: 12px; }
 .rail-link.button {
   justify-content: flex-start;
   position: relative;
@@ -776,9 +804,13 @@ body:has(> .veil) { overflow: hidden; }
   .rail { width: 100% !important; padding: 4px; border: 0; border-top: 1px solid var(--border-subtle); }
   .rail-brand, .rail .command-trigger, .rail-footer, .rail-toggle.button, .account > div { display: none; }
   .mobile-search.button { display: flex; }
-  .rail nav { flex-direction: row; margin: 0; gap: 2px; }
-  .rail-link.button { flex: 1; flex-direction: column; gap: 4px; padding: 6px 0 !important; font-size: 11px; }
-  .rail-link.button .rail-label { display: block; }
+  .rail nav, .rail[data-collapsed='true'] nav { flex-direction: row; margin: 0; padding: 0; gap: 2px; }
+  .rail-group { flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+  .rail[data-collapsed='true'] .rail-group + .rail-group { border: 0; padding: 0; }
+  .rail-link.button { flex-direction: column; gap: 4px; padding: 6px 0 !important; font-size: 11px; }
+  .rail-link.button .rail-label, .rail-heading { display: none; }
+  .rail-short { display: block; position: relative; }
+  .rail-link.button:focus-visible { outline-offset: -2px; }
   .topbar { height: 52px; gap: 8px; padding: 0 12px; }
   .workspace { min-height: 0; }
   .account { padding-left: 8px; flex-shrink: 0; }

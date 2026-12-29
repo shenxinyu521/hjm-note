@@ -1,5 +1,11 @@
 import type { z } from 'zod'
 import {
+  FEEDBACK_ALLOWED_MIME_TYPES, MAX_FEEDBACK_IMAGE_BYTES, adminCreateNotificationInputSchema,
+  adminUpdateFeedbackInputSchema, adminUpdateGovernancePatchSchema,
+  type AdminCreateNotificationInput, type AdminUpdateFeedbackInput, type AdminUpdateGovernancePatch,
+  type FeedbackCategory, type FeedbackStatus, type NotificationScope, type NotificationStatus
+} from '../../../../src/shared/contracts/community'
+import {
   adminCreateInvitesSchema, adminResetPasswordSchema, adminUpdateRuntimeConfigSchema, adminUpdateUserSchema,
   loginRequestSchema, registerRequestSchema,
   type AdminCreateInvitesInput, type AdminUpdateRuntimeConfigInput, type AdminUpdateUserInput,
@@ -70,6 +76,15 @@ function collection(data: unknown, field: string): unknown {
 interface RequestOptions {
   method?: 'POST' | 'PATCH' | 'DELETE'
   body?: unknown
+  image?: boolean
+}
+
+function queryString(filters: Record<string, string | number | undefined>): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== '') params.set(key, String(value))
+  }
+  return params.size ? `?${params}` : ''
 }
 
 export class AdminClient {
@@ -86,8 +101,8 @@ export class AdminClient {
     this.onSessionChange = onSessionChange
   }
 
-  private async send(path: string, { method, body }: RequestOptions, token?: string): Promise<unknown> {
-    const headers: Record<string, string> = { Accept: 'application/json' }
+  private async send(path: string, { method, body, image }: RequestOptions, token?: string): Promise<unknown> {
+    const headers: Record<string, string> = { Accept: image ? FEEDBACK_ALLOWED_MIME_TYPES.join(', ') : 'application/json' }
     if (token) headers.Authorization = `Bearer ${token}`
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     let response: Response
@@ -98,8 +113,17 @@ export class AdminClient {
         cache: 'no-store', redirect: 'error',
         signal: AbortSignal.timeout(path.startsWith('/admin/ops/') ? 180_000 : 30_000)
       })
+      if (response.ok && image) {
+        const mime = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase()
+        if (!FEEDBACK_ALLOWED_MIME_TYPES.some(type => type === mime) ||
+          Number(response.headers.get('Content-Length')) > MAX_FEEDBACK_IMAGE_BYTES) {
+          throw new AdminError('截图格式或大小不符合要求')
+        }
+        return await response.blob()
+      }
       raw = await response.text()
-    } catch {
+    } catch (error) {
+      if (error instanceof AdminError) throw error
       throw new AdminError('无法连接到云端服务，请检查网络后重试')
     }
     let data: unknown
@@ -250,6 +274,64 @@ export class AdminClient {
 
   async getOverview() {
     return validate(responses.overview, await this.request('/admin/overview'))
+  }
+
+  async getUpdatesStatus() {
+    return validate(responses.updatesStatus, await this.request('/admin/updates'))
+  }
+
+  async syncUpdates() {
+    return validate(responses.updatesStatus, await this.request('/admin/updates/sync', { method: 'POST' }))
+  }
+
+  async updateUpdatesPolicy(patch: AdminUpdateGovernancePatch) {
+    const body = validate(adminUpdateGovernancePatchSchema, patch, true)
+    return validate(responses.updatesStatus, await this.request('/admin/updates/policy', { method: 'PATCH', body }))
+  }
+
+  async clearUpdatesCache() {
+    return validate(responses.clearedUpdateCache, await this.request('/admin/updates/cache/clear', { method: 'POST' }))
+  }
+
+  async listFeedback({ status, category, q, page, pageSize }: {
+    status?: FeedbackStatus; category?: FeedbackCategory; q?: string; page?: number; pageSize?: number
+  } = {}) {
+    const query = queryString({ status, category, q: q?.trim(), page, pageSize })
+    return validate(responses.feedbackList, await this.request(`/admin/feedback${query}`))
+  }
+
+  async updateFeedback(id: string, input: AdminUpdateFeedbackInput) {
+    const body = validate(adminUpdateFeedbackInputSchema, input, true)
+    return validate(responses.feedbackTicket, await this.request(`/admin/feedback/${pathPart(id)}`, { method: 'PATCH', body }))
+  }
+
+  async fetchAttachmentBlobUrl(url: string): Promise<string> {
+    // Treat even server-supplied attachment paths as untrusted. Never forward a bearer to another origin or route.
+    if (!/^\/api\/v1\/feedback\/attachments\/[a-zA-Z0-9_-]+$/.test(url)) throw new AdminError('截图地址无效')
+    const blob = await this.request(url.slice('/api/v1'.length), { image: true })
+    if (!(blob instanceof Blob) || !blob.size || blob.size > MAX_FEEDBACK_IMAGE_BYTES) {
+      throw new AdminError('截图格式或大小不符合要求')
+    }
+    return URL.createObjectURL(blob)
+  }
+
+  async listNotifications({ scope, status, page, pageSize }: {
+    scope?: NotificationScope; status?: NotificationStatus; page?: number; pageSize?: number
+  } = {}) {
+    const query = queryString({ scope, status, page, pageSize })
+    return validate(responses.notificationList, await this.request(`/admin/notifications${query}`))
+  }
+
+  async createNotification(input: AdminCreateNotificationInput) {
+    const body = validate(adminCreateNotificationInputSchema, input, true)
+    if (body.actionType === 'open_url' && !URL.canParse(body.actionPayload ?? '')) {
+      throw new AdminError('请填写有效的 HTTP(S) 链接')
+    }
+    return validate(responses.notification, await this.request('/admin/notifications', { method: 'POST', body }))
+  }
+
+  async recallNotification(id: string) {
+    return validate(responses.notification, await this.request(`/admin/notifications/${pathPart(id)}/recall`, { method: 'POST' }))
   }
 
   async getUsers({ q, status, page = 1, pageSize = 20 }: UserQuery = {}) {

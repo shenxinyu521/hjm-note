@@ -7,6 +7,14 @@ import {
   type AdminInviteCode, type AdminOverviewStats, type AdminRuntimeConfig, type AdminTopAiConsumer,
   type AdminUserRow, type AuthSessionResponse, type CloudDevice, type CloudUserProfile
 } from '../../../../src/shared/contracts/sync'
+export {
+  adminClearUpdateCacheResultSchema as clearedUpdateCache,
+  adminFeedbackListResponseSchema as feedbackList,
+  adminNotificationListResponseSchema as notificationList,
+  adminNotificationRowSchema as notification,
+  adminUpdatesStatusSchema as updatesStatus,
+  feedbackTicketSchema as feedbackTicket
+} from '../../../../src/shared/contracts/community'
 
 // Validate the JSON boundary and strip fields that the console must never display or retain.
 const count = z.number().nonnegative()

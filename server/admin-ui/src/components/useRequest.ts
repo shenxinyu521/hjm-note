@@ -19,7 +19,7 @@ export function useResource<T>(load: () => Promise<T>, dependencies: DependencyL
     return () => { current = false }
   }, [version, ...dependencies])
 
-  return { data, setData, error, loading, reload }
+  return { data, setData, error, setError, loading, reload }
 }
 
 export function useAction() {

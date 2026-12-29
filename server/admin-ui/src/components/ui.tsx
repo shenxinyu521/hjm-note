@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useId, useState, type ComponentProps, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Check, CircleAlert, Eye, EyeOff, RefreshCw } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Eye, EyeOff, RefreshCw } from 'lucide-react'
 import { formatPercent, formatTokens, quotaLevel, quotaRatio } from '../utils/format'
 
 export const SPRING_SNAPPY = { type: 'spring', stiffness: 520, damping: 36, mass: 0.7 } as const
@@ -79,6 +79,45 @@ export function Segments<T extends string>({ label, value, options, onChange, di
       {value === option.value && <motion.span className="segment-indicator" layoutId={id} transition={SPRING_SNAPPY} />}
       <span className="relative">{option.label}</span>
     </Button>)}
+  </div>
+}
+
+export function SelectField<T extends string>({ label, value, options, onChange, compact }: {
+  label: string
+  value: T
+  options: readonly { value: T; label: string }[]
+  onChange: (value: T) => void
+  compact?: boolean
+}) {
+  return <label className="field">
+    <span className={compact ? 'sr-only' : undefined}>{label}</span>
+    <span className="select-shell">
+      <select aria-label={label} value={value} onChange={event => {
+        const choice = options.find(option => option.value === event.currentTarget.value)
+        if (choice) onChange(choice.value)
+      }}>
+        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+      <ChevronDown size={14} aria-hidden />
+    </span>
+  </label>
+}
+
+export function Pagination({ page, pages, total, unit, loading, error, onChange }: {
+  page: number; pages: number; total?: number; unit: string; loading: boolean; error: string
+  onChange: (page: number) => void
+}) {
+  return <div className="pagination">
+    <span aria-live="polite">{total !== undefined ? `共 ${total.toLocaleString()} ${unit}` : error ? '查询失败' : '正在查询…'}</span>
+    <div className="flex items-center gap-3">
+      <IconButton label="上一页" disabled={loading || page <= 1} onClick={() => onChange(page - 1)}>
+        <ChevronLeft size={15} />
+      </IconButton>
+      <span>{page} / {total !== undefined ? pages : '—'}</span>
+      <IconButton label="下一页" disabled={loading || page >= pages} onClick={() => onChange(page + 1)}>
+        <ChevronRight size={15} />
+      </IconButton>
+    </div>
   </div>
 }
 

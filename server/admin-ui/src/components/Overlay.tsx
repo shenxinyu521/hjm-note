@@ -7,7 +7,7 @@ import { Button, FormError, IconButton, SPRING_MODAL, SPRING_PANEL } from './ui'
 interface OverlayProps {
   title: string
   description?: string
-  variant?: 'modal' | 'drawer' | 'palette'
+  variant?: 'modal' | 'drawer' | 'palette' | 'lightbox'
   pending?: boolean
   close: () => void
   children: ReactNode
@@ -22,7 +22,7 @@ export function Overlay({ title, description, variant = 'modal', pending, close,
     <Dialog.Portal>
       {/* Dialog.Overlay injects a scroll-lock stylesheet. Keep the backdrop in the
           external CSS and let Dialog.Content manage focus and outside dismissal. */}
-      <motion.div aria-hidden className="veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      <motion.div aria-hidden className="veil" data-variant={variant} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
         transition={SPRING_MODAL} />
       <Dialog.Content asChild {...(!description && { 'aria-describedby': undefined })}
         onOpenAutoFocus={event => {
