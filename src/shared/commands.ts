@@ -40,7 +40,8 @@ export const commands = {
   duplicateDoc: ['创建文档副本', '⌥⇧D'],
   manageTags: ['管理标签…', '⌥⇧G'],
   aiAssistant: ['HJM·Agent 知识代理', '⇧A'],
-  cloudSync: ['HJM·Cloud 云同步…', '⌥⇧S']
+  cloudSync: ['HJM·Cloud 云同步…', '⌥⇧S'],
+  feedback: ['问题反馈…', '⌥⇧F']
 } as const satisfies Record<MenuCommand, readonly [string, string]>
 
 export const commandIds = Object.keys(commands) as MenuCommand[]

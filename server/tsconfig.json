@@ -10,5 +10,5 @@
     "noEmit": false,
     "noEmitOnError": true
   },
-  "include": ["src/**/*.ts", "../src/shared/contracts/sync.ts", "../src/shared/contracts/ai.ts"]
+  "include": ["src/**/*.ts", "../src/shared/contracts/sync.ts", "../src/shared/contracts/ai.ts", "../src/shared/contracts/community.ts"]
 }

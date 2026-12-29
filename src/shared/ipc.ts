@@ -11,6 +11,7 @@ import type { OrganizationIpcContract } from './contracts/organization'
 import type { SyncConnectionState, SyncIpcContract } from './contracts/sync'
 import type { AiIpcContract, AiStreamEvent } from './contracts/ai'
 import type { AgentIpcContract, AgentStreamEvent } from './contracts/agent'
+import type { CommunityApi } from './contracts/community'
 import type {
   AppSettings, CreateDocumentInput, DocumentDetail, DocumentSummary, SearchHit, SearchOptions,
   TagWithCount, UpdateDocumentInput, VaultStatus
@@ -23,7 +24,7 @@ export type MenuCommand =
   | 'newFolder' | 'tasks' | 'find' | 'typewriter'
   | 'newCanvas' | 'history' | 'transfer' | 'quickCapture' | 'preferences'
   | 'navigateBack' | 'navigateForward' | 'copyMarkdown' | 'duplicateDoc' | 'manageTags'
-  | 'aiAssistant' | 'cloudSync'
+  | 'aiAssistant' | 'cloudSync' | 'feedback'
 
 export interface VaultPulledNotice {
   changedDocIds: string[]
@@ -71,6 +72,7 @@ export const appEvents = {
   updateState: 'window:updateState',
   openUpdates: 'window:openUpdates',
   openChangelog: 'window:openChangelog',
+  openFeedback: 'window:openFeedback',
   syncState: 'window:syncState',
   vaultPulled: 'window:vaultPulled',
   aiStreamEvent: 'window:aiStreamEvent',
@@ -83,6 +85,7 @@ export interface HjmNoteApi {
   sync: ApiGroup<'sync'>
   ai: ApiGroup<'ai'>
   agent: ApiGroup<'agent'>
+  community?: CommunityApi
   canvases: ApiGroup<'canvases'>
   history: ApiGroup<'history'>
   portability: ApiGroup<'portability'>
@@ -104,6 +107,7 @@ export interface HjmNoteApi {
     onUpdateState: (callback: (state: UpdateState) => void) => () => void
     onOpenUpdates: (callback: () => void) => () => void
     onOpenChangelog: (callback: () => void) => () => void
+    onOpenFeedback?: (callback: () => void) => () => void
     onSyncState: (callback: (state: SyncConnectionState) => void) => () => void
     onVaultPulled: (callback: (notice: VaultPulledNotice) => void) => () => void
     onAiStreamEvent: (callback: (event: AiStreamEvent) => void) => () => void

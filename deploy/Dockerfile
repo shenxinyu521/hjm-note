@@ -6,7 +6,7 @@ FROM toolchain AS build
 WORKDIR /build
 COPY package.json pnpm-lock.yaml tsconfig*.json ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
-COPY src/shared/contracts/sync.ts src/shared/contracts/ai.ts ./src/shared/contracts/
+COPY src/shared/contracts/sync.ts src/shared/contracts/ai.ts src/shared/contracts/community.ts ./src/shared/contracts/
 COPY server/package.json server/tsconfig.json ./server/
 COPY server/src/ ./server/src/
 RUN pnpm exec tsc -p server/tsconfig.json

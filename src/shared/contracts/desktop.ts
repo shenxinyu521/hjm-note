@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { updateSourceModeSchema } from './community'
 import { saveAssetInputSchema } from './editor'
 
 const text = z.string().refine(value => !value.includes('\0'), '文本不能包含空字符')
@@ -105,7 +106,8 @@ export const desktopPreferencesSchema = z.strictObject({
   showTrayIcon: z.boolean(),
   enabledSnippets: z.array(z.uuidv7()).max(2048).refine(unique),
   enabledPlugins: z.array(pluginId).max(2048).refine(unique),
-  autoCheckUpdates: z.boolean()
+  autoCheckUpdates: z.boolean(),
+  updateSource: updateSourceModeSchema.optional()
 })
 export type DesktopPreferences = z.infer<typeof desktopPreferencesSchema>
 export const desktopPreferencesPatchSchema = desktopPreferencesSchema.partial()
@@ -150,7 +152,11 @@ export const updateStateSchema = z.strictObject({
   errorMessage: text.max(1000).optional(),
   autoCheckEnabled: z.boolean(),
   feedConfigured: z.boolean(),
-  releaseUrl: line.max(500).optional()
+  releaseUrl: line.max(500).optional(),
+  updateSource: updateSourceModeSchema.optional(),
+  minRequiredVersion: line.max(64).optional(),
+  mandatory: z.boolean().optional(),
+  customNotes: text.max(16_000).optional()
 })
 export type UpdateState = z.infer<typeof updateStateSchema>
 
