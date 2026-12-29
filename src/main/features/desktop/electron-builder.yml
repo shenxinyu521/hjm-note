@@ -1,4 +1,4 @@
-# electron-builder 26 — Official Signed & Notarized macOS Universal Release + GitHub Auto-Update
+# electron-builder 26 — Official Signed & Notarized macOS Universal Release + HJM·Cloud Auto-Update
 # Run from repository root: pnpm dist:mac:release
 appId: com.hjmnote.studio
 productName: HJM·NOTE
@@ -26,10 +26,8 @@ files:
   - '!**/*.db{,-shm,-wal}'
   - '!node_modules/**'
 publish:
-  - provider: github
-    owner: shenxinyu521
-    repo: hjm-note
-    releaseType: release
+  - provider: generic
+    url: https://note.sunwell.best/api/v1/updates
 mac:
   icon: build/icon.icns
   category: public.app-category.productivity

@@ -1,15 +1,20 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentStreamEvent } from '../shared/contracts/agent'
 import type { AiStreamEvent } from '../shared/contracts/ai'
+import type { CommunityIpcContract } from '../shared/contracts/community'
 import type { UpdateState } from '../shared/contracts/desktop'
 import type { SyncConnectionState } from '../shared/contracts/sync'
 import {
-  appEvents, type Args, type Channel, type HjmNoteApi, type MenuCommand, type Reply, type Result,
-  type VaultPulledNotice
+  appEvents, type HjmNoteApi, type IpcContract, type MenuCommand, type VaultPulledNotice
 } from '../shared/ipc'
 
+type PreloadContract = IpcContract & CommunityIpcContract
+type Channel = keyof PreloadContract
+type Args<C extends Channel> = Parameters<PreloadContract[C]>
+type Result<C extends Channel> = ReturnType<PreloadContract[C]>
+
 async function invoke<C extends Channel>(channel: C, ...args: Args<C>): Promise<Result<C>> {
-  const reply: Reply<C> = await ipcRenderer.invoke(channel, ...args)
+  const reply: { ok: true; value: Result<C> } | { ok: false; message: string } = await ipcRenderer.invoke(channel, ...args)
   if (!reply.ok) throw new Error(reply.message)
   return reply.value
 }
@@ -17,6 +22,13 @@ async function invoke<C extends Channel>(channel: C, ...args: Args<C>): Promise<
 // Keep the renderer allow-list explicit. No arbitrary channel or event passes the bridge.
 function method<C extends Channel>(channel: C) {
   return (...args: Args<C>) => invoke(channel, ...args)
+}
+
+function listen(channel: typeof appEvents.openUpdates | typeof appEvents.openChangelog | typeof appEvents.openFeedback,
+  callback: () => void) {
+  const listener = () => callback()
+  ipcRenderer.on(channel, listener)
+  return () => { ipcRenderer.removeListener(channel, listener) }
 }
 
 const api: HjmNoteApi = {
@@ -56,6 +68,16 @@ const api: HjmNoteApi = {
     revokeDevice: method('sync:revokeDevice'),
     listConflicts: method('sync:listConflicts'),
     resolveConflict: method('sync:resolveConflict')
+  },
+  community: {
+    listNotifications: method('community:listNotifications'),
+    markNotificationRead: method('community:markNotificationRead'),
+    markAllNotificationsRead: method('community:markAllNotificationsRead'),
+    listMyFeedback: method('community:listMyFeedback'),
+    submitFeedback: method('community:submitFeedback'),
+    pickFeedbackImages: method('community:pickFeedbackImages'),
+    getFeedbackAttachmentDataUrl: method('community:getFeedbackAttachmentDataUrl'),
+    getDiagnostics: method('community:getDiagnostics')
   },
   ai: {
     getSettings: method('ai:getSettings'),
@@ -212,16 +234,9 @@ const api: HjmNoteApi = {
       ipcRenderer.on(appEvents.updateState, listener)
       return () => { ipcRenderer.removeListener(appEvents.updateState, listener) }
     },
-    onOpenUpdates(callback) {
-      const listener = () => callback()
-      ipcRenderer.on(appEvents.openUpdates, listener)
-      return () => { ipcRenderer.removeListener(appEvents.openUpdates, listener) }
-    },
-    onOpenChangelog(callback) {
-      const listener = () => callback()
-      ipcRenderer.on(appEvents.openChangelog, listener)
-      return () => { ipcRenderer.removeListener(appEvents.openChangelog, listener) }
-    },
+    onOpenUpdates: callback => listen(appEvents.openUpdates, callback),
+    onOpenChangelog: callback => listen(appEvents.openChangelog, callback),
+    onOpenFeedback: callback => listen(appEvents.openFeedback, callback),
     onSyncState(callback) {
       const listener = (_event: Electron.IpcRendererEvent, state: SyncConnectionState) => callback(state)
       ipcRenderer.on(appEvents.syncState, listener)

@@ -25,7 +25,7 @@ export interface DesktopRuntimeOptions extends Omit<QuickCaptureWindowOptions, '
  * with a live getter so closed panels and previous vaults immediately lose access. */
 export function installDesktopRuntime(manager: VaultManager, options: DesktopRuntimeOptions = {}) {
   const { app } = electron()
-  let readAutoCheck = () => true
+  let updatePreferences = defaultDesktopPreferences
   const isPackaged = Boolean(app.isPackaged)
   const feedConfigured = isPackaged && hasPackagedUpdateConfig(process.resourcesPath)
   const updates = new UpdateService({
@@ -33,16 +33,16 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     isPackaged,
     feedConfigured,
     driver: feedConfigured ? createElectronUpdateDriver() : undefined,
-    getAutoCheckEnabled: () => readAutoCheck(),
+    getAutoCheckEnabled: () => updatePreferences.autoCheckUpdates,
+    getUpdateSource: () => updatePreferences.updateSource ?? 'cloud',
     onStateChange: options.onUpdateStateChange,
     onBeforeInstall: options.onBeforeInstallUpdate
   })
   const handlers = createDesktopHandlers(manager, { updates })
-  readAutoCheck = () => {
-    try { return handlers['desktop:getPreferences']().autoCheckUpdates }
-    catch { return true }
+  function syncUpdatePreferences(preferences: DesktopPreferences) {
+    updatePreferences = preferences
+    updates.syncPreferences()
   }
-  updates.syncPreferences()
 
   let disposed = false
   let capture: BrowserWindow | undefined
@@ -174,7 +174,7 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
       options.onError?.(error instanceof Error ? error.message : '速记快捷键注册失败')
     }
     syncTray(preferences)
-    updates.syncPreferences()
+    syncUpdatePreferences(preferences)
   }
 
   const update = handlers['desktop:updatePreferences']
@@ -185,7 +185,7 @@ export function installDesktopRuntime(manager: VaultManager, options: DesktopRun
     const persist = () => {
       const next = update(patch)
       syncTray(next)
-      updates.syncPreferences()
+      syncUpdatePreferences(next)
       return next
     }
     return patch.quickCaptureShortcut ? bind(patch.quickCaptureShortcut, persist)! : persist()
